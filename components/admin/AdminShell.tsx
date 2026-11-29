@@ -36,10 +36,10 @@ const MENU: MenuItem[] = [
     permission: PERMISSIONS.MENU_PRODUCTS,
     children: [
       { href: "/products", label: "Danh sách", permission: PERMISSIONS.MENU_PRODUCTS },
-      { href: "/website/products", label: "Sản phẩm website", permission: PERMISSIONS.MENU_PRODUCTS, adminOnly: true },
-      { href: "/website/homepage", label: "Trang chủ website", permission: PERMISSIONS.MENU_PRODUCTS, adminOnly: true },
-      { href: "/website/navigation", label: "Menu website", permission: PERMISSIONS.MENU_PRODUCTS, adminOnly: true },
-      { href: "/website/settings", label: "Cài đặt website", permission: PERMISSIONS.MENU_PRODUCTS, adminOnly: true },
+      { href: "/website/products", label: "Sản phẩm website", permission: PERMISSIONS.MENU_WEBSITE_PRODUCTS },
+      { href: "/website/homepage", label: "Trang chủ website", permission: PERMISSIONS.MENU_WEBSITE_HOMEPAGE },
+      { href: "/website/navigation", label: "Menu website", permission: PERMISSIONS.MENU_WEBSITE_NAVIGATION },
+      { href: "/website/settings", label: "Cài đặt website", permission: PERMISSIONS.MENU_WEBSITE_SETTINGS },
       { href: "/promotions", label: "Khuyến mại", permission: PERMISSIONS.MENU_PROMOTIONS },
       { href: "/control/product-categories", label: "Danh mục", permission: PERMISSIONS.MENU_PRODUCT_CATEGORIES },
       { href: "/control/suppliers", label: "Nhà cung cấp", permission: PERMISSIONS.MENU_SUPPLIERS },
@@ -177,6 +177,31 @@ function getHeaderStaffName(user: any) {
   return branchCode ? `${name} - ${branchCode}` : name;
 }
 
+const WEBSITE_MENU_ROUTES: ReadonlyArray<readonly [string, string]> = [
+  ["/website/products", PERMISSIONS.MENU_WEBSITE_PRODUCTS],
+  ["/website/homepage", PERMISSIONS.MENU_WEBSITE_HOMEPAGE],
+  ["/website/navigation", PERMISSIONS.MENU_WEBSITE_NAVIGATION],
+  ["/website/settings", PERMISSIONS.MENU_WEBSITE_SETTINGS],
+];
+
+function getWebsiteMenuPermission(pathname: string) {
+  return WEBSITE_MENU_ROUTES.find(([href]) =>
+    pathname === href || pathname.startsWith(`${href}/`),
+  )?.[1] || null;
+}
+
+function canAccessWebsiteMenu(
+  permission: string,
+  can: (permission?: string | null) => boolean,
+  admin: boolean,
+) {
+  return admin || (
+    can(PERMISSIONS.MENU_WEBSITE) &&
+    can(PERMISSIONS.WEBSITE_VIEW) &&
+    can(permission)
+  );
+}
+
 function filterMenu(
   items: MenuItem[],
   can: (permission?: string | null) => boolean,
@@ -192,6 +217,10 @@ function filterMenu(
         return { ...item, children };
       }
 
+      const websitePermission = item.href ? getWebsiteMenuPermission(item.href) : null;
+      if (websitePermission) {
+        return canAccessWebsiteMenu(websitePermission, can, admin) ? item : null;
+      }
       return can(item.permission) ? item : null;
     })
     .filter(Boolean) as MenuItem[];
@@ -345,20 +374,14 @@ export default function AdminShell({ children, title }: { children: React.ReactN
   const admin = useMemo(() => isAdminUser(user), [user]);
   const visibleMenu = useMemo(() => filterMenu(MENU, can, admin), [can, admin]);
   const requiredPermission = useMemo(() => getRequiredPermissionForPath(pathname), [pathname]);
+  const websitePermission = getWebsiteMenuPermission(pathname);
   const adminOnlyRoute =
     pathname === "/fabric-orders" ||
-    pathname.startsWith("/fabric-orders/") ||
-    pathname === "/website/products" ||
-    pathname.startsWith("/website/products/") ||
-    pathname === "/website/homepage" ||
-    pathname.startsWith("/website/homepage/") ||
-    pathname === "/website/navigation" ||
-    pathname.startsWith("/website/navigation/") ||
-    pathname === "/website/settings" ||
-    pathname.startsWith("/website/settings/");
-  const canAccessCurrentRoute =
-    (!requiredPermission || can(requiredPermission)) &&
-    (!adminOnlyRoute || admin);
+    pathname.startsWith("/fabric-orders/");
+  // Website pages use their own permission, independent of the internal products menu.
+  const canAccessCurrentRoute = websitePermission
+    ? canAccessWebsiteMenu(websitePermission, can, admin)
+    : (!requiredPermission || can(requiredPermission)) && (!adminOnlyRoute || admin);
 
   useEffect(() => {
     if (!checked || loading || !user || canAccessCurrentRoute) return;

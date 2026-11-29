@@ -301,7 +301,7 @@ function diffPermissionKeys(before: string[], after: string[]) {
 const MODULE_HEALTH = [
   { module: "Đơn hàng", backend: "orders.*", status: "ready", note: "Controller đã có PermissionGuard + action mapping." },
   { module: "Sản phẩm", backend: "products.*", status: "ready", note: "Import/export/image/master data đã tách quyền." },
-  { module: "Website", backend: "website.*", status: "ready", note: "Website CMS tách riêng quyền xem/sửa/xóa/xuất bản/upload; không còn dùng products.*." },
+  { module: "Website", backend: "website.*", status: "ready", note: "Website CMS có quyền vào từng màn hình; API vẫn kiểm tra bộ quyền thao tác website.* dùng chung." },
   { module: "Chuyển kho", backend: "stock_transfer.*", status: "ready", note: "Create/confirm/receive/cancel đã chặn backend." },
   { module: "Kiểm kho", backend: "stocktake.*", status: "ready", note: "Session/scan/apply/export đã chặn backend." },
   { module: "Nhập kho", backend: "purchase_receipt.*", status: "ready", note: "Pay/import stock/cancel đã có guard." },
@@ -379,7 +379,11 @@ const PERMISSION_MODULES: PermissionModule[] = [
     icon: "🌐",
     tone: "cyan",
     actions: [
-      { key: "menu.website", label: "Mở menu Website", risk: "low" },
+      { key: "menu.website", label: "Mở nhóm Website", risk: "low", desc: "Bật cùng quyền Xem Website CMS và các mục được phép truy cập bên dưới." },
+      { key: "menu.website_products", label: "Mở Sản phẩm website", risk: "low", desc: "Cho phép vào màn hình Sản phẩm website. Quyền thao tác Website vẫn được cấp riêng." },
+      { key: "menu.website_homepage", label: "Mở Trang chủ website", risk: "low", desc: "Cho phép vào màn hình Trang chủ website. Quyền thao tác Website vẫn được cấp riêng." },
+      { key: "menu.website_navigation", label: "Mở Menu website", risk: "low", desc: "Cho phép vào màn hình Menu website. Quyền thao tác Website vẫn được cấp riêng." },
+      { key: "menu.website_settings", label: "Mở Cài đặt website", risk: "low", desc: "Cho phép vào màn hình Cài đặt website. Quyền thao tác Website vẫn được cấp riêng." },
       { key: "website.view", label: "Xem Website CMS", risk: "low", desc: "Xem sản phẩm website, bố cục trang chủ và menu website." },
       { key: "website.edit", label: "Tạo / sửa nội dung Website", risk: "high", desc: "Tạo và chỉnh sản phẩm website, homepage và menu." },
       { key: "website.delete", label: "Xóa nội dung Website", risk: "critical", desc: "Xóa bài sản phẩm hoặc nội dung website có hỗ trợ xóa." },
