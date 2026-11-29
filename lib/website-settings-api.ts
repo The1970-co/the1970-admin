@@ -12,6 +12,12 @@ export type WebsiteSettings = {
   zaloEnabled: boolean;
   zaloUrl: string;
   defaultBranchId: string;
+  codEnabled: boolean;
+  qrEnabled: boolean;
+  qrAccountId: string;
+  qrPaymentSourceId: string;
+  qrAccounts?: {id:string;label:string;bankCode:string;bankName?:string|null;accountNumber:string;accountName:string}[];
+  qrPaymentSources?: {id:string;name:string;code:string;type:string;branchId?:string|null}[];
 };
 
 function token() {

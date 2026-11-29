@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS: WebsiteSettings = {
   zaloEnabled: false,
   zaloUrl: "",
   defaultBranchId: "",
+  codEnabled: true, qrEnabled: false, qrAccountId: "", qrPaymentSourceId: "",
 };
 
 const DEFAULT_SITE_BACKGROUND = "#F4EFE7";
@@ -204,6 +205,8 @@ export default function WebsiteSettingsPageClient() {
           zaloEnabled: form.zaloEnabled,
           zaloUrl: form.zaloUrl,
           defaultBranchId: form.defaultBranchId,
+          codEnabled: form.codEnabled, qrEnabled: form.qrEnabled,
+          qrAccountId: form.qrAccountId, qrPaymentSourceId: form.qrPaymentSourceId,
         },
         "VN",
       );
@@ -658,23 +661,29 @@ export default function WebsiteSettingsPageClient() {
             />
           </div>
 
-          <label className="mt-4 block text-sm">
-            <span className="mb-1 block font-medium">
-              Branch ID mặc định của website
-            </span>
-            <input
-              value={form.defaultBranchId}
-              disabled={!canEdit}
-              onChange={(e) =>
-                setForm((old) => ({
-                  ...old,
-                  defaultBranchId: e.target.value,
-                }))
-              }
-              className="w-full rounded-xl border border-neutral-300 px-3 py-2.5"
-              placeholder="branchId"
-            />
-          </label>
+          <p className="mt-4 rounded-xl bg-neutral-50 p-3 text-sm">Chi nhánh xử lý: <strong>QO – Quốc Oai</strong> · Kiểm tồn toàn hệ thống.</p>
+          <div className="mt-5 border-t border-neutral-200 pt-4">
+            <h3 className="font-semibold">Phương thức thanh toán</h3>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Toggle label="Thanh toán khi nhận hàng (COD)" checked={form.codEnabled} disabled={!canEdit} onChange={checked => setForm(old => ({...old,codEnabled:checked}))}/>
+              <Toggle label="Chuyển khoản VietQR" checked={form.qrEnabled} disabled={!canEdit} onChange={checked => setForm(old => ({...old,qrEnabled:checked}))}/>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium">Tài khoản QR (dùng chung POS)
+                <select className="mt-1 w-full rounded-xl border border-neutral-300 px-3 py-2.5" value={form.qrAccountId} disabled={!canEdit} onChange={e=>setForm(old=>({...old,qrAccountId:e.target.value}))}>
+                  <option value="">Chọn tài khoản</option>
+                  {(form.qrAccounts || []).map(row=><option key={row.id} value={row.id}>{row.label} · {row.bankName || row.bankCode} · {row.accountNumber} · {row.accountName}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-medium">Nguồn tiền chuyển khoản (QO / toàn hệ thống)
+                <select className="mt-1 w-full rounded-xl border border-neutral-300 px-3 py-2.5" value={form.qrPaymentSourceId} disabled={!canEdit} onChange={e=>setForm(old=>({...old,qrPaymentSourceId:e.target.value}))}>
+                  <option value="">Chọn nguồn tiền</option>
+                  {(form.qrPaymentSources || []).map(row=><option key={row.id} value={row.id}>{row.name} · {row.branchId || "Toàn hệ thống"}</option>)}
+                </select>
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-neutral-500">VietQR chỉ tạo mã chuyển khoản. Nhân viên kiểm tra tiền về và xác nhận đã thanh toán trước khi giao. Visa/Mastercard chưa tích hợp.</p>
+          </div>
         </section>
 
         <section className="rounded-2xl border border-neutral-200 bg-white p-5">

@@ -110,6 +110,7 @@ type PaymentItem = {
   paidAt?: string | null;
   note?: string | null;
   paymentSourceId?: string | null;
+  transactionRef?: string | null;
   paymentSource?: {
     id?: string;
     code?: string | null;
@@ -1586,6 +1587,7 @@ type MobileOrderDetailViewProps = {
   settlement?: SettlementPreview | null;
   paymentsTotal: number;
   paymentLines: PaymentItem[];
+  webQrConfirmation?: ReactNode;
   partialDelivery: boolean;
   saving: boolean;
   canEdit: boolean;
@@ -1650,6 +1652,7 @@ function MobileOrderDetailView({
   settlement,
   paymentsTotal,
   paymentLines,
+  webQrConfirmation,
   partialDelivery,
   saving,
   canEdit,
@@ -1861,6 +1864,7 @@ function MobileOrderDetailView({
         </MobileOrderCard>
 
         <MobileOrderCard title="Thanh toán">
+          {webQrConfirmation}
           <MobileInfoLine
             label="Tổng cần thu"
             value={currency(shownFinalAmount)}
@@ -2163,6 +2167,7 @@ export default function OrderDetailPageClient({
   const [noteSaving, setNoteSaving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [confirmingWebQr,setConfirmingWebQr] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [showCreatedToast, setShowCreatedToast] = useState(false);
   const createdToastShownRef = useRef(false);
@@ -3118,6 +3123,8 @@ export default function OrderDetailPageClient({
     [viewOrder?.payments],
   );
 
+  const webQrIntent = paymentLines.find(p=>String(p.transactionRef||"").startsWith("WEB_QR:"));
+  const pendingWebQr = webQrIntent?.status === "UNPAID" && viewOrder?.status !== "CANCELLED";
   const paymentsTotal = useMemo(
     () =>
       paymentLines.reduce(
@@ -3126,6 +3133,30 @@ export default function OrderDetailPageClient({
       ),
     [paymentLines],
   );
+
+  async function confirmWebQr() {
+    if (!viewOrder || !pendingWebQr || confirmingWebQr || !hasOrderPermission(currentUser, "orders.pay")) return;
+    const expected = Number(String(webQrIntent?.transactionRef || "").split(":")[1]);
+    const ok = await askConfirm({title:"Xác nhận đã nhận tiền VietQR",description:`Chỉ xác nhận khi đã kiểm tra tiền vào đúng tài khoản: ${currency(expected)}. Thao tác sẽ ghi nhận nguồn tiền và cho phép giao hàng.`,confirmText:"Đã nhận đủ tiền",tone:"success"});
+    if (!ok) return;
+    setConfirmingWebQr(true);
+    try {
+      const res = await apiFetch(`/orders/${viewOrder.id}/payment-status`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({paymentStatus:"PAID"})});
+      const json=await res.json().catch(()=>null);
+      if(!res.ok||!json)throw new Error(json?.message || "Không xác nhận được thanh toán.");
+      // Reload through detail API to preserve exchange / settlement information.
+      const detail=await apiFetch(`/orders/${viewOrder.id}`,{cache:"no-store"});
+      const row=await detail.json().catch(()=>null);
+      if(detail.ok&&row){setOrder(row);setDraftOrder(row);}else {setOrder(old=>old?{...old,paymentStatus:json.paymentStatus,payments:json.payments}:old);setDraftOrder(old=>old?{...old,paymentStatus:json.paymentStatus,payments:json.payments}:old);}
+      setMessage("Đã xác nhận nhận đủ tiền VietQR.");
+    }catch(e){setMessage(e instanceof Error?e.message:"Không xác nhận được thanh toán.");}finally{setConfirmingWebQr(false);}
+  }
+
+  const webQrConfirmation = (pendingWebQr ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
+                  <p className="font-semibold">VietQR · Chờ xác nhận chuyển khoản {currency(Number(String(webQrIntent?.transactionRef||"").split(":")[1]))}</p>
+                  <p className="mt-1 text-xs">{webQrIntent?.note} · Chưa được ghi nhận tiền thực thu.</p>
+                  {hasOrderPermission(currentUser,"orders.pay")&&!isEditing?<button type="button" disabled={confirmingWebQr} onClick={()=>void confirmWebQr()} className="mt-2 rounded-lg bg-neutral-900 px-3 py-2 text-white disabled:opacity-50">{confirmingWebQr?"Đang xác nhận…":"Xác nhận đã nhận đủ tiền"}</button>:null}
+                </div>:null);
 
   const computedFinalAmount = Math.max(
     0,
@@ -4251,6 +4282,7 @@ export default function OrderDetailPageClient({
         settlement={settlement}
         paymentsTotal={paymentsTotal}
         paymentLines={paymentLines}
+        webQrConfirmation={webQrConfirmation}
         partialDelivery={partialDelivery}
         saving={saving}
         canEdit={canEdit}
@@ -4849,6 +4881,7 @@ export default function OrderDetailPageClient({
                   ) : null}
                 </div>
 
+                {webQrConfirmation}
                 <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="text-[12px] font-semibold text-neutral-900">
