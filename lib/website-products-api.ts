@@ -1,3 +1,4 @@
+import type { Spin360 } from "@/components/ProductSpin360";
 import { API_BASE } from "@/lib/api-base";
 
 function token() {
@@ -60,6 +61,7 @@ export type WebsiteProductPayload = {
   seoTitleEn?: string;
   seoDescriptionVi?: string;
   seoDescriptionEn?: string;
+  spin360?: Spin360 | null;
   images: WebsiteImageDraft[];
 };
 
@@ -79,18 +81,30 @@ export function deleteWebsiteProduct(id: string) {
   return request(`/website/products/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-export async function searchMasterProducts(q: string) {
+export async function getMasterProductCategories(): Promise<string[]> {
+  const data = await request("/products/category-options");
+  if (!Array.isArray(data)) throw new Error("Danh sách danh mục nội bộ không hợp lệ.");
+  return data.filter((value: unknown): value is string => typeof value === "string" && !!value.trim());
+}
+
+export async function searchMasterProductsPage(q: string, category = "", page = 1) {
+  const params = new URLSearchParams({ q, page: String(page), limit: "30" });
+  if (category) params.set("category", category);
   const t = token();
-  const res = await fetch(`${API_BASE}/products?q=${encodeURIComponent(q)}&limit=30`, {
-    headers: {
-      Accept: "application/json",
-      ...(t ? { Authorization: `Bearer ${t}` } : {}),
-    },
+  const res = await fetch(`${API_BASE}/products?${params}`, {
+    headers: { Accept: "application/json", ...(t ? {Authorization: `Bearer ${t}`} : {}) },
     cache: "no-store",
   });
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new Error(json?.message || "Không tìm được sản phẩm nội bộ.");
-  return Array.isArray(json) ? json : json?.data || json?.items || [];
+  const payload = Array.isArray(json?.data) ? json : json?.data || json;
+  const items = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.items) ? payload.items : [];
+  const total = Number(payload?.total ?? json?.total ?? items.length);
+  return {items, total: Number.isFinite(total) ? Math.max(items.length,total) : items.length};
+}
+
+export async function searchMasterProducts(q: string) {
+  return (await searchMasterProductsPage(q)).items;
 }
 
 export async function uploadWebsiteImage(file: File) {
@@ -107,4 +121,18 @@ export async function uploadWebsiteImage(file: File) {
   const url = String(json?.url || json?.secure_url || json?.data?.url || "").trim();
   if (!url) throw new Error("Backend không trả URL ảnh.");
   return url;
+}
+
+export async function uploadWebsiteSpinFrame(file: File): Promise<string[]> {
+  const t = token();
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_BASE}/website/products/upload-360`, {
+    method: "POST", headers: t ? {Authorization: `Bearer ${t}`} : undefined, body: form,
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(Array.isArray(json?.message) ? json.message.join(", ") : json?.message || "Upload ảnh 360° thất bại.");
+  const urls = json?.data?.frameUrls || json?.frameUrls;
+  if (!Array.isArray(urls) || !urls.length || !urls.every((url: unknown) => typeof url === "string")) throw new Error("Backend không trả bộ ảnh 360°.");
+  return urls;
 }

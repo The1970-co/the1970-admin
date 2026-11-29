@@ -1,13 +1,16 @@
 "use client";
 
+import ProductSpin360, { type Spin360 } from "@/components/ProductSpin360";
 import { useEffect, useMemo, useState } from "react";
 import {
   createWebsiteProduct,
   deleteWebsiteProduct,
   getWebsiteProducts,
-  searchMasterProducts,
+  getMasterProductCategories,
+  searchMasterProductsPage,
   updateWebsiteProduct,
   uploadWebsiteImage,
+  uploadWebsiteSpinFrame,
   type WebsiteImageDraft,
   type WebsiteProductPayload,
 } from "@/lib/website-products-api";
@@ -59,6 +62,7 @@ type WebsiteRow = {
     altVi?: string | null;
     sortOrder?: number;
   }>;
+  spin360?: Spin360 | null;
   product?: MasterProduct;
 };
 
@@ -79,7 +83,10 @@ type FormState = {
   websiteCategorySlugs: string[];
   coverImageUrl: string;
   images: WebsiteImageDraft[];
+  spin360: Spin360;
 };
+
+const emptySpin = (): Spin360 => ({frameUrls: [], enabled: true, autoplay: true, manual: true, autoZoom: true, durationMs: 8000});
 
 const emptyForm = (): FormState => ({
   productId: "",
@@ -96,6 +103,7 @@ const emptyForm = (): FormState => ({
   websiteCategorySlugs: [],
   coverImageUrl: "",
   images: [],
+  spin360: emptySpin(),
 });
 
 function websiteTitleFromMaster(name: string) {
@@ -193,62 +201,48 @@ function masterStockState(p?: MasterProduct, key = "") {
 }
 
 
-function websiteCategoryGroup(row: WebsiteRow) {
-  const raw = masterCategory(row.product).trim();
-  const normalized = raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D")
-    .toLowerCase();
-
-  if (
-    normalized.includes("ao ") ||
-    normalized === "ao" ||
-    normalized.includes("shirt") ||
-    normalized.includes("tee") ||
-    normalized.includes("polo") ||
-    normalized.includes("jacket") ||
-    normalized.includes("blazer")
-  ) {
-    return "Áo";
-  }
-
-  if (
-    normalized.includes("quan") ||
-    normalized.includes("pants") ||
-    normalized.includes("denim") ||
-    normalized.includes("jean") ||
-    normalized.includes("chino") ||
-    normalized.includes("short")
-  ) {
-    return "Quần";
-  }
-
-  if (
-    normalized.includes("balo") ||
-    normalized.includes("backpack") ||
-    normalized.includes("tui") ||
-    normalized.includes("bag")
-  ) {
-    return "Balo & Túi";
-  }
-
-  if (
-    normalized.includes("phu kien") ||
-    normalized.includes("accessor") ||
-    normalized.includes("mu ") ||
-    normalized === "mu" ||
-    normalized.includes("that lung") ||
-    normalized.includes("belt")
-  ) {
-    return "Phụ kiện";
-  }
-
-  return raw || "Khác";
+// Follow the same normalized category comparison used by ProductService.
+function internalCategoryKey(value: string) {
+  return value.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[*:]/g, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
-const CATEGORY_GROUP_ORDER = ["Áo", "Quần", "Balo & Túi", "Phụ kiện"];
+function sortedWebsiteRows(items: WebsiteRow[]) {
+  return [...items].sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0) ||
+    String(a.titleVi || a.product?.name || "").localeCompare(String(b.titleVi || b.product?.name || ""), "vi"));
+}
+
+type ListingGroup = { key: string; name: string; items: WebsiteRow[]; parentKey?: string };
+
+function groupWebsiteRows(rows: WebsiteRow[], menus: ReturnType<typeof collectionGroups>, navReady: boolean): ListingGroup[] {
+  if (!navReady) return rows.length ? [{key:"unavailable", name:"Danh mục website chưa tải được", items:sortedWebsiteRows(rows)}] : [];
+  const groups: ListingGroup[] = [];
+  const assigned = new Set<string>();
+  const known = new Set<string>();
+  for (const [index, menu] of menus.entries()) {
+    const parentKey = `menu:${index}:${menu.id}`;
+    const parentSlug = menu.parent?.slug;
+    if (parentSlug) known.add(parentSlug);
+    for (const child of menu.children) known.add(child.slug);
+    const belongs = (row: WebsiteRow, slug: string) => (row.websiteCategorySlugs || []).includes(slug);
+    // A child membership already implies the parent collection. Do not repeat it in the parent's direct section.
+    const direct = parentSlug ? rows.filter(row => belongs(row,parentSlug) && !menu.children.some(child=>belongs(row,child.slug))) : [];
+    if (direct.length) groups.push({key:parentKey, name:menu.children.length ? `${menu.label} / Danh mục chính` : menu.label, items:sortedWebsiteRows(direct), parentKey});
+    direct.forEach(row=>assigned.add(row.id));
+    for (const child of menu.children) {
+      const items = rows.filter(row=>belongs(row,child.slug));
+      if (items.length) groups.push({key:`${parentKey}:${child.slug}`, name:`${menu.label} / ${child.label}`, items:sortedWebsiteRows(items), parentKey});
+      items.forEach(row=>assigned.add(row.id));
+    }
+  }
+  // Keep old/unmapped listings visible, without guessing the correct website category.
+  const unknown = rows.filter(row=>(row.websiteCategorySlugs || []).some(slug=>!known.has(slug)));
+  if (unknown.length) groups.push({key:"unknown", name:"Danh mục không còn trong menu", items:sortedWebsiteRows(unknown)});
+  unknown.forEach(row=>assigned.add(row.id));
+  const rest = rows.filter(row=>!assigned.has(row.id));
+  if (rest.length) groups.push({key:"unassigned", name:"Chưa gán danh mục website", items:sortedWebsiteRows(rest)});
+  return groups;
+}
 
 function Badge({
   children,
@@ -276,10 +270,21 @@ export default function WebsiteProductsPageClient() {
   const [rows, setRows] = useState<WebsiteRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [groupMode, setGroupMode] = useState<"website" | "internal">("website");
+  const [websiteFilter, setWebsiteFilter] = useState("");
+  const [internalFilter, setInternalFilter] = useState("");
+  const [masterCategories, setMasterCategories] = useState<string[]>([]);
+  const [masterCategoryError, setMasterCategoryError] = useState("");
+  const [masterCategoriesLoading, setMasterCategoriesLoading] = useState(false);
+  const [masterCategoryFilter, setMasterCategoryFilter] = useState("");
+  const [masterPage, setMasterPage] = useState(1);
+  const [masterTotal, setMasterTotal] = useState(0);
+  const [masterSearchError, setMasterSearchError] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [spinProgress, setSpinProgress] = useState("");
   const [error, setError] = useState("");
 
   const [masterQuery, setMasterQuery] = useState("");
@@ -323,6 +328,15 @@ export default function WebsiteProductsPageClient() {
     }
   }
 
+  async function reloadMasterCategories() {
+    setMasterCategoriesLoading(true);
+    setMasterCategoryError("");
+    try { setMasterCategories(await getMasterProductCategories()); }
+    catch (e) { setMasterCategoryError(e instanceof Error ? e.message : "Không tải được danh mục nội bộ."); }
+    finally { setMasterCategoriesLoading(false); }
+  }
+
+  useEffect(() => { void reloadWebsiteNavigation(); void reloadMasterCategories(); }, []);
   useEffect(() => {
     if (editorOpen) void reloadWebsiteNavigation();
   }, [editorOpen]);
@@ -334,29 +348,29 @@ export default function WebsiteProductsPageClient() {
   }, [query]);
 
   useEffect(() => {
-    if (!editorOpen || form.id || masterQuery.trim().length < 2 || (form.master && masterQuery === websiteTitleFromMaster(form.master.name || ""))) {
-      setMasterResults([]);
+    const q = masterQuery.trim();
+    if (!editorOpen || form.id || (!masterCategoryFilter && q.length < 2) || (form.master && masterQuery === websiteTitleFromMaster(form.master.name || ""))) {
+      setMasterResults([]); setMasterTotal(0); setSearchingMaster(false); setMasterSearchError("");
       return;
     }
     let active = true;
+    setMasterResults([]); setSearchingMaster(true); setMasterSearchError("");
     const t = setTimeout(async () => {
       try {
-        setSearchingMaster(true);
-        const result = await searchMasterProducts(masterQuery.trim());
-        if (active) setMasterResults(Array.isArray(result) ? result : []);
+        const result = await searchMasterProductsPage(q, masterCategoryFilter, masterPage);
+        if (active) { setMasterResults(result.items); setMasterTotal(result.total); }
       } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "Không tìm được sản phẩm nội bộ.");
-      } finally {
-        if (active) setSearchingMaster(false);
-      }
+        if (active) { setMasterSearchError(e instanceof Error ? e.message : "Không tìm được sản phẩm nội bộ."); setMasterTotal(0); }
+      } finally { if (active) setSearchingMaster(false); }
     }, 300);
-    return () => { active = false; clearTimeout(t); setSearchingMaster(false); };
-  }, [masterQuery, editorOpen, form.id, form.master]);
+    return () => { active = false; clearTimeout(t); };
+  }, [masterQuery, masterCategoryFilter, masterPage, editorOpen, form.id, form.master]);
 
   function openCreate() {
     setError("");
     setForm(emptyForm());
     setMasterQuery("");
+    setMasterCategoryFilter(""); setMasterPage(1); setMasterTotal(0); setMasterSearchError("");
     setMasterResults([]);
     setEditorOpen(true);
   }
@@ -385,6 +399,7 @@ export default function WebsiteProductsPageClient() {
       websiteCategorySlugs: Array.isArray(row.websiteCategorySlugs) ? row.websiteCategorySlugs : [],
       coverImageUrl: row.coverImageUrl || imgs[0]?.url || "",
       images: imgs,
+      spin360: {...emptySpin(), ...(row.spin360 && Array.isArray(row.spin360.frameUrls) ? row.spin360 : {})},
     });
     setMasterQuery(row.product?.name || "");
     setMasterResults([]);
@@ -392,6 +407,7 @@ export default function WebsiteProductsPageClient() {
   }
 
   function chooseMaster(p: MasterProduct) {
+    if (uploading || saving) return;
     const title = websiteTitleFromMaster(p.name || "");
     const colors = masterColors(p);
     setForm((old) => {
@@ -400,6 +416,7 @@ export default function WebsiteProductsPageClient() {
         titleVi: changed ? title : old.titleVi || title,
         colorKey: changed ? (colors.length === 1 ? colors[0].key : "") : old.colorKey,
         slugManual: changed ? false : old.slugManual,
+        spin360: changed ? emptySpin() : old.spin360,
       };
       return { ...next, slug: next.slugManual ? next.slug : automaticSlug(next) };
     });
@@ -409,7 +426,7 @@ export default function WebsiteProductsPageClient() {
 
   function chooseColor(key: string) {
     setForm(old => {
-      const next = { ...old, colorKey: key };
+      const next = { ...old, colorKey: key, spin360: key !== old.colorKey ? emptySpin() : old.spin360 };
       return { ...next, slug: next.slugLocked || next.slugManual ? next.slug : automaticSlug(next) };
     });
   }
@@ -419,7 +436,7 @@ export default function WebsiteProductsPageClient() {
   }
 
   async function onUpload(files: FileList | null) {
-    if (!files?.length) return;
+    if (!files?.length || uploading || saving) return;
     try {
       setUploading(true);
       setError("");
@@ -444,6 +461,28 @@ export default function WebsiteProductsPageClient() {
     } finally {
       setUploading(false);
     }
+  }
+
+  function setSpin(patch: Partial<Spin360>) { setForm(old => ({...old, spin360: {...old.spin360, ...patch}})); }
+
+  async function onSpinUpload(files: File[]) {
+    if (!files.length || uploading || saving) return;
+    if (files.length > 72) return setError("Tối đa 72 khung hình.");
+    if (files.some(file => file.size > 12 * 1024 * 1024)) return setError("Tối đa 12 MB mỗi file 360°.");
+    try {
+      setUploading(true); setError("");
+      const urls: string[] = [];
+      // Natural file-name order: 1, 2, 10 (not 1, 10, 2).
+      const ordered = [...files].sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true, sensitivity:"base"}));
+      for (let i = 0; i < ordered.length; i++) {
+        setSpinProgress(`Đang xử lý file ${i + 1}/${ordered.length}...`);
+        urls.push(...await uploadWebsiteSpinFrame(ordered[i]));
+        if (urls.length > 72) throw new Error("Tối đa 72 khung hình. Hãy chọn lại bộ ảnh.");
+      }
+      if (urls.length < 2) throw new Error("Cần GIF động hoặc ít nhất 2 ảnh góc quay.");
+      setSpin({frameUrls: urls, enabled: true});
+    } catch (e) { setError(e instanceof Error ? e.message : "Upload 360° thất bại."); }
+    finally { setUploading(false); setSpinProgress(""); }
   }
 
   function removeImage(index: number) {
@@ -490,6 +529,7 @@ export default function WebsiteProductsPageClient() {
       shortDescriptionVi: form.shortDescriptionVi.trim() || undefined,
       descriptionVi: form.descriptionVi.trim() || undefined,
       coverImageUrl: form.coverImageUrl || undefined,
+      spin360: form.spin360.frameUrls.length >= 2 ? form.spin360 : null,
       images: form.images.map((x, index) => ({
         ...x,
         altVi: x.altVi || form.titleVi,
@@ -506,6 +546,7 @@ export default function WebsiteProductsPageClient() {
     if (!form.id && !body.colorKey) return setError("Chưa chọn màu cho bài đăng.");
     // Backend also generates a nonempty unique slug if the title cannot be transliterated.
     if (!body.images.length) return setError("Phải upload ít nhất 1 ảnh cho website.");
+    if (form.spin360.frameUrls.length === 1) return setError("Cần ít nhất 2 khung hình hoặc xóa bộ 360°.");
     if (!body.coverImageUrl) return setError("Chưa chọn ảnh đại diện.");
 
     try {
@@ -534,53 +575,31 @@ export default function WebsiteProductsPageClient() {
     }
   }
 
-  const groupedRows = useMemo(() => {
-    const groups = new Map<string, WebsiteRow[]>();
-    for (const row of rows) {
-      const key = websiteCategoryGroup(row);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key)!.push(row);
-    }
-
-    return Array.from(groups.entries())
-      .map(([name, items]) => ({
-        name,
-        items: [...items].sort((a, b) => {
-          const orderA = Number(a.sortOrder || 0);
-          const orderB = Number(b.sortOrder || 0);
-          if (orderA !== orderB) return orderA - orderB;
-          return String(a.titleVi || a.product?.name || "").localeCompare(
-            String(b.titleVi || b.product?.name || ""),
-            "vi",
-          );
-        }),
-      }))
-      .sort((a, b) => {
-        const ai = CATEGORY_GROUP_ORDER.indexOf(a.name);
-        const bi = CATEGORY_GROUP_ORDER.indexOf(b.name);
-        if (ai >= 0 && bi >= 0) return ai - bi;
-        if (ai >= 0) return -1;
-        if (bi >= 0) return 1;
-        return a.name.localeCompare(b.name, "vi");
-      });
-  }, [rows]);
-
-  useEffect(() => {
-    if (!groupedRows.length) return;
-    setOpenGroups((current) => {
-      const next = { ...current };
-      let changed = false;
-      for (const group of groupedRows) {
-        if (next[group.name] === undefined) {
-          next[group.name] = true;
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
-  }, [groupedRows]);
-
   const websiteCategoryGroups = useMemo(() => collectionGroups(websiteNav), [websiteNav]);
+  const websiteGroups = useMemo(() => groupWebsiteRows(rows, websiteCategoryGroups, !!websiteNav), [rows, websiteCategoryGroups, websiteNav]);
+  const internalOptions = useMemo(() => {
+    const byKey = new Map<string,string>();
+    for (const name of [...(internalFilter ? [internalFilter] : []), ...rows.map(row=>masterCategory(row.product)), ...masterCategories]) {
+      const key = internalCategoryKey(name);
+      if (!byKey.has(key)) byKey.set(key,name);
+    }
+    return [...byKey.values()].sort((a,b)=>a.localeCompare(b,"vi"));
+  }, [rows, masterCategories, internalFilter]);
+  const websiteMatches = useMemo(() => new Set(websiteGroups.filter(group=>!websiteFilter || group.key===websiteFilter || group.parentKey===websiteFilter).flatMap(group=>group.items.map(row=>row.id))), [websiteGroups, websiteFilter]);
+  const filteredRows = useMemo(() => rows.filter(row => (!internalFilter || internalCategoryKey(masterCategory(row.product))===internalCategoryKey(internalFilter)) && (!websiteFilter || websiteMatches.has(row.id))), [rows, internalFilter, websiteFilter, websiteMatches]);
+  const filteredIds = useMemo(()=>new Set(filteredRows.map(row=>row.id)),[filteredRows]);
+  const groupedRows = useMemo((): ListingGroup[] => {
+    if (groupMode === "website") return websiteGroups.filter(group=>!websiteFilter || group.key===websiteFilter || group.parentKey===websiteFilter)
+      .map(group=>({...group,items:group.items.filter(row=>filteredIds.has(row.id))})).filter(group=>group.items.length);
+    const groups = new Map<string, ListingGroup>();
+    for (const row of filteredRows) {
+      const name = masterCategory(row.product), key = `internal:${internalCategoryKey(name)}`;
+      if (!groups.has(key)) groups.set(key,{key,name,items:[]});
+      groups.get(key)!.items.push(row);
+    }
+    return [...groups.values()].map(group=>({...group,items:sortedWebsiteRows(group.items)})).sort((a,b)=>a.name.localeCompare(b.name,"vi"));
+  }, [groupMode, websiteGroups, websiteFilter, filteredIds, filteredRows]);
+
   const knownCategorySlugs = useMemo(() => new Set(websiteCategoryGroups.flatMap(group => [
     ...(group.parent ? [group.parent.slug] : []), ...group.children.map(child => child.slug),
   ])), [websiteCategoryGroups]);
@@ -623,12 +642,32 @@ export default function WebsiteProductsPageClient() {
         ) : null}
 
         <div className="mb-4 rounded-2xl border border-zinc-200 bg-white p-3 shadow-sm">
+          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
           <input
+            aria-label="Tìm bài đăng"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm theo tên sản phẩm, slug..."
+            placeholder="Tìm theo tên, mã SP, slug..."
             className="h-11 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 text-sm outline-none focus:border-zinc-400 focus:bg-white"
           />
+          <select aria-label="Cách xếp nhóm" value={groupMode} onChange={e=>setGroupMode(e.target.value as "website"|"internal")} className="h-11 min-w-0 rounded-xl border border-zinc-200 bg-white px-3 text-sm">
+            <option value="website">Xếp theo danh mục Website</option><option value="internal">Xếp theo danh mục nội bộ</option>
+          </select>
+          <select aria-label="Lọc danh mục Website" value={websiteFilter} onChange={e=>setWebsiteFilter(e.target.value)} className="h-11 min-w-0 rounded-xl border border-zinc-200 bg-white px-3 text-sm" disabled={!websiteNav}>
+            <option value="">Tất cả danh mục Website</option>
+            {websiteCategoryGroups.map((group,index)=>{const key=`menu:${index}:${group.id}`;return <optgroup key={key} label={group.label}><option value={key}>{group.label} — tất cả</option>{group.children.map(child=><option key={child.slug} value={`${key}:${child.slug}`}>↳ {child.label}</option>)}</optgroup>})}
+            <option value="unassigned">Chưa gán danh mục website</option><option value="unknown">Danh mục không còn trong menu</option>
+          </select>
+          <select aria-label="Lọc danh mục nội bộ" value={internalFilter} onChange={e=>setInternalFilter(e.target.value)} className="h-11 min-w-0 rounded-xl border border-zinc-200 bg-white px-3 text-sm">
+            <option value="">Tất cả danh mục nội bộ</option>{internalOptions.map(name=><option key={name} value={name}>{name}</option>)}
+          </select>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+            <span>Danh mục Website lấy theo cấu hình Menu website hiện tại (ưu tiên bản nháp).</span>
+            <button type="button" onClick={()=>{setQuery("");setWebsiteFilter("");setInternalFilter("");}} className="underline">Xóa bộ lọc</button>
+            <button type="button" disabled={navLoading} onClick={()=>{setWebsiteFilter("");void reloadWebsiteNavigation();}} className="underline disabled:opacity-50">{navLoading?"Đang tải menu...":"Làm mới menu"}</button>
+            {navError?<span className="text-red-700">{navError}</span>:null}
+          </div>
         </div>
 
         <section className="rounded-2xl border border-zinc-200 bg-white shadow-sm">
@@ -636,35 +675,35 @@ export default function WebsiteProductsPageClient() {
             <div>
               <h2 className="font-semibold text-zinc-950">Sản phẩm đã đăng trên website</h2>
               <p className="mt-1 text-xs text-zinc-500">
-                Gom theo nhóm danh mục để nhìn nhanh mỗi nhóm đang có những sản phẩm nào.
+                {groupMode === "website" ? "Xếp theo thứ tự menu cha / menu con. Một bài thuộc nhiều menu có thể xuất hiện ở nhiều nhóm." : "Xếp theo danh mục chính xác của sản phẩm nội bộ."}
               </p>
             </div>
             <div className="text-xs font-medium text-zinc-500">
-              {rows.length} sản phẩm · {groupedRows.length} nhóm
+              {filteredRows.length} / {rows.length} bài đăng · {groupedRows.length} nhóm
             </div>
           </div>
 
           {loading ? (
             <div className="p-10 text-center text-sm text-zinc-500">Đang tải...</div>
-          ) : rows.length === 0 ? (
+          ) : groupedRows.length === 0 ? (
             <div className="p-12 text-center">
-              <div className="text-base font-medium text-zinc-900">Chưa có sản phẩm website</div>
-              <div className="mt-1 text-sm text-zinc-500">Bấm “Đăng sản phẩm” để tạo bài đầu tiên.</div>
+              <div className="text-base font-medium text-zinc-900">{query || internalFilter || websiteFilter ? "Không có sản phẩm phù hợp" : "Chưa có sản phẩm website"}</div>
+              <div className="mt-1 text-sm text-zinc-500">{query || internalFilter || websiteFilter ? "Thử thay đổi hoặc xóa bộ lọc." : "Bấm “Đăng sản phẩm” để tạo bài đầu tiên."}</div>
             </div>
           ) : (
             <div className="divide-y divide-zinc-200">
               {groupedRows.map((group) => {
-                const opened = openGroups[group.name] !== false;
+                const opened = openGroups[group.key] !== false;
                 const publishedCount = group.items.filter((row) => row.status === "PUBLISHED").length;
 
                 return (
-                  <div key={group.name}>
+                  <div key={group.key}>
                     <button
                       type="button"
                       onClick={() =>
                         setOpenGroups((old) => ({
                           ...old,
-                          [group.name]: !opened,
+                          [group.key]: !opened,
                         }))
                       }
                       className="flex w-full items-center justify-between gap-4 px-4 py-4 text-left hover:bg-zinc-50"
@@ -723,6 +762,7 @@ export default function WebsiteProductsPageClient() {
                                       <div className="mt-0.5 truncate text-[11px] text-zinc-400">
                                         {masterCategory(row.product)} · {row.colorKey ? colorLabel(row.product, row.colorKey) || "Không phân màu" : "Tất cả màu (bài cũ)"}
                                       </div>
+                                      {groupMode === "internal" ? <div className="mt-0.5 text-[11px] text-zinc-600">Website: {websiteGroups.filter(g=>g.items.some(item=>item.id===row.id)).map(g=>g.name).join(" · ") || "Chưa gán"}</div> : null}
                                       <div className="mt-0.5 truncate text-[11px] text-zinc-500" title={`/products/${row.slug}`}>/products/{row.slug}</div>
                                     </div>
                                     {row.status === "PUBLISHED" ? (
@@ -783,6 +823,7 @@ export default function WebsiteProductsPageClient() {
                 <div className="text-xs text-zinc-500">Website Việt Nam · VND</div>
               </div>
               <button
+                disabled={saving || uploading}
                 onClick={() => setEditorOpen(false)}
                 className="rounded-lg px-3 py-2 text-sm text-zinc-500 hover:bg-zinc-100"
               >
@@ -807,18 +848,25 @@ export default function WebsiteProductsPageClient() {
                   </div>
 
                   {!form.id ? (
-                    <div className="relative">
+                    <div className="space-y-2">
+                      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                      <select aria-label="Danh mục sản phẩm nội bộ" value={masterCategoryFilter} onChange={e=>{setMasterCategoryFilter(e.target.value);if(form.master && masterQuery===websiteTitleFromMaster(form.master.name || "")) setMasterQuery("");setMasterPage(1);}} className="h-12 min-w-0 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm" disabled={masterCategoriesLoading}>
+                        <option value="">{masterCategoriesLoading?"Đang tải danh mục...":"Tất cả danh mục nội bộ"}</option>
+                        {masterCategories.map(name=><option key={name} value={name}>{name}</option>)}
+                      </select>
                       <input
                         value={masterQuery}
-                        onChange={(e) => setMasterQuery(e.target.value)}
+                        onChange={(e) => {setMasterQuery(e.target.value);setMasterPage(1);}}
                         placeholder="Gõ tên hoặc mã sản phẩm..."
                         className="h-12 w-full rounded-xl border border-zinc-200 px-4 text-sm outline-none focus:border-zinc-500"
                       />
-                      {searchingMaster ? (
-                        <div className="absolute right-4 top-3.5 text-xs text-zinc-400">Đang tìm...</div>
-                      ) : null}
+                      </div>
+                      {masterCategoryError ? <div className="text-xs text-red-700">{masterCategoryError} <button type="button" className="underline" onClick={()=>void reloadMasterCategories()}>Tải lại</button></div> : null}
+                      {masterSearchError ? <div className="text-xs text-red-700">{masterSearchError}</div> : null}
+                      {searchingMaster ? <div className="text-xs text-zinc-500">Đang tìm sản phẩm...</div> : null}
                       {masterResults.length ? (
-                        <div className="absolute z-20 mt-2 max-h-80 w-full overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1 shadow-xl">
+                        <div className="rounded-xl border border-zinc-200 bg-white">
+                        <div className="max-h-80 overflow-y-auto p-1">
                           {masterResults.map((p) => (
                             <button
                               key={p.id}
@@ -836,7 +884,12 @@ export default function WebsiteProductsPageClient() {
                             </button>
                           ))}
                         </div>
-                      ) : null}
+                        <div className="flex items-center justify-between gap-2 border-t border-zinc-100 p-2 text-xs text-zinc-600">
+                          <span>{(masterPage-1)*30+1}–{(masterPage-1)*30+masterResults.length} / {masterTotal} sản phẩm</span>
+                          <div className="flex gap-2"><button type="button" disabled={masterPage<=1||searchingMaster} onClick={()=>setMasterPage(p=>p-1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">Trước</button><button type="button" disabled={masterPage*30>=masterTotal||searchingMaster} onClick={()=>setMasterPage(p=>p+1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">Sau</button></div>
+                        </div>
+                        </div>
+                      ) : !searchingMaster && !masterSearchError && (masterCategoryFilter || masterQuery.trim().length>=2) && !(form.master && masterQuery===websiteTitleFromMaster(form.master.name||"")) ? <p className="text-xs text-zinc-500">Không tìm thấy sản phẩm phù hợp.</p> : null}
                     </div>
                   ) : null}
 
@@ -859,7 +912,7 @@ export default function WebsiteProductsPageClient() {
                   {form.master ? (
                     <div className="mt-4 space-y-2">
                       <label className="block text-sm font-medium text-zinc-800">Màu của bài đăng</label>
-                      <select value={form.colorKey} onChange={e => chooseColor(e.target.value)} disabled={saving}
+                      <select value={form.colorKey} onChange={e => chooseColor(e.target.value)} disabled={saving || uploading}
                         className="h-12 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm">
                         <option value="" disabled={!!form.colorKey || !form.id}>{form.id && !form.colorKey ? "Tất cả màu (bài cũ)" : "Chọn một màu"}</option>
                         {form.colorKey && !masterColors(form.master).some(c => c.key === form.colorKey) ? <option value={form.colorKey}>{colorLabel(form.master, form.colorKey) || "Không phân màu"} (không còn biến thể hoạt động)</option> : null}
@@ -886,6 +939,7 @@ export default function WebsiteProductsPageClient() {
                     <input
                       type="file"
                       accept="image/*"
+                      disabled={uploading || saving}
                       multiple
                       className="hidden"
                       onChange={(e) => void onUpload(e.target.files)}
@@ -953,6 +1007,30 @@ export default function WebsiteProductsPageClient() {
                       })}
                     </div>
                   ) : null}
+                </section>
+
+                <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+                  <h2 className="font-semibold text-zinc-950">Ảnh sản phẩm 360°</h2>
+                  <p className="mt-1 text-sm text-zinc-500">Riêng cho bài đăng/màu này. GIF/WebP động hoặc bộ JPG/PNG/WebP đánh số theo góc quay. Tối đa 72 góc, 12 MB/file. Không trộn vào album ảnh chính.</p>
+                  <label className="mt-4 block cursor-pointer rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50 p-5 text-center text-sm font-medium">
+                    <input type="file" accept="image/gif,image/webp,image/png,image/jpeg" multiple disabled={uploading || saving} className="hidden" onChange={e => {const files=Array.from(e.target.files || []); e.target.value=""; void onSpinUpload(files);}} />
+                    {spinProgress || (form.spin360.frameUrls.length ? "Thay bộ ảnh 360°" : "+ Tải ảnh 360°")}
+                  </label>
+                  {form.spin360.frameUrls.length > 0 ? <>
+                    <div className="mt-4 flex flex-wrap items-center gap-3">
+                      <span className="text-sm font-medium">{form.spin360.frameUrls.length} khung hình</span>
+                      <ProductSpin360 spin={{...form.spin360, enabled:true}} name={form.titleVi || "Sản phẩm"} label="Xem trước 360°" />
+                      <button type="button" disabled={uploading || saving} className="text-sm text-red-600 underline" onClick={() => setField("spin360", emptySpin())}>Xóa bộ ảnh</button>
+                      <button type="button" disabled={uploading || saving} className="text-sm underline" onClick={() => setSpin({frameUrls:[...form.spin360.frameUrls].reverse()})}>Đảo chiều</button>
+                    </div>
+                    <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
+                      {form.spin360.frameUrls.map((url,i) => <div key={url} className="w-20 shrink-0 text-center text-xs"><img src={url} alt={`Góc ${i+1}`} loading="lazy" className="h-20 w-20 rounded border object-contain"/><div>{i+1}</div><div className="flex justify-center gap-2"><button type="button" disabled={i===0 || uploading || saving} onClick={()=>{const f=[...form.spin360.frameUrls];[f[i-1],f[i]]=[f[i],f[i-1]];setSpin({frameUrls:f});}}>←</button><button type="button" disabled={i===form.spin360.frameUrls.length-1 || uploading || saving} onClick={()=>{const f=[...form.spin360.frameUrls];[f[i],f[i+1]]=[f[i+1],f[i]];setSpin({frameUrls:f});}}>→</button></div></div>)}
+                    </div>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      {([['enabled','Hiển thị nút 360° trên website'],['autoplay','Tự xoay khi mở'],['manual','Cho phép khách kéo xoay'],['autoZoom','Tự zoom gần – xa']] as const).map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.spin360[key]} onChange={e=>setSpin({[key]:e.target.checked})}/>{label}</label>)}
+                      <label className="text-sm">Thời gian mỗi vòng (giây)<input type="number" min={3} max={20} step={1} value={form.spin360.durationMs/1000} onChange={e=>setSpin({durationMs: Math.max(3,Math.min(20,Number(e.target.value)||8))*1000})} className="ml-2 w-20 rounded border p-2"/></label>
+                    </div>
+                  </> : null}
                 </section>
 
                 <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
