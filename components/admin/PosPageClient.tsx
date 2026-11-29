@@ -1,8 +1,9 @@
 "use client";
 
-import { API_BASE } from "@/lib/api-base";
+import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import {
   findCustomerByPhone,
   getProductsForOrder,
@@ -83,8 +84,8 @@ function playPosPaymentChime(ctx: AudioContext): boolean {
   return true;
 }
 async function posPayosApi(path:string, body?:unknown) {
-  const token=localStorage.getItem("token");
-  const res=await fetch(`${getApiBaseUrl()}/orders/pos-payos/${path}`,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),cache:"no-store"});
+
+  const res=await apiFetch(`/orders/pos-payos/${path}`,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)}),cache:"no-store"});
   const data=await res.json().catch(()=>null);
   if(!res.ok||!data)throw new Error(Array.isArray(data?.message)?data.message.join(", "):data?.message||"Không kết nối được thanh toán payOS.");
   return data;
@@ -101,8 +102,6 @@ type PosPaymentRule = {
   priority: number;
   enabled: boolean;
 };
-
-
 
 type PosBankAccount = {
   id: string;
@@ -370,14 +369,6 @@ function userHasPermission(user: any, permission: string) {
   return keys.has("*") || keys.has(permission);
 }
 
-function getApiBaseUrl() {
-  return (
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    API_BASE
-  ).replace(/\/$/, "");
-}
-
 function normalizeBankLookup(value: any) {
   return String(value || "")
     .toLowerCase()
@@ -457,7 +448,6 @@ function buildSafeTransferNote(value: any) {
       .slice(0, 25) || "POS"
   );
 }
-
 
 function normalizeColorImageKey(value?: string | null) {
   return String(value || "")
@@ -609,6 +599,7 @@ export default function PosPageClient() {
   const [posPayosSession,setPosPayosSession]=useState<PosPayosSession|null>(null);
   const [posPayosBusy,setPosPayosBusy]=useState(false);
   const [posPayosLoading,setPosPayosLoading]=useState(true);
+  const [posPayosConfigReady,setPosPayosConfigReady]=useState(false);
   const [posPayosError,setPosPayosError]=useState("");
   const posPayosLockRef=useRef(true);
   const posPayosActionRef=useRef(false);
@@ -683,10 +674,10 @@ export default function PosPageClient() {
   }, [posPayosSession?.code, posPayosSession?.state, posPayosSession?.amount, posPayosSession?.amountPaid, posPayosAudioRevision]);
   const loadPosPayos=async()=>{
     const version=++posPayosVersionRef.current;
-    setPosPayosLoading(true);posPayosLockRef.current=true;
+    setPosPayosLoading(true);setPosPayosConfigReady(false);posPayosLockRef.current=true;
     try{const data=await posPayosApi("active");if(version!==posPayosVersionRef.current)return;
-      setPosPayosConfig({enabled:data.enabled===true,sourceIds:Array.isArray(data.sourceIds)?data.sourceIds:[]});setPosPayosSession(data.active||null);posPayosLockRef.current=Boolean(data.active);setPosPayosError("");
-    }catch(err:any){if(version!==posPayosVersionRef.current)return;setPosPayosError(err?.message||"Chưa kiểm tra được phiên payOS.");/* Backend also blocks legacy payment if an active session exists. */posPayosLockRef.current=false;}
+      setPosPayosConfig({enabled:data.enabled===true,sourceIds:Array.isArray(data.sourceIds)?data.sourceIds:[]});setPosPayosConfigReady(true);setPosPayosSession(data.active||null);posPayosLockRef.current=Boolean(data.active);setPosPayosError("");
+    }catch(err:any){if(version!==posPayosVersionRef.current)return;setPosPayosError(err?.message||"Chưa kiểm tra được phiên payOS.");/* Unknown configuration: never silently fall back to a manual paid order. */posPayosLockRef.current=true;}
     finally{if(version===posPayosVersionRef.current)setPosPayosLoading(false);}
   };
   useEffect(()=>{void loadPosPayos();return()=>{++posPayosVersionRef.current;};},[]);
@@ -696,7 +687,10 @@ export default function PosPageClient() {
     if(!activePosPayosCode||["PAID","COMPLETED","CLOSED","SAVED_PENDING_FINANCE"].includes(activePosPayosState||""))return;
     let stopped=false,running=false;
     const tick=async()=>{if(stopped||running||posPayosActionRef.current)return;running=true;const version=posPayosVersionRef.current;try{const result=await posPayosApi(`${activePosPayosCode}/status`);if(!stopped&&version===posPayosVersionRef.current){setPosPayosSession(result);setPosPayosError("");}}catch(err:any){if(!stopped&&version===posPayosVersionRef.current)setPosPayosError(err?.message||"Đang mất kết nối; chưa xác nhận được tiền.");}finally{running=false;}};
-    const timer=setInterval(()=>void tick(),5000);void tick();return()=>{stopped=true;clearInterval(timer);};
+    const onFocus=()=>{void tick();};
+    const onVisible=()=>{if(document.visibilityState==="visible")void tick();};
+    window.addEventListener("focus",onFocus);document.addEventListener("visibilitychange",onVisible);
+    const timer=setInterval(()=>void tick(),5000);void tick();return()=>{stopped=true;clearInterval(timer);window.removeEventListener("focus",onFocus);document.removeEventListener("visibilitychange",onVisible);};
   },[activePosPayosCode,activePosPayosState]);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -740,9 +734,8 @@ export default function PosPageClient() {
     const version = ++rulesLoadVersionRef.current;
     setRulesLoading(true);
     try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`${getApiBaseUrl()}/payment-sources/pos-rules`, {
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+
+      const res = await apiFetch(`/payment-sources/pos-rules`, {
         cache: "no-store",
       });
       const payload = await res.json().catch(() => null);
@@ -771,10 +764,10 @@ export default function PosPageClient() {
     setRulesSaving(true);
     setRulesError("");
     try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`${getApiBaseUrl()}/payment-sources/pos-rules`, {
+
+      const res = await apiFetch(`/payment-sources/pos-rules`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items: next }),
       });
       const result = await res.json().catch(() => null);
@@ -838,24 +831,22 @@ export default function PosPageClient() {
 
   useEffect(() => {
     const run = async () => {
-      const apiBase = getApiBaseUrl();
-      const token = localStorage.getItem("token");
 
       const candidates = [
-        `${apiBase}/branches`,
-        `${apiBase}/settings/branches`,
-        `${apiBase}/warehouses`,
-        `${apiBase}/settings/warehouses`,
+        `/branches`,
+        `/settings/branches`,
+        `/warehouses`,
+        `/settings/warehouses`,
       ];
 
       let rows: any[] = [];
 
       for (const url of candidates) {
         try {
-          const res = await fetch(url, {
+          const res = await apiFetch(url, {
             headers: {
               "Content-Type": "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+
             },
             cache: "no-store",
           });
@@ -926,12 +917,11 @@ export default function PosPageClient() {
   useEffect(() => {
     const run = async () => {
       try {
-        const apiBase = getApiBaseUrl();
-        const token = localStorage.getItem("token");
-        const res = await fetch(`${apiBase}/promotions`, {
+
+        const res = await apiFetch(`/promotions`, {
           headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+
           },
           cache: "no-store",
         });
@@ -958,13 +948,12 @@ export default function PosPageClient() {
 
   useEffect(() => {
     const run = async () => {
-      const apiBase = getApiBaseUrl();
-      const token = localStorage.getItem("token");
+      try {
 
-      const res = await fetch(`${apiBase}/payment-sources`, {
+      const res = await apiFetch(`/payment-sources`, {
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+
         },
         cache: "no-store",
       });
@@ -979,6 +968,9 @@ export default function PosPageClient() {
           : [];
 
       setPaymentSources(rows);
+      } catch (err: any) {
+        setError(err?.message || "Không tải được nguồn tiền POS.");
+      }
     };
 
     void run();
@@ -1015,12 +1007,11 @@ export default function PosPageClient() {
   useEffect(() => {
     const run = async () => {
       try {
-        const apiBase = getApiBaseUrl();
-        const token = localStorage.getItem("token");
-        const res = await fetch(`${apiBase}/orders/pos-bank-accounts`, {
+
+        const res = await apiFetch(`/orders/pos-bank-accounts`, {
           headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+
           },
           cache: "no-store",
         });
@@ -1402,10 +1393,9 @@ export default function PosPageClient() {
     let cancelled = false;
     const handle = setTimeout(async () => {
       try {
-        const token = localStorage.getItem("token");
-        const res = await fetch(`${getApiBaseUrl()}/payment-sources/pos-customer-history?phone=${encodeURIComponent(phone)}`, {
-          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          cache: "no-store",
+
+        const res = await apiFetch(`/payment-sources/pos-customer-history?phone=${encodeURIComponent(phone)}`, {
+            cache: "no-store",
         });
         const result = await res.json().catch(() => null);
         if (!res.ok) throw new Error("Không tra cứu được lịch sử khách hàng.");
@@ -1488,15 +1478,12 @@ export default function PosPageClient() {
   const searchReturnOrders = async () => {
     if (!returnSearch.trim()) return;
 
-    const apiBase = getApiBaseUrl();
-    const token = localStorage.getItem("token");
-
-    const res = await fetch(
-      `${apiBase}/orders?search=${encodeURIComponent(returnSearch)}&limit=20&status=COMPLETED`,
+    const res = await apiFetch(
+      `/orders?search=${encodeURIComponent(returnSearch)}&limit=20&status=COMPLETED`,
       {
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+
         },
         cache: "no-store",
       },
@@ -1520,13 +1507,11 @@ export default function PosPageClient() {
   };
 
   const pickReturnOrder = async (order: any) => {
-    const apiBase = getApiBaseUrl();
-    const token = localStorage.getItem("token");
 
-    const res = await fetch(`${apiBase}/orders/${order.id}`, {
+    const res = await apiFetch(`/orders/${order.id}`, {
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+
       },
       cache: "no-store",
     });
@@ -1943,6 +1928,7 @@ export default function PosPageClient() {
     customerPhone,
     posPayosConfig,
     posPayosLoading,
+    posPayosConfigReady,
     posPayosBusy,
     saving,
     mustPay,
@@ -2208,7 +2194,7 @@ export default function PosPageClient() {
   // All checkout/print paths must route configured transfers through payOS.
   // A single QR intent can be combined with cash or non-payOS sources.
   const routePosPayos = (autoPrint: boolean): boolean => {
-    if (posPayosLoading || posPayosLockRef.current || posPayosActionRef.current) return true;
+    if (!posPayosConfigReady || posPayosLoading || posPayosLockRef.current || posPayosActionRef.current) return true;
     if (eligiblePosPayosRows.length === 0) return false;
     if (eligiblePosPayosRows.length > 1) {
       setError("Mỗi đơn chỉ dùng một khoản QR payOS. Gộp các khoản chuyển khoản payOS vào một nguồn tiền.");
@@ -2311,16 +2297,13 @@ export default function PosPageClient() {
         })),
       };
 
-      const apiBase = getApiBaseUrl();
-      const token = localStorage.getItem("token");
-
       const posPayStartedAt = performance.now();
 
-      const res = await fetch(`${apiBase}/orders`, {
+      const res = await apiFetch(`/orders`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+
         },
         body: JSON.stringify(payload),
       });
@@ -2384,7 +2367,7 @@ export default function PosPageClient() {
     const w=preparedWindow&&!preparedWindow.closed?preparedWindow:window.open("","_blank","width=420,height=640");
     if(!w){setPosPayosError("Trình duyệt chặn cửa sổ in. Hãy bật pop-up.");return;}
     const esc=(v:any)=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
-    w.document.open();w.document.write(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>QR thanh toán POS</title><style>@page{size:80mm auto;margin:0}body{width:72mm;margin:4mm auto;font:13px Arial,sans-serif;text-align:center}img{width:52mm;height:52mm;object-fit:contain}h2{font-size:18px}p{margin:5px 0}</style></head><body><h2>THE 1970</h2><p>PHIẾU YÊU CẦU THANH TOÁN POS</p><h2>${esc(currency(session.amount))}</h2><img src="${esc(session.qrUrl)}" alt="QR payOS"><p>${esc(session.accountName)}</p><p>${esc(session.description||String(session.code))}</p><p>Chi nhánh: ${esc(session.branchId)}</p><p>Quét mã một lần. Chờ POS xác nhận.</p><p>Đây không phải hóa đơn đã thanh toán.</p><script>window.onload=function(){window.focus();window.print();setTimeout(function(){window.close()},500)};</script></body></html>`);w.document.close();
+    w.document.open();w.document.write(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>QR thanh toán POS</title><style>@page{size:80mm auto;margin:0}body{width:72mm;margin:4mm auto;font:13px Arial,sans-serif;text-align:center}img{width:52mm;height:52mm;object-fit:contain}h2{font-size:18px}p{margin:5px 0}</style></head><body><h2>THE 1970</h2><p>PHIẾU YÊU CẦU THANH TOÁN POS</p><h2>${esc(currency(session.amount))}</h2><img src="${esc(session.qrUrl)}" alt="QR payOS"><p>${esc(session.accountName)}</p><p>${esc(session.description||String(session.code))}</p><p>Chi nhánh: ${esc(session.branchId)}</p><p>Quét mã một lần. Chờ POS xác nhận.</p><p>Đây không phải hóa đơn đã thanh toán.</p><script>window.onload=function(){window.focus();window.print();setTimeout(function(){try{window.opener&&window.opener.focus()}catch(e){}window.close()},500)};</script></body></html>`);w.document.close();
   };
   const posPayosAction=async(action:"retry"|"cancel"|"finalize"|"ack")=>{
     const session=posPayosSession;if(!session||posPayosActionRef.current)return;
@@ -2397,8 +2380,9 @@ export default function PosPageClient() {
         if(!order?.id)throw new Error("Chưa xác định được đơn đã lưu. Kiểm tra lại phiên, không thanh toán lần nữa.");
         setLastPosOrder(order);setPosPayosSession({...session,state:"COMPLETED",orderId:order.id,orderCode:order.orderCode});
         if(printWindow)handlePrintReceipt(order,printWindow,undefined,true);
-        await posPayosApi(`${session.code}/ack`,{});setPosPayosSession(null);posPayosLockRef.current=true;
-        router.push(`/orders/${encodeURIComponent(order.id)}?created=1&pos=1`);
+        // Keep the verified payment visible, including the newly assigned order code.
+        // Only the explicit acknowledgement button may close this session / navigate.
+        posPayosLockRef.current=true;
       }else if(action==="ack"){
         await posPayosApi(`${session.code}/ack`,{});setPosPayosSession(null);posPayosLockRef.current=Boolean(session.orderId);
         if(session.orderId)router.push(`/orders/${encodeURIComponent(session.orderId)}?created=1&pos=1`);
@@ -2966,7 +2950,7 @@ export default function PosPageClient() {
           <button
             type="button"
             onClick={requestPayAndPrint}
-            disabled={saving || posPayosBusy || posPayosLoading || !!posPayosSession || !lines.length}
+            disabled={saving || posPayosBusy || posPayosLoading || !posPayosConfigReady || !!posPayosSession || !lines.length}
             className="mt-4 h-14 w-full rounded-[22px] bg-neutral-950 text-base font-bold text-white shadow-lg shadow-neutral-200 transition hover:bg-neutral-800 disabled:bg-neutral-300 disabled:shadow-none"
           >
             {saving ? "ĐANG LƯU..." : eligiblePosPayosRows.length ? "IN QR PAYOS & CHỜ TIỀN (F1)" : "THANH TOÁN VÀ IN (F1)"}
@@ -3063,21 +3047,22 @@ export default function PosPageClient() {
         </div>
       ) : null}
 
-      {posPayosBusy&&!posPayosSession ? <div role="status" className="fixed inset-0 z-[9999] grid place-items-center bg-black/40"><div className="rounded-2xl bg-white p-6 font-semibold shadow-xl">Đang tạo yêu cầu payOS… Không bấm thanh toán lại.</div></div>:null}
-      {posPayosSession ? (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Thanh toán POS payOS">
+      {typeof document !== "undefined" && posPayosBusy&&!posPayosSession ? createPortal(<div role="status" className="fixed inset-0 grid place-items-center bg-black/40" style={{zIndex:2147483646}}><div className="rounded-2xl bg-white p-6 font-semibold shadow-xl">Đang tạo yêu cầu payOS… Không bấm thanh toán lại.</div></div>,document.body):null}
+      {typeof document !== "undefined" && posPayosSession ? createPortal(
+        <div className="fixed inset-0 flex items-center justify-center bg-black/50 p-4" style={{zIndex:2147483646}} role="dialog" aria-modal="true" aria-label="Thanh toán POS payOS">
           <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-3xl bg-white p-6 shadow-2xl">
             <div className="text-center text-xs font-bold tracking-[0.25em] text-neutral-500">THE 1970 · POS · PAYOS</div>
-            <h2 className={`mt-3 text-center text-xl font-bold ${["PAID","COMPLETED"].includes(posPayosSession.state)?"text-emerald-700":""}`}>{posPayosSession.state==="PAID"?"✓ Đã nhận đủ tiền":posPayosSession.state==="COMPLETED"?"✓ Đơn POS đã lưu":posPayosSession.state==="SAVED_PENDING_FINANCE"?"Đơn đã lưu · chờ đồng bộ phiếu thu":posPayosSession.state==="CLOSED"?"Yêu cầu đã đóng":posPayosSession.state==="REVIEW"?"Cần đối soát giao dịch":posPayosSession.state==="PARTIAL"?"Đã nhận một phần":posPayosSession.state==="EXPIRED_PENDING"?"QR hết hạn · đang xác minh":"Quét QR chuyển khoản"}</h2>
+            <h2 className={`mt-3 text-center text-xl font-bold ${["PAID","COMPLETED"].includes(posPayosSession.state)?"text-emerald-700":""}`}>{posPayosSession.state==="PAID"?"✓ Đã nhận đủ tiền":posPayosSession.state==="COMPLETED"?"✓ Đơn POS đã lưu":posPayosSession.state==="SAVED_PENDING_FINANCE"?"Đơn đã lưu · chờ đồng bộ phiếu thu":posPayosSession.state==="CLOSED"?"Yêu cầu đã đóng":posPayosSession.state==="REVIEW"?"Cần đối soát giao dịch":posPayosSession.state==="PARTIAL"?"Đã nhận một phần":posPayosSession.state==="EXPIRED_PENDING"?"QR hết hạn · đang xác minh":"CHƯA THANH TOÁN · CHỜ KHÁCH QUÉT QR"}</h2>
             <div className="mt-2 text-center text-3xl font-bold">{currency(posPayosSession.amount)}</div>
             <p className="mt-1 text-center text-sm text-neutral-600">{posPayosSession.sourceName} · {posPayosSession.branchId} · {posPayosSession.customerName} · {posPayosSession.itemCount} SP</p>
-            {isVerifiedPosPayment(posPayosSession) ? (
-              <div role="status" aria-live="polite" className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-center text-emerald-900">
+            {(isVerifiedPosPayment(posPayosSession) || ((posPayosSession.state === "COMPLETED" || posPayosSession.state === "SAVED_PENDING_FINANCE") && !!posPayosSession.orderId && posPayosSession.amount > 0 && posPayosSession.amountPaid === posPayosSession.amount)) ? (
+              <div role="alert" aria-live="assertive" className="mt-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-6 text-center text-emerald-900">
                 <div className="text-2xl" aria-hidden="true">✓</div>
-                <div className="text-base font-bold">THANH TOÁN THÀNH CÔNG</div>
-                <div className="mt-1 text-3xl font-bold">+{currency(posPayosSession.amountPaid)}</div>
+                <div className="text-xl font-bold">THANH TOÁN THÀNH CÔNG</div>
+                <div className="mt-2 text-5xl font-bold">+{currency(posPayosSession.amountPaid)}</div>
                 <div className="mt-2 text-sm font-medium">{posPayosSession.customerName || "Khách POS"}</div>
-                <div className="mt-1 break-all text-xs">Mã giao dịch payOS: {posPayosSession.code}</div>
+                <div className="mt-2 break-all text-sm">Mã giao dịch payOS: {posPayosSession.code}</div>
+                {posPayosSession.orderCode ? <div className="mt-1 text-sm font-bold">Mã đơn: {posPayosSession.orderCode}</div> : null}
                 <div className="mt-1 text-xs">{posPayosSession.sourceName} · {posPayosSession.branchId}</div>
                 {posPayosSoundBlocked ? <button type="button" onClick={() => void unlockPosPayosAudio(true)} className="mt-3 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold">Bật âm thanh nhận tiền</button> : null}
               </div>
@@ -3098,12 +3083,12 @@ export default function PosPageClient() {
             {posPayosError?<p className="mt-3 text-sm text-red-700">{posPayosError}</p>:null}
             {["PENDING","PARTIAL","LINK_UNAVAILABLE","EXPIRED_PENDING","REVIEW"].includes(posPayosSession.state)?<p className="mt-3 text-center text-sm text-neutral-500">Tự kiểm tra mỗi 5 giây. Không yêu cầu khách chuyển khoản lần nữa nếu tiền đã về.</p>:null}
             {["PAID","SAVED_PENDING_FINANCE"].includes(posPayosSession.state)?<button type="button" disabled={posPayosBusy} onClick={()=>void posPayosAction("finalize")} className="mt-4 w-full rounded-xl bg-emerald-700 py-3 font-bold text-white disabled:opacity-50">{posPayosBusy?"Đang lưu…":posPayosSession.state==="SAVED_PENDING_FINANCE"?"THỬ ĐỒNG BỘ PHIẾU THU & IN BILL":posPayosSession.otherPayments.length?"ĐÃ THU CÁC KHOẢN CÒN LẠI · HOÀN TẤT & IN":"HOÀN TẤT ĐƠN & IN BILL"}</button>:null}
-            {["COMPLETED","CLOSED"].includes(posPayosSession.state)?<button type="button" disabled={posPayosBusy} onClick={()=>void posPayosAction("ack")} className="mt-4 w-full rounded-xl bg-black py-3 font-bold text-white disabled:opacity-50">{posPayosSession.orderId?"MỞ ĐƠN ĐÃ LƯU":"QUAY LẠI POS"}</button>:null}
+            {["COMPLETED","CLOSED"].includes(posPayosSession.state)?<button type="button" disabled={posPayosBusy} onClick={()=>void posPayosAction("ack")} className="mt-4 w-full rounded-xl bg-black py-3 font-bold text-white disabled:opacity-50">{posPayosSession.orderId?"ĐÃ XEM THÔNG BÁO · MỞ ĐƠN HÀNG":"QUAY LẠI POS"}</button>:null}
             {posPayosSession.state==="LINK_UNAVAILABLE"?<button type="button" disabled={posPayosBusy} onClick={()=>void posPayosAction("retry")} className="mt-3 w-full rounded-xl border py-3 font-semibold disabled:opacity-50">Thử tạo lại cùng mã thanh toán</button>:null}
             {!['PAID','CLOSED','COMPLETED','SAVED_PENDING_FINANCE'].includes(posPayosSession.state)&&posPayosSession.amountPaid===0?<button type="button" disabled={posPayosBusy} onClick={()=>void posPayosAction("cancel")} className="mt-3 w-full rounded-xl border border-neutral-300 py-3 font-semibold disabled:opacity-50">Hủy yêu cầu (chỉ khi chưa nhận tiền)</button>:null}
             <p className="mt-3 text-xs text-neutral-500">Phiên được lưu trên máy chủ. Nếu tải lại trang, phiên đang thanh toán sẽ mở lại. Không sửa giỏ trong khi đang thanh toán.</p>
           </div>
-        </div>
+        </div>,document.body
       ):null}
       {printSourcePickerOpen ? (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4">
@@ -3774,7 +3759,6 @@ export default function PosPageClient() {
     </div>
   );
 }
-
 
 // Use a few stable thumbnail sizes across pages to reuse browser/CDN caches.
 // Original URLs remain in product data and in the full-size image viewer.
