@@ -1941,6 +1941,13 @@ export default function PosPageClient() {
     note,
     customerName,
     customerPhone,
+    posPayosConfig,
+    posPayosLoading,
+    posPayosBusy,
+    saving,
+    mustPay,
+    autoPromotionDiscount,
+    unlockPosPayosAudio,
   ]);
 
   useEffect(() => {
@@ -1953,6 +1960,7 @@ export default function PosPageClient() {
     sourceRowId?: string,
     verifiedPos = false,
   ) => {
+    if (!verifiedPos && routePosPayos(true)) { if (preparedWindow && !preparedWindow.closed) preparedWindow.close(); return; }
     if(!verifiedPos&&posPayosLockRef.current){if(preparedWindow&&!preparedWindow.closed)preparedWindow.close();setError("Đang có phiên payOS. Không in mã QR thủ công để tránh thu trùng tiền.");return;}
     const receiptLines: PosLine[] = verifiedPos && Array.isArray(order?.items) ? order.items.map((i:any)=>({variantId:String(i.variantId||""),sku:String(i.sku||""),productName:String(i.productName||""),color:i.color,size:i.size,price:Number(i.unitPrice||0),stock:0,qty:Number(i.qty||0)})) : lines;
 
@@ -2193,8 +2201,27 @@ export default function PosPageClient() {
     (row) => row.paymentSourceId && moneyNumber(row.amount) > 0,
   );
 
+  const eligiblePosPayosRows = activePrintSources.filter(row =>
+    posPayosConfig.enabled && posPayosConfig.sourceIds.includes(row.paymentSourceId),
+  );
+
+  // All checkout/print paths must route configured transfers through payOS.
+  // A single QR intent can be combined with cash or non-payOS sources.
+  const routePosPayos = (autoPrint: boolean): boolean => {
+    if (posPayosLoading || posPayosLockRef.current || posPayosActionRef.current) return true;
+    if (eligiblePosPayosRows.length === 0) return false;
+    if (eligiblePosPayosRows.length > 1) {
+      setError("Mỗi đơn chỉ dùng một khoản QR payOS. Gộp các khoản chuyển khoản payOS vào một nguồn tiền.");
+      return true;
+    }
+    setPrintSourcePickerOpen(false);
+    void startPosPayos(eligiblePosPayosRows[0], autoPrint);
+    return true;
+  };
+
   const requestPayAndPrint = () => {
     if (saving || legacyPayRef.current || posPayosLockRef.current || posPayosActionRef.current) return;
+    if (routePosPayos(true)) return;
     if (activePrintSources.length > 1) {
       setPrintSourcePickerOpen(true);
       return;
@@ -2204,6 +2231,7 @@ export default function PosPageClient() {
 
   const handlePay = async (printSourceRowId?: string) => {
     if(legacyPayRef.current||posPayosLockRef.current||posPayosActionRef.current)return;
+    if (routePosPayos(true)) return;
     if (!branchId) {
       setError("Chưa có chi nhánh.");
       return;
@@ -2327,26 +2355,33 @@ export default function PosPageClient() {
     }
   };
 
-  const startPosPayos=async(row:PaymentRow)=>{
+  const startPosPayos=async(row:PaymentRow,autoPrint=false)=>{
     if(saving||legacyPayRef.current||posPayosLockRef.current||posPayosActionRef.current)return;
     if(!branchId||!lines.length||(!customerName.trim()&&!customerPhone.trim())){setError("Cần đủ chi nhánh, sản phẩm và thông tin khách hàng.");return;}
     const valid=paymentRows.filter(r=>r.paymentSourceId&&moneyNumber(r.amount)>0);
+    if (valid.filter(r=>posPayosConfig.sourceIds.includes(r.paymentSourceId)).length !== 1) {setError("Mỗi đơn chỉ dùng một khoản QR payOS. Hãy gộp khoản chuyển khoản.");return;}
     const paymentIndex=valid.findIndex(r=>r.id===row.id);
     if(paymentIndex<0||valid.reduce((n,r)=>n+moneyNumber(r.amount),0)!==mustPay){setError("Tổng nguồn tiền phải bằng số tiền khách phải trả.");return;}
     const qrAccountId=row.qrAccountId||selectedPosBankAccountId;
     if(!qrAccountId){setError("Chọn tài khoản QR đã liên kết payOS.");return;}
     void unlockPosPayosAudio();
     const payload={branchId,customerName:customerName.trim()||"Khách POS",customerPhone:customerPhone.trim(),note:["Đơn POS bán tại quầy",note.trim()?`Ghi chú: ${note.trim()}`:"",discountNumber?`Giảm giá POS nhập tay: ${discountNumber}`:"",autoPromotionDiscount?`Khuyến mại tự động: ${autoPromotionDiscount}`:""].filter(Boolean).join(" | "),discountAmount:discountNumber,payments:valid.map(r=>({paymentSourceId:r.paymentSourceId,amount:moneyNumber(r.amount)})),items:lines.map(l=>({variantId:l.variantId,qty:Number(l.qty)}))};
+    const printWindow = autoPrint ? window.open("", "_blank", "width=420,height=640") : null;
     posPayosActionRef.current=true;posPayosLockRef.current=true;++posPayosVersionRef.current;setPosPayosBusy(true);setError("");setPosPayosError("");
-    try{const result=await posPayosApi("start",{order:payload,paymentIndex,qrAccountId});setPosPayosSession(result);}
-    catch(err:any){setError(err?.message||"Không tạo được QR payOS.");await loadPosPayos();}
+    try {
+      const result=await posPayosApi("start",{order:payload,paymentIndex,qrAccountId});
+      setPosPayosSession(result);
+      if(autoPrint && result.state==="PENDING" && result.qrUrl) {
+        if (printWindow && !printWindow.closed) printPosPayosQr(result, printWindow);
+        else setPosPayosError("Trình duyệt chặn cửa sổ in. Bấm In phiếu QR thanh toán để in lại cùng mã.");
+      } else if(printWindow && !printWindow.closed) printWindow.close();
+    } catch(err:any){if(printWindow&&!printWindow.closed)printWindow.close();setError(err?.message||"Không tạo được QR payOS.");await loadPosPayos();}
     finally{posPayosActionRef.current=false;setPosPayosBusy(false);}
   };
-  const printPosPayosQr=()=>{
-    const session=posPayosSession;
-    if(!session||session.state!=="PENDING"||!session.qrUrl||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(session.qrUrl))return;
+  const printPosPayosQr=(session:PosPayosSession|null=posPayosSession,preparedWindow?:Window|null)=>{
+    if(!session||session.state!=="PENDING"||!session.qrUrl||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(session.qrUrl)){if(preparedWindow&&!preparedWindow.closed)preparedWindow.close();return;}
     void unlockPosPayosAudio();
-    const w=window.open("","_blank","width=420,height=640");
+    const w=preparedWindow&&!preparedWindow.closed?preparedWindow:window.open("","_blank","width=420,height=640");
     if(!w){setPosPayosError("Trình duyệt chặn cửa sổ in. Hãy bật pop-up.");return;}
     const esc=(v:any)=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
     w.document.open();w.document.write(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>QR thanh toán POS</title><style>@page{size:80mm auto;margin:0}body{width:72mm;margin:4mm auto;font:13px Arial,sans-serif;text-align:center}img{width:52mm;height:52mm;object-fit:contain}h2{font-size:18px}p{margin:5px 0}</style></head><body><h2>THE 1970</h2><p>PHIẾU YÊU CẦU THANH TOÁN POS</p><h2>${esc(currency(session.amount))}</h2><img src="${esc(session.qrUrl)}" alt="QR payOS"><p>${esc(session.accountName)}</p><p>${esc(session.description||String(session.code))}</p><p>Chi nhánh: ${esc(session.branchId)}</p><p>Quét mã một lần. Chờ POS xác nhận.</p><p>Đây không phải hóa đơn đã thanh toán.</p><script>window.onload=function(){window.focus();window.print();setTimeout(function(){window.close()},500)};</script></body></html>`);w.document.close();
@@ -2926,6 +2961,7 @@ export default function PosPageClient() {
           </div>
 
           {posPayosError&&!posPayosSession?<div className="mt-2 text-xs text-amber-700">{posPayosError} <button type="button" className="underline" disabled={posPayosLoading||posPayosBusy||saving} onClick={()=>void loadPosPayos()}>Kiểm tra lại payOS</button></div>:null}
+          {posPayosConfig.enabled && eligiblePosPayosRows.length===0 && activePrintSources.length>0 && <p className="mt-2 text-xs text-neutral-500">Nguồn tiền đang chọn không thuộc danh sách payOS. Thanh toán theo luồng thông thường.</p>}
           {posPayosConfig.enabled&&posPayosConfig.sourceIds.length===0?<p className="mt-2 text-xs text-amber-700">Chưa cấu hình nguồn tiền POS payOS trên Railway.</p>:null}
           <button
             type="button"
@@ -2933,7 +2969,7 @@ export default function PosPageClient() {
             disabled={saving || posPayosBusy || posPayosLoading || !!posPayosSession || !lines.length}
             className="mt-4 h-14 w-full rounded-[22px] bg-neutral-950 text-base font-bold text-white shadow-lg shadow-neutral-200 transition hover:bg-neutral-800 disabled:bg-neutral-300 disabled:shadow-none"
           >
-            {saving ? "ĐANG LƯU..." : "THANH TOÁN VÀ IN (F1)"}
+            {saving ? "ĐANG LƯU..." : eligiblePosPayosRows.length ? "IN QR PAYOS & CHỜ TIỀN (F1)" : "THANH TOÁN VÀ IN (F1)"}
           </button>
 
           <button
@@ -3048,7 +3084,7 @@ export default function PosPageClient() {
             ) : null}
             {posPayosSession.state === "PENDING" && !posPayosAudioReady ? <button type="button" onClick={() => void unlockPosPayosAudio(true)} className="mx-auto mt-2 block text-xs font-medium text-neutral-600 underline">Bật tiếng chuông nhận tiền</button> : null}
             {posPayosSession.qrUrl?<img className="mx-auto mt-4 h-60 w-60 object-contain" src={posPayosSession.qrUrl} alt="QR payOS"/>:null}
-            {posPayosSession.state==="PENDING"&&posPayosSession.qrUrl?<button type="button" disabled={posPayosBusy} onClick={printPosPayosQr} className="mx-auto mt-2 block rounded-xl border px-4 py-2 text-sm font-semibold">In phiếu QR thanh toán</button>:null}
+            {posPayosSession.state==="PENDING"&&posPayosSession.qrUrl?<button type="button" disabled={posPayosBusy} onClick={()=>printPosPayosQr()} className="mx-auto mt-2 block rounded-xl border px-4 py-2 text-sm font-semibold">In phiếu QR thanh toán</button>:null}
             {posPayosSession.checkoutUrl?<a className="mt-2 block text-center text-sm font-semibold text-emerald-800 underline" href={posPayosSession.checkoutUrl} target="_blank" rel="noopener noreferrer">Mở trang thanh toán payOS</a>:null}
             <div className="mt-4 space-y-2 rounded-xl border border-neutral-200 p-4 text-sm">
               <div className="flex justify-between gap-2"><span>Tổng đơn hàng</span><strong>{currency(posPayosSession.total)}</strong></div>
