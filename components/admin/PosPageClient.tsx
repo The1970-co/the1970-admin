@@ -2458,7 +2458,9 @@ export default function PosPageClient() {
   // Thanh toán hỗn hợp vẫn yêu cầu nhân viên xác nhận các khoản ngoài payOS.
   useEffect(()=>{
     const session=posPayosSession;
-    if(!isVerifiedPosPayment(session)||!session||session.otherPayments.length||posPayosActionRef.current||posPayosBusy||autoFinalizedPosRef.current.has(session.code))return;
+    if(!session||posPayosActionRef.current||posPayosBusy||autoFinalizedPosRef.current.has(session.code))return;
+    const resumeSaved = session.state === "SAVED_PENDING_FINANCE" && !!session.orderId && session.amount > 0 && session.amountPaid === session.amount;
+    if(!resumeSaved && (!isVerifiedPosPayment(session)||session.otherPayments.length))return;
     autoFinalizedPosRef.current.add(session.code);
     void posPayosAction("finalize");
   },[posPayosSession?.code,posPayosSession?.state,posPayosSession?.amountPaid,posPayosBusy]);
