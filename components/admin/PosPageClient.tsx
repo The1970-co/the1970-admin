@@ -130,6 +130,54 @@ type VietQrBankOption = {
   transferSupported?: number;
 };
 
+// Owner/Admin only. Credentials are write-only, never restored into form fields.
+type PosChannelConfig = {bin:string;accountNumber:string;legacy:boolean};
+function PosPayosChannelSettings({accounts,banks,onSaved}:{accounts:PosBankAccount[];banks:VietQrBankOption[];onSaved:()=>void}) {
+  const [configured,setConfigured]=useState<PosChannelConfig[]>([]);
+  const [ready,setReady]=useState(false);
+  const [canAdd,setCanAdd]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [accountId,setAccountId]=useState("");
+  const [message,setMessage]=useState("");
+  const [error,setError]=useState("");
+  const clientRef=useRef<HTMLInputElement>(null),apiRef=useRef<HTMLInputElement>(null),secretRef=useRef<HTMLInputElement>(null);
+  const apply=(data:any)=>{setConfigured(Array.isArray(data?.configured)?data.configured:[]);setCanAdd(data?.canAdd===true);setReady(true);};
+  const load=async()=>{setReady(false);setError("");try{apply(await posPayosApi("channels"));}catch(e:any){setError(e?.message||"Không đọc được cấu hình payOS.");}};
+  useEffect(()=>{void load();},[]);
+  const accountMeta=(a:PosBankAccount)=>({bin:resolveVietQrBankId(a,banks),accountNumber:String(a.accountNumber||"").replace(/\s/g,"")});
+  const isLinked=(a:PosBankAccount)=>{const m=accountMeta(a);return configured.some(c=>c.bin===m.bin&&c.accountNumber===m.accountNumber);};
+  const available=accounts.filter(a=>a.isActive&&!isLinked(a)&&/^\d{6}$/.test(accountMeta(a).bin));
+  const save=async()=>{
+    if(busy||!ready||!canAdd)return;
+    const account=available.find(a=>String(a.id)===accountId);
+    if(!account){setError("Chọn tài khoản QR chưa cấu hình payOS.");return;}
+    const clientId=clientRef.current?.value.trim()||"",apiKey=apiRef.current?.value.trim()||"",checksumKey=secretRef.current?.value.trim()||"";
+    if(!clientId||!apiKey||!checksumKey){setError("Nhập đủ 3 khóa của kênh payOS.");return;}
+    setBusy(true);setError("");setMessage("");
+    try{
+      apply(await posPayosApi("channels",{qrAccountId:account.id,...accountMeta(account),clientId,apiKey,checksumKey}));
+      setAccountId("");setMessage("Đã lưu kênh và đăng ký webhook. Thử tạo QR kiểm tra đúng ngân hàng và tài khoản nhận trước khi bán thật.");onSaved();
+    }catch(e:any){setError(e?.message||"Không lưu được kênh payOS.");}
+    finally{for(const ref of [clientRef,apiRef,secretRef])if(ref.current)ref.current.value="";setBusy(false);}
+  };
+  return <section className="mt-5 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 space-y-3">
+    <div className="flex items-center justify-between gap-2"><h3 className="font-bold">Xác nhận tự động payOS · nhiều tài khoản</h3><button type="button" disabled={busy} onClick={()=>void load()} className="rounded-lg border bg-white px-3 py-1 text-xs">Tải lại</button></div>
+    <p className="text-xs text-neutral-600">Tài khoản nào có kênh payOS thì tự xác nhận khi chọn QR đó. Quy tắc chi nhánh và nguồn tiền bên dưới không thay đổi.</p>
+    {ready? <div className="space-y-1">{accounts.map(a=><div key={a.id} className="flex justify-between gap-2 rounded-lg border bg-white p-2 text-xs"><span>{a.label} · {a.bankName||a.bankCode} · {a.accountNumber}</span><strong className={isLinked(a)?"text-emerald-700":"text-neutral-500"}>{isLinked(a)?"Đã cấu hình payOS":"VietQR thủ công"}</strong></div>)}</div>:<p className="text-xs text-neutral-500">{error?"Chưa tải được kênh.":"Đang tải kênh..."}</p>}
+    {ready&&!canAdd?<p className="text-xs text-amber-700">Cần thêm PAYOS_POS_CONFIG_KEY (64 ký tự hex) ở Railway Backend để lưu kênh mới. Kênh cũ vẫn giữ nguyên.</p>:null}
+    {ready&&canAdd&&available.length>0?<div className="grid gap-2">
+      <label className="text-xs font-semibold">Tài khoản QR cần liên kết<select disabled={busy} value={accountId} onChange={e=>setAccountId(e.target.value)} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm"><option value="">Chọn tài khoản</option>{available.map(a=><option key={a.id} value={a.id}>{a.label} · {a.bankName||a.bankCode} · {a.accountNumber}</option>)}</select></label>
+      <label className="text-xs font-semibold">Client ID<input ref={clientRef} type="password" autoComplete="new-password" disabled={busy} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm" /></label>
+      <label className="text-xs font-semibold">API Key<input ref={apiRef} type="password" autoComplete="new-password" disabled={busy} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm" /></label>
+      <label className="text-xs font-semibold">Checksum Key<input ref={secretRef} type="password" autoComplete="new-password" disabled={busy} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm" /></label>
+      <button type="button" disabled={busy||!accountId} onClick={()=>void save()} className="rounded-lg bg-black px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">{busy?"Đang lưu...":"+ Liên kết & đăng ký webhook"}</button>
+      <p className="text-xs text-neutral-500">Khóa chỉ nhập khi thêm mới, được mã hóa tại Backend. Không gửi khóa qua tin nhắn hoặc lưu trong trình duyệt. Chỉ dùng kênh mới dành riêng cho THE 1970: thao tác này sẽ đăng ký hoặc thay webhook của kênh đó. Tài khoản phải đúng với kênh trên payOS.</p>
+    </div>:null}
+    {ready&&canAdd&&!available.length?<p className="text-xs text-neutral-500">Thêm tài khoản ở Settings → QR chuyển khoản trước khi liên kết kênh mới.</p>:null}
+    {message?<p role="status" className="text-xs text-emerald-700">{message}</p>:null}{error?<p role="alert" className="text-xs text-red-700">{error}</p>:null}
+  </section>;
+}
+
 type BranchOption = {
   value: string;
   label: string;
@@ -2223,7 +2271,7 @@ export default function PosPageClient() {
   const eligiblePosPayosRows = activePrintSources.filter(isPosPayosRow);
   const selectedQrPayosCandidates = qrPaymentRows.filter(row => isPosPayosSource(row) && Boolean(effectiveQrAccountId(row)));
   const posPayosRoutingError = selectedQrPayosCandidates.length>0 && !posPayosConfig.bankConfigured
-    ? "Chưa cấu hình tài khoản nhận tiền payOS POS trên Railway. Không tự chuyển sang QR thủ công."
+    ? "Chưa cấu hình kênh nhận tiền payOS POS. Kiểm tra Cài đặt thanh toán POS hoặc Railway."
     : selectedQrPayosCandidates.some(row=>!getPaymentQrAccount(row)||!/^\d{6}$/.test(paymentQrMeta(row).qrBankBin))
       ? "Chọn tài khoản QR có mã ngân hàng hợp lệ cho nguồn chuyển khoản."
       : "";
@@ -3059,6 +3107,7 @@ export default function PosPageClient() {
               {rulesError ? <p className="text-sm text-red-600">{rulesError}</p> : null}
               <button type="button" onClick={() => setPaymentSettingsOpen(false)} className="rounded-xl border px-3 py-2">Đóng</button>
             </div>
+            <PosPayosChannelSettings accounts={posBankAccounts} banks={vietQrBanks} onSaved={()=>void loadPosPayos()} />
             <p className="mt-2 text-sm text-neutral-500">Ưu tiên số nhỏ áp dụng trước. Điều kiện lần mua chỉ chạy khi dữ liệu khách hàng có số đơn đã hoàn tất. Các quy tắc hiện lưu trong trình duyệt này, chưa đồng bộ toàn hệ thống.</p>
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               <label className="text-sm">Chi nhánh
