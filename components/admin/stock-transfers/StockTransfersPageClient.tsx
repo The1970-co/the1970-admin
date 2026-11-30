@@ -19,7 +19,6 @@ import {
   confirmStockTransfer,
   createStockTransfer,
   getStockTransferDetail,
-  getStockTransfers,
   previewOutboundSuggestions,
   runAutoRebalanceNow,
   type OutboundSuggestion,
@@ -163,6 +162,34 @@ const DEFAULT_TRANSFER_FILTERS: TransferFilters = {
   dateToFilter: "",
   sortBy: "created_desc",
 };
+
+type TransferDatePreset = "ALL" | "TODAY" | "YESTERDAY" | "LAST_7" | "CUSTOM";
+
+const TRANSFER_DATE_PRESETS: { value: TransferDatePreset; label: string }[] = [
+  { value: "ALL", label: "Tất cả" },
+  { value: "TODAY", label: "Hôm nay" },
+  { value: "YESTERDAY", label: "Hôm qua" },
+  { value: "LAST_7", label: "7 ngày" },
+  { value: "CUSTOM", label: "Tùy chỉnh" },
+];
+
+function transferDateKey(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value || "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function getTransferDateRange(preset: Exclude<TransferDatePreset, "CUSTOM">) {
+  const today = transferDateKey(new Date());
+  const start = new Date(`${today}T00:00:00+07:00`).getTime();
+  const daysAgo = (days: number) => transferDateKey(new Date(start - days * 86400000));
+  if (preset === "TODAY") return { dateFromFilter: today, dateToFilter: today };
+  if (preset === "YESTERDAY") return { dateFromFilter: daysAgo(1), dateToFilter: daysAgo(1) };
+  if (preset === "LAST_7") return { dateFromFilter: daysAgo(6), dateToFilter: today };
+  return { dateFromFilter: "", dateToFilter: "" };
+}
 
 function makeRowId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -434,6 +461,9 @@ export default function StockTransfersPageClient() {
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const listRequestIdRef = useRef(0);
+  const [displayLimit, setDisplayLimit] = useState(50);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -471,6 +501,8 @@ export default function StockTransfersPageClient() {
   const [fromBranchFilter, setFromBranchFilter] = useState("ALL");
   const [toBranchFilter, setToBranchFilter] = useState("ALL");
   const [sourceTypeFilter, setSourceTypeFilter] = useState("ALL");
+  const [datePreset, setDatePreset] = useState<TransferDatePreset>("ALL");
+  const [dateFilterError, setDateFilterError] = useState<string | null>(null);
   const [dateFromFilter, setDateFromFilter] = useState("");
   const [dateToFilter, setDateToFilter] = useState("");
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
@@ -490,6 +522,7 @@ export default function StockTransfersPageClient() {
   const [sortBy, setSortBy] = useState("created_desc");
   const [appliedTransferFilters, setAppliedTransferFilters] =
     useState<TransferFilters>(DEFAULT_TRANSFER_FILTERS);
+  const appliedTransferFiltersRef = useRef<TransferFilters>(DEFAULT_TRANSFER_FILTERS);
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -709,43 +742,23 @@ export default function StockTransfersPageClient() {
   }, [allVariants]);
 
   const transferCatalogEntries = useMemo(() => {
-    return (allVariants as any[])
-      .map((item) => {
-        const skuNorm = normalizeCategoryName(item?.sku);
-        if (!skuNorm) return null;
-
-        return {
-          skuNorm,
-          searchText: normalizeCategoryName(
-            [
-              item?.sku,
-              item?.barcode,
-              item?.productName,
-              item?.color,
-              item?.size,
-            ]
-              .filter(Boolean)
-              .join(" "),
-          ),
-        };
-      })
-      .filter(Boolean) as Array<{ skuNorm: string; searchText: string }>;
+    const entries = new Map<string, string>();
+    for (const item of allVariants) {
+      const searchText = normalizeCategoryName(
+        [item.sku, item.barcode, item.productName, item.color, item.size].filter(Boolean).join(" "),
+      );
+      for (const key of [item.variantId, item.sku]) {
+        if (key) entries.set(normalizeCategoryName(key), searchText);
+      }
+    }
+    return entries;
   }, [allVariants]);
 
   function getTransferCatalogSearchText(transfer: any) {
-    if (!transferCatalogEntries.length) return "";
-
-    const baseText = getTransferSearchText(transfer);
-    if (!baseText) return "";
-
-    const matches: string[] = [];
-
-    for (const entry of transferCatalogEntries) {
-      if (!entry.skuNorm) continue;
-      if (baseText.includes(entry.skuNorm)) matches.push(entry.searchText);
-    }
-
-    return matches.join(" ");
+    return getTransferItems(transfer).map((item: any) =>
+      transferCatalogEntries.get(normalizeCategoryName(item.variantId)) ||
+      transferCatalogEntries.get(normalizeCategoryName(getTransferItemSku(item))) || "",
+    ).join(" ");
   }
 
   const dynamicCategories = useMemo(() => {
@@ -1043,10 +1056,10 @@ export default function StockTransfersPageClient() {
     const noteQ = normalizeCategoryName(active.noteFilter);
     const sourceRefQ = normalizeCategoryName(active.sourceRefFilter);
     const fromDate = active.dateFromFilter
-      ? new Date(`${active.dateFromFilter}T00:00:00`).getTime()
+      ? new Date(`${active.dateFromFilter}T00:00:00+07:00`).getTime()
       : 0;
     const toDate = active.dateToFilter
-      ? new Date(`${active.dateToFilter}T23:59:59`).getTime()
+      ? new Date(`${active.dateToFilter}T00:00:00+07:00`).getTime() + 86400000
       : 0;
     const minQty =
       active.minQtyFilter === "" ? null : Number(active.minQtyFilter);
@@ -1067,12 +1080,13 @@ export default function StockTransfersPageClient() {
           ),
       );
       const totalLinesValue = Number(item.totalLines ?? items.length ?? 0);
-      const baseSearchable = getTransferSearchText(item);
-      const catalogSearchable = getTransferCatalogSearchText(item);
+      const needsSearch = Boolean(q || productQ || skuQ);
+      const baseSearchable = needsSearch ? getTransferSearchText(item) : "";
+      const catalogSearchable = needsSearch ? getTransferCatalogSearchText(item) : "";
       const searchable = normalizeCategoryName(
         `${baseSearchable} ${catalogSearchable}`,
       );
-      const itemText = normalizeCategoryName(
+      const itemText = productQ ? normalizeCategoryName(
         [
           baseSearchable,
           catalogSearchable,
@@ -1086,7 +1100,7 @@ export default function StockTransfersPageClient() {
         ]
           .filter(Boolean)
           .join(" "),
-      );
+      ) : "";
 
       if (q && !searchable.includes(q)) return false;
       if (active.statusFilter !== "ALL" && item.status !== active.statusFilter)
@@ -1108,8 +1122,9 @@ export default function StockTransfersPageClient() {
         return false;
       if (
         active.createdByFilter !== "ALL" &&
-        String(item.createdByName || item.confirmedByName || "") !==
-          active.createdByFilter
+        ![item.createdByName, item.confirmedByName].some(
+          (name) => String(name || "") === active.createdByFilter,
+        )
       )
         return false;
       if (productQ && !itemText.includes(productQ)) return false;
@@ -1163,8 +1178,9 @@ export default function StockTransfersPageClient() {
       const rawDate =
         item.createdAt || item.createdAtText || item.updatedAt || "";
       const createdTime = rawDate ? new Date(rawDate).getTime() : 0;
-      if (fromDate && createdTime && createdTime < fromDate) return false;
-      if (toDate && createdTime && createdTime > toDate) return false;
+      if ((fromDate || toDate) && (!rawDate || !Number.isFinite(createdTime))) return false;
+      if (fromDate && createdTime < fromDate) return false;
+      if (toDate && createdTime >= toDate) return false;
 
       return true;
     });
@@ -1266,8 +1282,41 @@ export default function StockTransfersPageClient() {
     };
   }
 
+  function commitTransferFilters(next: TransferFilters) {
+    if (next.dateFromFilter && next.dateToFilter && next.dateFromFilter > next.dateToFilter) {
+      setDateFilterError("Từ ngày không được lớn hơn đến ngày.");
+      return;
+    }
+    setDateFilterError(null);
+    appliedTransferFiltersRef.current = next;
+    setAppliedTransferFilters(next);
+    setDisplayLimit(50);
+    setSelectedTransferIds([]);
+    // Reload from the database, including historical dates outside the former 100 rows.
+    void loadTransferRows(next);
+  }
+
   function applyTransferFilters() {
-    setAppliedTransferFilters(getDraftTransferFilters());
+    commitTransferFilters(getDraftTransferFilters());
+  }
+
+  function selectTransferDatePreset(preset: TransferDatePreset) {
+    setDatePreset(preset);
+    if (preset === "CUSTOM") {
+      setFilterPanelOpen(true);
+      return;
+    }
+    const range = getTransferDateRange(preset);
+    setDateFromFilter(range.dateFromFilter);
+    setDateToFilter(range.dateToFilter);
+    commitTransferFilters({ ...getDraftTransferFilters(), ...range });
+  }
+
+  function changeTransferDate(field: "dateFromFilter" | "dateToFilter", value: string) {
+    setDatePreset("CUSTOM");
+    if (field === "dateFromFilter") setDateFromFilter(value);
+    else setDateToFilter(value);
+    commitTransferFilters({ ...getDraftTransferFilters(), [field]: value });
   }
 
   function resetTransferFilters() {
@@ -1291,7 +1340,8 @@ export default function StockTransfersPageClient() {
     setDateFromFilter(DEFAULT_TRANSFER_FILTERS.dateFromFilter);
     setDateToFilter(DEFAULT_TRANSFER_FILTERS.dateToFilter);
     setSortBy(DEFAULT_TRANSFER_FILTERS.sortBy);
-    setAppliedTransferFilters(DEFAULT_TRANSFER_FILTERS);
+    setDatePreset("ALL");
+    commitTransferFilters(DEFAULT_TRANSFER_FILTERS);
   }
 
   function formatTransferPrintDate(value: any) {
@@ -1575,32 +1625,49 @@ export default function StockTransfersPageClient() {
     }
   }
 
-  async function loadAll() {
+  async function loadTransferRows(filters = appliedTransferFiltersRef.current) {
+    const requestId = ++listRequestIdRef.current;
+    setLoading(true);
+    setListError(null);
     try {
-      setLoading(true);
-      setError(null);
-
-      // Không hydrate detail từng phiếu ở màn danh sách nữa.
-      // Trước đây trang gọi thêm getStockTransferDetail cho từng phiếu thiếu items,
-      // tạo hàng chục request /stock-transfers/:id và làm màn đứng ~10s.
-      // Danh sách chỉ cần payload list; khi bấm Xem phiếu/In mới lấy detail.
-      const [transfersData, branchesData] = await Promise.all([
-        getStockTransfers(),
-        getBranches(),
-      ]);
-
-      setRows(Array.isArray(transfersData) ? transfersData : []);
-      setBranches(Array.isArray(branchesData) ? branchesData : []);
-
-      // Sản phẩm chỉ phục vụ modal tạo phiếu/auto đề xuất nên tải nền, không chặn render danh sách.
-      void loadProductsInBackground();
+      const params = new URLSearchParams();
+      if (filters.dateFromFilter) params.set("dateFrom", filters.dateFromFilter);
+      if (filters.dateToFilter) params.set("dateTo", filters.dateToFilter);
+      const queryString = params.toString();
+      const response = await apiFetch(`/stock-transfers${queryString ? `?${queryString}` : ""}`, {
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = Array.isArray(data?.message) ? data.message.join("; ") : data?.message;
+        throw new Error(message || `Không tải được phiếu chuyển kho (HTTP ${response.status}).`);
+      }
+      const transfers = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : null;
+      if (!transfers) throw new Error("Dữ liệu danh sách phiếu chuyển kho không đúng định dạng.");
+      if (requestId === listRequestIdRef.current) setRows(transfers);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Không tải được phiếu chuyển kho.",
-      );
+      if (requestId === listRequestIdRef.current) {
+        setRows([]);
+        setListError(err instanceof Error ? err.message : "Không tải được phiếu chuyển kho.");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === listRequestIdRef.current) setLoading(false);
     }
+  }
+
+  async function loadAll() {
+    // Mutations refresh the currently applied date range, not a stale/default range.
+    await loadTransferRows();
+  }
+
+  async function loadTransferReferenceData() {
+    try {
+      const data = await getBranches();
+      setBranches(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error("stock transfer branches load failed", err);
+    }
+    void loadProductsInBackground();
   }
 
   async function loadAutoConfig() {
@@ -1645,10 +1712,13 @@ export default function StockTransfersPageClient() {
   useEffect(() => {
     loadCurrentUser();
     void loadAll();
+    void loadTransferReferenceData();
 
     const handleActiveBranchChanged = () => {
       loadCurrentUser();
+      setSelectedTransferIds([]);
       void loadAll();
+      void loadTransferReferenceData();
     };
 
     window.addEventListener(
@@ -1656,6 +1726,7 @@ export default function StockTransfersPageClient() {
       handleActiveBranchChanged,
     );
     return () => {
+      listRequestIdRef.current += 1;
       window.removeEventListener(
         "the1970:active-branch-changed",
         handleActiveBranchChanged,
@@ -2520,7 +2591,7 @@ export default function StockTransfersPageClient() {
           </div>
           <div className="flex items-center gap-2">
             <div className="text-sm font-medium text-neutral-500">
-              {`${filteredRows.length} phiếu`}
+              {loading ? "Đang tải..." : listError ? "Lỗi tải" : `${filteredRows.length} phiếu`}
             </div>
             <button
               type="button"
@@ -2532,6 +2603,26 @@ export default function StockTransfersPageClient() {
           </div>
         </div>
 
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-xs font-medium text-neutral-500">Ngày tạo</span>
+          {TRANSFER_DATE_PRESETS.map((preset) => (
+            <button
+              key={preset.value}
+              type="button"
+              aria-pressed={datePreset === preset.value}
+              onClick={() => selectTransferDatePreset(preset.value)}
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold ${datePreset === preset.value ? "border-neutral-950 bg-neutral-950 text-white" : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"}`}
+            >
+              {preset.label}
+            </button>
+          ))}
+          <span className="text-xs text-neutral-500">
+            {appliedTransferFilters.dateFromFilter || appliedTransferFilters.dateToFilter
+              ? `${appliedTransferFilters.dateFromFilter || "Mọi ngày"} → ${appliedTransferFilters.dateToFilter || "Hiện tại"}`
+              : "Toàn bộ thời gian"}
+          </span>
+        </div>
+        {dateFilterError ? <p role="alert" className="mt-2 text-xs text-red-600">{dateFilterError}</p> : null}
         {filterPanelOpen ? (
           <div className="mt-4 grid gap-3 md:grid-cols-4 xl:grid-cols-6">
             <input
@@ -2723,7 +2814,7 @@ export default function StockTransfersPageClient() {
                 type="date"
                 className="mt-1 w-full rounded-xl border border-neutral-300 px-3.5 py-2.5 text-sm outline-none"
                 value={dateFromFilter}
-                onChange={(e) => setDateFromFilter(e.target.value)}
+                onChange={(e) => changeTransferDate("dateFromFilter", e.target.value)}
               />
             </label>
 
@@ -2733,7 +2824,7 @@ export default function StockTransfersPageClient() {
                 type="date"
                 className="mt-1 w-full rounded-xl border border-neutral-300 px-3.5 py-2.5 text-sm outline-none"
                 value={dateToFilter}
-                onChange={(e) => setDateToFilter(e.target.value)}
+                onChange={(e) => changeTransferDate("dateToFilter", e.target.value)}
               />
             </label>
 
@@ -2770,8 +2861,7 @@ export default function StockTransfersPageClient() {
           </div>
         ) : (
           <div className="mt-3 rounded-2xl border border-neutral-100 bg-neutral-50 px-3 py-2 text-sm text-neutral-500">
-            Bộ lọc đang thu gọn. Đang hiển thị {filteredRows.length} phiếu theo
-            điều kiện đã bấm tìm.
+            {loading ? "Đang tải phiếu chuyển kho..." : listError ? "Không tải được danh sách." : `Bộ lọc đang thu gọn. Đang hiển thị ${filteredRows.length} phiếu theo điều kiện đã chọn.`}
           </div>
         )}
       </Panel>
@@ -3251,7 +3341,7 @@ export default function StockTransfersPageClient() {
         </Panel>
       ) : null}
 
-      {canManageAutoTransfer && filteredRows.length > 0 ? (
+      {canManageAutoTransfer && !loading && !listError && filteredRows.length > 0 ? (
         <Panel className="flex flex-wrap items-center justify-between gap-3 p-3">
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-neutral-700">
@@ -3272,7 +3362,7 @@ export default function StockTransfersPageClient() {
                   }
                 }}
               />
-              Tích tất cả phiếu đang lọc
+              Tích tất cả {filteredRows.length} phiếu đang lọc (kể cả chưa hiển thị)
             </label>
             <span className="text-xs font-medium text-neutral-500">
               Đã chọn {selectedTransferIds.length} phiếu
@@ -3295,14 +3385,19 @@ export default function StockTransfersPageClient() {
           <Panel className="p-4">
             <p className="text-sm text-neutral-500">Đang tải phiếu chuyển...</p>
           </Panel>
+        ) : listError ? (
+          <Panel className="p-4">
+            <p role="alert" className="text-sm text-red-600">{listError}</p>
+            <button type="button" onClick={() => void loadTransferRows()} className="mt-2 rounded-xl border border-neutral-300 px-3 py-2 text-sm font-medium">Tải lại</button>
+          </Panel>
         ) : filteredRows.length === 0 ? (
           <Panel className="p-4">
             <p className="text-sm text-neutral-500">
-              Chưa có phiếu chuyển kho nào.
+              Không có phiếu chuyển kho phù hợp với bộ lọc.
             </p>
           </Panel>
         ) : (
-          filteredRows.map((transfer) => {
+          filteredRows.slice(0, displayLimit).map((transfer) => {
             const total =
               transfer.totalQty ??
               getTransferItems(transfer).reduce(
@@ -3554,6 +3649,14 @@ export default function StockTransfersPageClient() {
             );
           })
         )}
+        {!loading && !listError && filteredRows.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-center gap-3 py-3 text-sm text-neutral-500">
+            Đang hiển thị {Math.min(displayLimit, filteredRows.length)} / {filteredRows.length} phiếu
+            {displayLimit < filteredRows.length ? (
+              <button type="button" onClick={() => setDisplayLimit((value) => value + 50)} className="rounded-xl border border-neutral-300 bg-white px-4 py-2 font-semibold text-neutral-800 hover:bg-neutral-50">Xem thêm 50 phiếu</button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <Modal
