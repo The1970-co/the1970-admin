@@ -575,7 +575,9 @@ export default function PosPageClient() {
 
   const [paymentSources, setPaymentSources] = useState<any[]>([]);
   const [posBankAccounts, setPosBankAccounts] = useState<PosBankAccount[]>([]);
+  // Default for a row without a rule or an explicit selection; never a second UI selector.
   const [selectedPosBankAccountId, setSelectedPosBankAccountId] = useState("");
+  const [printQrOnBill, setPrintQrOnBill] = useState(true);
   const [posBankAccountsError, setPosBankAccountsError] = useState("");
   const [vietQrBanks, setVietQrBanks] = useState<VietQrBankOption[]>([]);
   const [paymentRows, setPaymentRows] = useState<PaymentRow[]>([
@@ -1928,7 +1930,11 @@ export default function PosPageClient() {
     branchId,
     paymentRows,
     selectedPosBankAccountId,
+    printQrOnBill,
     posBankAccounts,
+    paymentSources,
+    visiblePaymentSources,
+    vietQrBanks,
     totalPaid,
     discountNumber,
     note,
@@ -1993,14 +1999,13 @@ export default function PosPageClient() {
       "POS";
     const paid = verifiedPos ? (Array.isArray(order?.payments)?order.payments.reduce((n:number,p:any)=>n+(p.status==="PAID"?Number(p.amount||0):0),0):0) : totalPaid;
     const printTime = new Date().toLocaleString("vi-VN");
-    const printedSource = sourceRowId ? paymentRows.find((row) => row.id === sourceRowId) : (activePrintSources.length===1?activePrintSources[0]:undefined);
+    const printedSource = printQrOnBill && !verifiedPos
+      ? (sourceRowId ? printableQrRows.find(row => row.id === sourceRowId) : (printableQrRows.length === 1 ? printableQrRows[0] : undefined))
+      : undefined;
     const printedSourceName = printedSource
       ? visiblePaymentSources.find((source) => String(source.id) === String(printedSource.paymentSourceId))
       : undefined;
-    const accountId = printedSource?.qrAccountId || selectedPosBankAccountId;
-    const selectedBankAccount = posBankAccounts.find(
-      (item) => String(item.id) === String(accountId),
-    );
+    const selectedBankAccount = printedSource ? getPaymentQrAccount(printedSource) : undefined;
     const qrAmount = Math.max(0, Math.round(printedSource ? moneyNumber(printedSource.amount) : mustPay));
     const transferNote = buildSafeTransferNote(orderCode);
     const vietQrBankId = resolveVietQrBankId(selectedBankAccount, vietQrBanks);
@@ -2016,7 +2021,7 @@ export default function PosPageClient() {
     const qrFallbackUrl = selectedBankAccount && rawBankAlias && rawBankAlias !== String(vietQrBankId).toLowerCase()
       ? `https://img.vietqr.io/image/${encodeURIComponent(rawBankAlias)}-${encodeURIComponent(selectedBankAccount.accountNumber)}-qr_only.png?amount=${qrAmount}&addInfo=${encodeURIComponent(transferNote)}`
       : "";
-    const qrHtml = !verifiedPos && selectedBankAccount
+    const qrHtml = printQrOnBill && !verifiedPos && selectedBankAccount
       ? `
         <div class="line"></div>
         <div class="qr-block center">
@@ -2126,7 +2131,7 @@ export default function PosPageClient() {
     <div class="summary-row"><span>Giảm giá</span><strong>-${currency(verifiedPos?Number(order?.discountAmount||0):totalDiscountNumber)}</strong></div>
     <div class="summary-row total"><span>Phải trả</span><strong>${currency(verifiedPos?Number(order?.finalAmount||0):mustPay)}</strong></div>
     <div class="summary-row"><span>Đã thanh toán</span><strong>${currency(paid)}</strong></div>
-    ${printedSource ? `<div class="summary-row"><span>Khoản thanh toán in QR</span><strong>${currency(qrAmount)}</strong></div>` : ""}
+    ${printedSource && selectedBankAccount ? `<div class="summary-row"><span>Khoản thanh toán in QR</span><strong>${currency(qrAmount)}</strong></div>` : ""}
     <div class="summary-row"><span>Tiền thừa</span><strong>${currency(verifiedPos?0:change)}</strong></div>
     <div class="line"></div>
     <div><strong>Nguồn tiền</strong></div>
@@ -2195,8 +2200,17 @@ export default function PosPageClient() {
     (row) => row.paymentSourceId && moneyNumber(row.amount) > 0,
   );
 
-  const isPosPayosSource = (row:PaymentRow) => posPayosConfig.enabled && posPayosConfig.sourceIds.includes(row.paymentSourceId);
-  const getPaymentQrAccount = (row:PaymentRow) => posBankAccounts.find(a=>String(a.id)===String(row.qrAccountId||selectedPosBankAccountId));
+  // Keep the same eligible ledger types as the server (all non-CASH/non-COD sources).
+  // The QR account is selected per payment row in the single lower panel.
+  const isQrPaymentSource = (row:PaymentRow) => {
+    const source = paymentSources.find(s => String(s.id) === String(row.paymentSourceId));
+    return !!source && source.isActive !== false && !["CASH", "COD"].includes(String(source.type || "").trim().toUpperCase());
+  };
+  const qrPaymentRows = activePrintSources.filter(isQrPaymentSource);
+  const effectiveQrAccountId = (row:PaymentRow) => isQrPaymentSource(row) ? String(row.qrAccountId ?? selectedPosBankAccountId) : "";
+  const getPaymentQrAccount = (row:PaymentRow) => posBankAccounts.find(a => String(a.id) === effectiveQrAccountId(row));
+  const printableQrRows = qrPaymentRows.filter(row => !!getPaymentQrAccount(row));
+  const isPosPayosSource = (row:PaymentRow) => isQrPaymentSource(row) && posPayosConfig.enabled && posPayosConfig.sourceIds.includes(row.paymentSourceId);
   const paymentQrMeta = (row:PaymentRow) => {
     const account=getPaymentQrAccount(row);
     return {qrAccountId:account?String(account.id):"",qrBankBin:resolveVietQrBankId(account,vietQrBanks),qrAccountNumber:String(account?.accountNumber||"").replace(/\s/g,"")};
@@ -2207,7 +2221,7 @@ export default function PosPageClient() {
     return posPayosConfig.qrAccounts.some(a=>a.id===meta.qrAccountId&&a.bin===meta.qrBankBin&&a.accountNumber===meta.qrAccountNumber);
   };
   const eligiblePosPayosRows = activePrintSources.filter(isPosPayosRow);
-  const selectedQrPayosCandidates = activePrintSources.filter(row=>isPosPayosSource(row)&&Boolean(row.qrAccountId||selectedPosBankAccountId));
+  const selectedQrPayosCandidates = qrPaymentRows.filter(row => isPosPayosSource(row) && Boolean(effectiveQrAccountId(row)));
   const posPayosRoutingError = selectedQrPayosCandidates.length>0 && !posPayosConfig.bankConfigured
     ? "Chưa cấu hình tài khoản nhận tiền payOS POS trên Railway. Không tự chuyển sang QR thủ công."
     : selectedQrPayosCandidates.some(row=>!getPaymentQrAccount(row)||!/^\d{6}$/.test(paymentQrMeta(row).qrBankBin))
@@ -2232,11 +2246,11 @@ export default function PosPageClient() {
   const requestPayAndPrint = () => {
     if (saving || legacyPayRef.current || posPayosLockRef.current || posPayosActionRef.current) return;
     if (routePosPayos(true)) return;
-    if (activePrintSources.length > 1) {
+    if (printQrOnBill && printableQrRows.length > 1) {
       setPrintSourcePickerOpen(true);
       return;
     }
-    void handlePay(activePrintSources[0]?.id);
+    void handlePay(printQrOnBill ? printableQrRows[0]?.id : undefined);
   };
 
   const handlePay = async (printSourceRowId?: string) => {
@@ -2371,7 +2385,7 @@ export default function PosPageClient() {
     if (!isPosPayosRow(row)||valid.filter(isPosPayosRow).length !== 1) {setError("Mỗi đơn chỉ dùng một khoản QR payOS. Hãy gộp khoản chuyển khoản.");return;}
     const paymentIndex=valid.findIndex(r=>r.id===row.id);
     if(paymentIndex<0||valid.reduce((n,r)=>n+moneyNumber(r.amount),0)!==mustPay){setError("Tổng nguồn tiền phải bằng số tiền khách phải trả.");return;}
-    const qrAccountId=row.qrAccountId||selectedPosBankAccountId;
+    const qrAccountId=effectiveQrAccountId(row);
     if(!qrAccountId){setError("Chọn tài khoản QR đã liên kết payOS.");return;}
     void unlockPosPayosAudio();
     const payload={branchId,customerName:customerName.trim()||"Khách POS",customerPhone:customerPhone.trim(),note:["Đơn POS bán tại quầy",note.trim()?`Ghi chú: ${note.trim()}`:"",discountNumber?`Giảm giá POS nhập tay: ${discountNumber}`:"",autoPromotionDiscount?`Khuyến mại tự động: ${autoPromotionDiscount}`:""].filter(Boolean).join(" | "),discountAmount:discountNumber,payments:valid.map(r=>({paymentSourceId:r.paymentSourceId,amount:moneyNumber(r.amount),...paymentQrMeta(r)})),items:lines.map(l=>({variantId:l.variantId,qty:Number(l.qty)}))};
@@ -2380,19 +2394,23 @@ export default function PosPageClient() {
     try {
       const result=await posPayosApi("start",{order:payload,paymentIndex,qrAccountId});
       setPosPayosSession(result);
+      // Remember the print choice for this intent only; the QR on screen stays active.
+      try { localStorage.setItem(`the1970.pos.payos.printQr.${result.code}`, printQrOnBill ? "1" : "0"); } catch {}
       if(autoPrint && result.state==="PENDING" && result.qrUrl) {
-        if (printWindow && !printWindow.closed) printPosPayosQr(result, printWindow);
+        if (printWindow && !printWindow.closed) printPosPayosQr(result, printWindow, printQrOnBill);
         else setPosPayosError("Trình duyệt chặn cửa sổ in. Bấm In lại bill QR để in lại cùng mã.");
       } else if(printWindow && !printWindow.closed) printWindow.close();
     } catch(err:any){if(printWindow&&!printWindow.closed)printWindow.close();setError(err?.message||"Không tạo được QR payOS.");await loadPosPayos();}
     finally{posPayosActionRef.current=false;setPosPayosBusy(false);}
   };
-  const printPosPayosQr=(session:PosPayosSession|null=posPayosSession,preparedWindow?:Window|null)=>{
+  const printPosPayosQr=(session:PosPayosSession|null=posPayosSession,preparedWindow?:Window|null,includeQr?:boolean)=>{
     if(!session||session.state!=="PENDING"||!session.qrUrl||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(session.qrUrl)){if(preparedWindow&&!preparedWindow.closed)preparedWindow.close();return;}
     void unlockPosPayosAudio();
     const w=preparedWindow&&!preparedWindow.closed?preparedWindow:window.open("","_blank","width=420,height=640");
     if(!w){setPosPayosError("Trình duyệt chặn cửa sổ in. Hãy bật pop-up.");return;}
     const esc=(v:any)=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+    let shouldPrintQr = includeQr ?? printQrOnBill;
+    if (includeQr === undefined) { try { const stored = localStorage.getItem(`the1970.pos.payos.printQr.${session.code}`); if (stored === "0" || stored === "1") shouldPrintQr = stored === "1"; } catch {} }
     const receipt=session.receipt;
     if(!receipt||!Array.isArray(receipt.items)||!receipt.items.length){w.close();setPosPayosError("Phiên QR cũ chưa có dữ liệu bill đầy đủ. Khách có thể quét QR trên màn hình; không tạo yêu cầu mới.");return;}
     const rows=receipt.items.map((line,index)=>`<tr><td>${index+1}</td><td><strong>${esc(line.productName)}</strong><br/><span>${esc(line.sku)} · ${esc(line.color||"-")} / ${esc(line.size||"-")}</span></td><td class="right">${line.qty}</td><td class="right">${currency(line.price)}</td><td class="right"><strong>${currency(line.price*line.qty)}</strong></td></tr>`).join("");
@@ -2429,8 +2447,8 @@ export default function PosPageClient() {
 <div class="line"></div><div>Mã đơn: <strong>${esc(receipt.orderCode||session.code)}</strong></div><div>Thời gian: ${esc(new Date(receipt.createdAt).toLocaleString("vi-VN"))}</div><div>Chi nhánh: ${esc(receipt.branchName)}</div><div>Khách hàng: ${esc(session.customerName||"Khách POS")}</div><div>SĐT: ${esc(receipt.customerPhone||"-")}</div>
 <div class="line"></div><table><thead><tr><th>#</th><th>Sản phẩm</th><th class="right">SL</th><th class="right">Giá</th><th class="right">Tiền</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="line"></div><div class="summary-row"><span>Tổng tiền</span><strong>${currency(receipt.subtotal)}</strong></div><div class="summary-row"><span>Giảm giá</span><strong>-${currency(receipt.discount)}</strong></div><div class="summary-row total"><span>Phải trả</span><strong>${currency(session.total)}</strong></div><div class="summary-row"><span>Chuyển khoản chờ xác nhận</span><strong>${currency(session.amount)}</strong></div><div class="summary-row"><span>Đã nhận qua payOS</span><strong>${currency(session.amountPaid)}</strong></div>
-<div class="line"></div><div><strong>Nguồn tiền dự kiến</strong></div><div>${sources}</div><div class="line"></div><div class="qr-block center"><div class="qr-title">QUÉT MÃ CHUYỂN KHOẢN — ${esc(session.sourceName)}</div><img id="payment-qr-image" class="qr-image" src="${esc(session.qrUrl)}" alt="QR payOS"><div class="qr-bank"><strong>${esc(session.accountName)}</strong></div><div>${esc(session.accountNumber)}</div><div class="muted qr-note">Số tiền: ${currency(session.amount)} · Nội dung: ${esc(session.description||session.code)}</div><div class="muted qr-note">Quét một lần, chờ nhân viên xác nhận trên POS.</div></div><div class="line"></div><div class="center muted">Cảm ơn quý khách!</div></div>
-<script>window.onload=function(){var img=document.getElementById('payment-qr-image');if(!img||!img.naturalWidth){document.body.textContent='Không tải được QR. Vui lòng in lại cùng mã trên POS.';return;}window.focus();window.print();setTimeout(function(){try{window.opener&&window.opener.focus()}catch(e){}window.close()},500);};</script></body></html>`);w.document.close();
+<div class="line"></div><div><strong>Nguồn tiền dự kiến</strong></div><div>${sources}</div>${shouldPrintQr ? `<div class="line"></div><div class="qr-block center"><div class="qr-title">QUÉT MÃ CHUYỂN KHOẢN — ${esc(session.sourceName)}</div><img id="payment-qr-image" class="qr-image" src="${esc(session.qrUrl)}" alt="QR payOS"><div class="qr-bank"><strong>${esc(session.accountName)}</strong></div><div>${esc(session.accountNumber)}</div><div class="muted qr-note">Số tiền: ${currency(session.amount)} · Nội dung: ${esc(session.description||session.code)}</div><div class="muted qr-note">Quét một lần, chờ nhân viên xác nhận trên POS.</div></div>` : `<div class="line"></div><div class="center muted">Thanh toán qua mã QR trên màn hình POS.</div>`}<div class="line"></div><div class="center muted">Cảm ơn quý khách!</div></div>
+<script>window.onload=function(){var img=document.getElementById('payment-qr-image');if(${shouldPrintQr ? 'true' : 'false'} && (!img||!img.naturalWidth)){document.body.textContent='Không tải được QR. Vui lòng in lại cùng mã trên POS.';return;}window.focus();window.print();setTimeout(function(){try{window.opener&&window.opener.focus()}catch(e){}window.close()},500);};</script></body></html>`);w.document.close();
   };
   const posPayosAction=async(action:"retry"|"cancel"|"finalize"|"ack")=>{
     const session=posPayosSession;if(!session||posPayosActionRef.current)return;
@@ -2863,7 +2881,7 @@ export default function PosPageClient() {
             {paymentRows.map((row, index) => (
               <div
                 key={row.id}
-                className="grid grid-cols-[minmax(0,1fr)_106px_32px_24px] items-center gap-1.5"
+                className="grid grid-cols-[minmax(0,1fr)_106px_24px] items-center gap-1.5"
               >
                 <select
                   value={row.paymentSourceId}
@@ -2898,16 +2916,6 @@ export default function PosPageClient() {
 
                 <button
                   type="button"
-                  onClick={() => handlePrintReceipt(lastPosOrder, null, row.id)}
-                  disabled={!row.paymentSourceId || moneyNumber(row.amount) <= 0 || !lines.length}
-                  className="flex h-10 items-center justify-center rounded-xl border border-neutral-200 text-neutral-700 hover:bg-neutral-100 disabled:opacity-30"
-                  title={`In bill QR riêng cho nguồn tiền ${currency(moneyNumber(row.amount))}`}
-                  aria-label="In QR nguồn tiền"
-                >
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6zM18 12h.01"/></svg>
-                </button>
-                <button
-                  type="button"
                   onClick={() => removePaymentRow(row.id)}
                   disabled={paymentRows.length <= 1}
                   className="h-10 rounded-xl text-neutral-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
@@ -2915,23 +2923,6 @@ export default function PosPageClient() {
                 >
                   ×
                 </button>
-                {row.paymentSourceId && moneyNumber(row.amount) > 0 && posBankAccounts.length > 0 ? (
-                  <select
-                    value={row.qrAccountId || selectedPosBankAccountId}
-                    onChange={(e) => updatePaymentRow(row.id, { qrAccountId: e.target.value })}
-                    className="col-span-4 h-8 min-w-0 rounded-xl border border-neutral-200 bg-neutral-50 px-2 text-xs text-neutral-600"
-                    title="Tài khoản nhận tiền cho mã QR của nguồn này"
-                  >
-                    {posBankAccounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        QR: {account.label} · {account.bankName || account.bankCode} · {account.accountNumber}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-                {isPosPayosRow(row) && moneyNumber(row.amount)>0 ? (
-                  <button type="button" disabled={saving||posPayosBusy||posPayosLoading||!!posPayosSession||!lines.length} onClick={()=>void startPosPayos(row)} className="col-span-4 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800 disabled:opacity-40">QR payOS · Tự xác nhận {currency(moneyNumber(row.amount))}</button>
-                ) : null}
               </div>
             ))}
           </div>
@@ -2985,44 +2976,55 @@ export default function PosPageClient() {
             </div>
           ) : null}
 
-          <div className="mt-4 rounded-[20px] border border-neutral-200 bg-neutral-50 p-3">
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-              QR chuyển khoản in trên bill
-            </label>
-            <select
-              value={selectedPosBankAccountId}
-              onChange={(e) => setSelectedPosBankAccountId(e.target.value)}
-              className="h-11 w-full rounded-2xl border border-neutral-200 bg-white px-3 text-sm font-semibold outline-none"
-            >
-              <option value="">Không in QR chuyển khoản</option>
-              {posBankAccounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.label} · {account.bankName || account.bankCode} · {account.accountNumber}
-                </option>
-              ))}
-            </select>
-            {posBankAccountsError ? (
-              <p className="mt-2 text-[11px] font-semibold leading-4 text-red-600">
-                {posBankAccountsError}
-              </p>
-            ) : posBankAccounts.length === 0 ? (
-              <p className="mt-2 text-[11px] font-semibold leading-4 text-amber-600">
-                Chưa có tài khoản QR đã cấu hình. Vào Settings → QR chuyển khoản để thêm tài khoản.
-              </p>
-            ) : (
-              <p className="mt-2 text-[11px] leading-4 text-neutral-400">
-                {posBankAccounts.length} tài khoản dùng chung cho mọi chi nhánh.
-              </p>
-            )}
-          </div>
+          {qrPaymentRows.length > 0 ? (
+            <div className="mt-4 space-y-3 rounded-[20px] border border-neutral-200 bg-neutral-50 p-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500">QR chuyển khoản trên bill</div>
+              {qrPaymentRows.map(row => {
+                const source = visiblePaymentSources.find(item => String(item.id) === String(row.paymentSourceId));
+                const account = getPaymentQrAccount(row);
+                const automatic = isPosPayosRow(row);
+                const chosenId = effectiveQrAccountId(row);
+                return <div key={row.id} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="min-w-0 truncate font-medium text-neutral-700">{source?.name || source?.code || "Nguồn chuyển khoản"}</span>
+                    <strong className="shrink-0">{currency(moneyNumber(row.amount))}</strong>
+                  </div>
+                  <select
+                    aria-label={`Tài khoản QR ${source?.name || row.id}`}
+                    value={chosenId}
+                    onChange={e => updatePaymentRow(row.id, { qrAccountId: e.target.value })}
+                    disabled={saving || posPayosBusy || !!posPayosSession}
+                    className="h-11 w-full min-w-0 rounded-2xl border border-neutral-200 bg-white px-3 text-sm font-semibold outline-none"
+                  >
+                    <option value="">Không dùng QR · xác nhận thủ công</option>
+                    {chosenId && !account ? <option value={chosenId} disabled>Tài khoản không còn khả dụng</option> : null}
+                    {posBankAccounts.map(account => <option key={account.id} value={account.id}>
+                      {account.label} · {account.bankName || account.bankCode} · {account.accountNumber}{posPayosConfig.qrAccounts.some(c => c.id === String(account.id) && c.bin === resolveVietQrBankId(account, vietQrBanks) && c.accountNumber === String(account.accountNumber).replace(/\s/g, "")) ? " · payOS" : ""}
+                    </option>)}
+                  </select>
+                  {automatic ? <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-center text-xs font-bold text-emerald-800">payOS · Tự xác nhận {currency(moneyNumber(row.amount))}</div>
+                    : account ? <p className="text-xs text-neutral-500">VietQR · Nhân viên tự kiểm tra tiền về</p>
+                    : <p className="text-xs text-neutral-500">Không tạo QR cho khoản này.</p>}
+                  {account && printQrOnBill && eligiblePosPayosRows.length === 0 ? <button type="button" disabled={saving || posPayosLoading || !posPayosConfigReady || !!posPayosSession || !lines.length || !!posPayosRoutingError} onClick={() => handlePrintReceipt(lastPosOrder, null, row.id)} className="text-xs font-semibold text-neutral-700 underline disabled:opacity-40">In bill QR khoản này</button> : null}
+                </div>;
+              })}
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
+                <input type="checkbox" checked={printQrOnBill} onChange={e => setPrintQrOnBill(e.target.checked)} disabled={saving || posPayosBusy || !!posPayosSession} className="h-4 w-4 accent-neutral-900" />
+                In mã QR chuyển khoản trên bill
+              </label>
+              {!printQrOnBill && eligiblePosPayosRows.length > 0 ? <p className="text-xs text-neutral-500">Bill không in QR. Khách quét QR payOS trên màn hình, vẫn tự xác nhận tiền về.</p> : null}
+              {eligiblePosPayosRows.length > 1 ? <p role="alert" className="text-xs font-semibold text-amber-700">Mỗi đơn hiện hỗ trợ một khoản payOS tự động. Gộp khoản chuyển khoản nếu cùng tài khoản, hoặc chọn một khoản để xác nhận thủ công.</p> : null}
+              {eligiblePosPayosRows.length === 1 && printableQrRows.length > 1 ? <p className="text-xs text-neutral-500">Bill payOS chỉ chứa QR của khoản tự động. Các khoản khác nhân viên thu và xác nhận riêng.</p> : null}
+              {posBankAccountsError ? <p className="text-xs font-semibold text-red-600">{posBankAccountsError}</p> : posBankAccounts.length === 0 ? <p className="text-xs text-amber-700">Chưa có tài khoản QR đã cấu hình. Vào Settings → QR chuyển khoản để thêm tài khoản.</p> : null}
+            </div>
+          ) : null}
 
           {posPayosError&&!posPayosSession?<div className="mt-2 text-xs text-amber-700">{posPayosError} <button type="button" className="underline" disabled={posPayosLoading||posPayosBusy||saving} onClick={()=>void loadPosPayos()}>Kiểm tra lại payOS</button></div>:null}
           {posPayosRoutingError?<p className="mt-2 text-xs font-semibold text-red-700">{posPayosRoutingError}</p>:null}
-          {posPayosConfig.enabled && !posPayosRoutingError && eligiblePosPayosRows.length===0 && selectedQrPayosCandidates.length>0 && <p className="mt-2 text-xs text-neutral-500">Tài khoản QR đang chọn chưa liên kết payOS. VietQR thủ công — nhân viên tự kiểm tra tiền về.</p>}
           <button
             type="button"
             onClick={requestPayAndPrint}
-            disabled={saving || posPayosBusy || posPayosLoading || !posPayosConfigReady || !!posPayosRoutingError || !!posPayosSession || !lines.length}
+            disabled={saving || posPayosBusy || posPayosLoading || !posPayosConfigReady || !!posPayosRoutingError || eligiblePosPayosRows.length > 1 || !!posPayosSession || !lines.length}
             className="mt-4 h-14 w-full rounded-[22px] bg-neutral-950 text-base font-bold text-white shadow-lg shadow-neutral-200 transition hover:bg-neutral-800 disabled:bg-neutral-300 disabled:shadow-none"
           >
             {saving ? "ĐANG LƯU..." : eligiblePosPayosRows.length ? "IN BILL PAYOS & CHỜ TIỀN (F1)" : "THANH TOÁN VÀ IN (F1)"}
@@ -3141,7 +3143,7 @@ export default function PosPageClient() {
             ) : null}
             {posPayosSession.state === "PENDING" && !posPayosAudioReady ? <button type="button" onClick={() => void unlockPosPayosAudio(true)} className="mx-auto mt-2 block text-xs font-medium text-neutral-600 underline">Bật tiếng chuông nhận tiền</button> : null}
             {posPayosSession.qrUrl?<img className="mx-auto mt-4 h-60 w-60 object-contain" src={posPayosSession.qrUrl} alt="QR payOS"/>:null}
-            {posPayosSession.state==="PENDING"&&posPayosSession.qrUrl?<button type="button" disabled={posPayosBusy} onClick={()=>printPosPayosQr()} className="mx-auto mt-2 block rounded-xl border px-4 py-2 text-sm font-semibold">In lại bill QR</button>:null}
+            {posPayosSession.state==="PENDING"&&posPayosSession.qrUrl?<button type="button" disabled={posPayosBusy} onClick={()=>printPosPayosQr()} className="mx-auto mt-2 block rounded-xl border px-4 py-2 text-sm font-semibold">In lại bill</button>:null}
             {posPayosSession.checkoutUrl?<a className="mt-2 block text-center text-sm font-semibold text-emerald-800 underline" href={posPayosSession.checkoutUrl} target="_blank" rel="noopener noreferrer">Mở trang thanh toán payOS</a>:null}
             <div className="mt-4 space-y-2 rounded-xl border border-neutral-200 p-4 text-sm">
               <div className="flex justify-between gap-2"><span>Tổng đơn hàng</span><strong>{currency(posPayosSession.total)}</strong></div>
@@ -3168,7 +3170,7 @@ export default function PosPageClient() {
             <h3 className="text-lg font-bold">Chọn nguồn tiền để in QR</h3>
             <p className="mt-1 text-sm text-neutral-500">Đơn hàng vẫn thanh toán đủ tất cả nguồn tiền. Bill chỉ in QR và số tiền của nguồn được chọn.</p>
             <div className="mt-4 space-y-2">
-              {activePrintSources.map((row) => {
+              {printableQrRows.map((row) => {
                 const source = visiblePaymentSources.find((item) => String(item.id) === String(row.paymentSourceId));
                 return (
                   <button key={row.id} type="button" disabled={saving}
