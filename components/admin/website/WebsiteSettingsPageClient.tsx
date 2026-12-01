@@ -1,5 +1,7 @@
 "use client";
 
+import HeroPanelEditor from "./HeroPanelEditor";
+import { normalizeHeroPanel } from "@/lib/hero-panel";
 import { useEffect, useRef, useState } from "react";
 import {
   getWebsiteSettings,
@@ -75,6 +77,7 @@ export default function WebsiteSettingsPageClient() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingHero, setUploadingHero] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [themePreviewUrl, setThemePreviewUrl] = useState("");
@@ -86,7 +89,7 @@ export default function WebsiteSettingsPageClient() {
   function sendThemePreview() {
     if (!themePreviewUrl) return;
     previewRef.current?.contentWindow?.postMessage(
-      { type: "THE1970_THEME_PREVIEW", color: themeColor },
+      { type: "THE1970_THEME_PREVIEW", color: themeColor, heroPanel: normalizeHeroPanel(navSettings.heroPanel) },
       new URL(themePreviewUrl).origin,
     );
   }
@@ -102,7 +105,7 @@ export default function WebsiteSettingsPageClient() {
     };
     window.addEventListener("message", onReady);
     return () => window.removeEventListener("message", onReady);
-  }, [themeColor, themePreviewUrl]);
+  }, [themeColor, themePreviewUrl, navSettings.heroPanel]);
 
   function openThemePreview() {
     const local = ["localhost", "127.0.0.1"].includes(window.location.hostname);
@@ -145,6 +148,7 @@ export default function WebsiteSettingsPageClient() {
       setNavSettings({
         ...DEFAULT_NAV_SETTINGS,
         ...(config.settings || {}),
+        heroPanel: normalizeHeroPanel(config.settings?.heroPanel),
       });
     } catch (e) {
       setError(
@@ -178,7 +182,7 @@ export default function WebsiteSettingsPageClient() {
   }
 
   async function save() {
-    if (!navigation || !canEdit || uploadingLogo || saving) return;
+    if (!navigation || !canEdit || uploadingLogo || uploadingHero || saving) return;
     if (!validBackground(colorInput)) {
       setError("Mã màu nền phải có dạng #RRGGBB, ví dụ #F4EFE7.");
       return;
@@ -220,6 +224,7 @@ export default function WebsiteSettingsPageClient() {
         settings: {
           ...latestNavigation.settings,
           ...navSettings,
+          heroPanel: normalizeHeroPanel(navSettings.heroPanel),
           siteBackgroundColor: colorInput.toUpperCase(),
           menuFontSize: clamp(
             Number(navSettings.menuFontSize || 12),
@@ -252,6 +257,7 @@ export default function WebsiteSettingsPageClient() {
       }
 
       setNavigation(nextNavigation);
+      setNavSettings(nextNavigation.settings);
       setSaved(true);
     } catch (e) {
       setError(
@@ -291,7 +297,7 @@ export default function WebsiteSettingsPageClient() {
           {canEdit ? (
             <button
               onClick={() => void save()}
-              disabled={saving || uploadingLogo}
+              disabled={saving || uploadingLogo || uploadingHero}
               className="rounded-xl bg-black px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"
             >
               {saving ? "Đang lưu..." : "Lưu cài đặt"}
@@ -310,6 +316,12 @@ export default function WebsiteSettingsPageClient() {
             Đã lưu cài đặt.
           </div>
         ) : null}
+
+        <HeroPanelEditor value={navSettings.heroPanel || normalizeHeroPanel(undefined)} theme={themeColor}
+          navigation={navigation} disabled={!canEdit || saving} canUpload={canUpload}
+          onChange={(heroPanel) => patchSettings({heroPanel})} onBusy={setUploadingHero}
+          onPreview={openThemePreview} />
+        {themePreviewUrl && <section className="rounded-xl border bg-white p-3"><div className="mb-2 flex justify-between items-center"><b className="text-sm">Xem trước trực tiếp Hero &amp; màu nền website</b><button type="button" className="text-sm underline" onClick={()=>setThemePreviewUrl("")}>Đóng</button></div><iframe ref={previewRef} onLoad={sendThemePreview} src={themePreviewUrl} title="Xem trước Hero website" className="h-[650px] w-full rounded-xl border bg-white" /></section>}
 
         <section className="rounded-2xl border border-neutral-200 bg-white p-5">
           <div className="mb-4">
@@ -429,7 +441,7 @@ export default function WebsiteSettingsPageClient() {
               {navSettings.headerLogoUrl && canEdit ? (
                 <button
                   type="button"
-                  disabled={saving || uploadingLogo}
+                  disabled={saving || uploadingLogo || uploadingHero}
                   onClick={() => patchSettings({ headerLogoUrl: "" })}
                   className="text-sm font-medium text-red-600 underline"
                 >
@@ -471,8 +483,7 @@ export default function WebsiteSettingsPageClient() {
             <div className="flex items-center justify-between border-b border-current/10 px-5 py-3"><strong className="tracking-[.2em]">THE 1970</strong><span>ÁO PHÔNG &nbsp; SƠ MI &nbsp; QUẦN &nbsp; ÁO KHOÁC</span></div>
             <div className="grid grid-cols-2 gap-3 px-5 py-4"><div><strong>Menu xổ xuống</strong><p className="mt-2 opacity-70">Xem tất cả sản phẩm</p></div><div className="grid grid-cols-2 gap-2">{["DARK BROWN", "HERITAGE SAGE"].map((label, index) => <div key={label}><div className="h-14" style={{backgroundColor:index ? "#8A8069" : "#5B4435"}} /><div className="py-2 text-xs">{label}</div></div>)}</div></div>
           </div>
-          {themePreviewUrl && <iframe ref={previewRef} onLoad={sendThemePreview} src={themePreviewUrl}
-            title="Xem trước màu nền website" className="mt-4 h-[650px] w-full rounded-xl border bg-white" />}
+
         </section>
 
         <section className="rounded-2xl border border-neutral-200 bg-white p-5">

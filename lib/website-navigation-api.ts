@@ -1,3 +1,4 @@
+import type { HeroPanelConfig } from "@/lib/hero-panel";
 import { API_BASE } from "@/lib/api-base";
 
 export type WebsiteNavLink = {
@@ -35,6 +36,7 @@ export type WebsiteNavigationSettings = {
   announcementTextVi: string;
   announcementLink: string;
   siteBackgroundColor?: string;
+  heroPanel?: HeroPanelConfig;
 
   // Logo header - optional để backward-compatible với các màn cũ.
   headerLogoUrl?: string;

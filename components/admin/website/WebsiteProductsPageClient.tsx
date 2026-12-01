@@ -46,8 +46,9 @@ type WebsiteRow = {
   productId: string;
   colorKey?: string;
   publishedAt?: string | null;
+  scheduledAt?: string | null;
   slug: string;
-  status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  status: "DRAFT" | "PUBLISHED" | "ARCHIVED" | "SCHEDULED";
   marketVn?: boolean;
   featured?: boolean;
   sortOrder?: number;
@@ -77,7 +78,8 @@ type FormState = {
   slug: string;
   shortDescriptionVi: string;
   descriptionVi: string;
-  status: "DRAFT" | "PUBLISHED";
+  status: "DRAFT" | "PUBLISHED" | "SCHEDULED";
+  scheduledLocal: string;
   featured: boolean;
   sortOrder: number;
   websiteCategorySlugs: string[];
@@ -98,6 +100,7 @@ const emptyForm = (): FormState => ({
   shortDescriptionVi: "",
   descriptionVi: "",
   status: "DRAFT",
+  scheduledLocal: "",
   featured: false,
   sortOrder: 0,
   websiteCategorySlugs: [],
@@ -106,6 +109,9 @@ const emptyForm = (): FormState => ({
   spin360: emptySpin(),
 });
 
+// Datetime-local explicitly uses Vietnam time, independent of workstation timezone.
+function scheduleLocal(iso?:string|null){if(!iso)return "";const t=Date.parse(iso);return Number.isFinite(t)?new Date(t+7*3600000).toISOString().slice(0,16):"";}
+function scheduleLabel(iso?:string|null){return iso?new Intl.DateTimeFormat("vi-VN",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Ho_Chi_Minh"}).format(new Date(iso)):"";}
 function websiteTitleFromMaster(name: string) {
   return name.normalize("NFC").trim().replace(/[^\s–—]+/gu, (token) => {
     // Preserve codes like AKD905, QKK966, SM970-B and 100%.
@@ -393,7 +399,8 @@ export default function WebsiteProductsPageClient() {
       slug: row.slug || "",
       shortDescriptionVi: row.shortDescriptionVi || "",
       descriptionVi: row.descriptionVi || "",
-      status: row.status === "PUBLISHED" ? "PUBLISHED" : "DRAFT",
+      status: row.status === "PUBLISHED" ? "PUBLISHED" : row.status === "SCHEDULED" ? "SCHEDULED" : "DRAFT",
+      scheduledLocal: scheduleLocal(row.scheduledAt),
       featured: row.featured === true,
       sortOrder: Number(row.sortOrder || 0),
       websiteCategorySlugs: Array.isArray(row.websiteCategorySlugs) ? row.websiteCategorySlugs : [],
@@ -539,8 +546,11 @@ export default function WebsiteProductsPageClient() {
     [form],
   );
 
-  async function save(status?: "DRAFT" | "PUBLISHED") {
-    const body = { ...payload, status: status || form.status };
+  async function save(status?: "DRAFT" | "PUBLISHED" | "SCHEDULED") {
+    const nextStatus=status || form.status;
+    const date=nextStatus==="SCHEDULED"?new Date(`${form.scheduledLocal}:00+07:00`):null;
+    if(nextStatus==="SCHEDULED"&&(!date||!Number.isFinite(date.getTime())||date.getTime()<=Date.now()))return setError("Chọn ngày giờ đăng trong tương lai (giờ Việt Nam).");
+    const body:WebsiteProductPayload = { ...payload, status: nextStatus, scheduledAt:date?date.toISOString():null };
     if (!body.productId) return setError("Chưa chọn sản phẩm nội bộ.");
     if (!body.titleVi) return setError("Chưa nhập tên sản phẩm trên website.");
     if (!form.id && !body.colorKey) return setError("Chưa chọn màu cho bài đăng.");
@@ -767,6 +777,8 @@ export default function WebsiteProductsPageClient() {
                                     </div>
                                     {row.status === "PUBLISHED" ? (
                                       <Badge tone="green">Đăng</Badge>
+                                    ) : row.status === "SCHEDULED" ? (
+                                      <div className="text-right"><Badge tone="amber">Đã lên lịch</Badge><div className="mt-1 text-[10px] text-zinc-500">{scheduleLabel(row.scheduledAt)}</div></div>
                                     ) : row.status === "ARCHIVED" ? (
                                       <Badge>Lưu trữ</Badge>
                                     ) : (
@@ -1192,12 +1204,18 @@ export default function WebsiteProductsPageClient() {
                     >
                       {saving ? "Đang lưu..." : "Đăng bán"}
                     </button>
+                    <label className="grid gap-1 rounded-xl border border-zinc-200 p-3 text-sm">
+                      <span className="font-semibold">Lên lịch đăng (giờ Việt Nam, GMT+7)</span>
+                      <input type="datetime-local" value={form.scheduledLocal} min={scheduleLocal(new Date(Date.now()+60000).toISOString())} onChange={e=>setField("scheduledLocal",e.target.value)} disabled={saving || uploading} className="w-full rounded-lg border border-zinc-300 p-2" />
+                      <span className="text-xs text-zinc-500">Bài đăng không xuất hiện công khai trước thời gian này.</span>
+                      <button type="button" disabled={saving || uploading || !form.scheduledLocal} onClick={()=>void save("SCHEDULED")} className="h-10 rounded-lg bg-zinc-100 font-semibold disabled:opacity-50">{form.status==="SCHEDULED"?"Cập nhật lịch đăng":"Lên lịch đăng"}</button>
+                    </label>
                     <button
                       disabled={saving || uploading}
                       onClick={() => void save("DRAFT")}
                       className="h-11 rounded-xl border border-zinc-300 bg-white text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
                     >
-                      Lưu bản nháp
+                      {form.status === "SCHEDULED" ? "Hủy lịch · Lưu bản nháp" : "Lưu bản nháp"}
                     </button>
                   </div>
                 </div>

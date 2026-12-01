@@ -44,7 +44,8 @@ export type WebsiteProductPayload = {
   productId: string;
   colorKey?: string;
   slug: string;
-  status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  status: "DRAFT" | "PUBLISHED" | "ARCHIVED" | "SCHEDULED";
+  scheduledAt?: string | null;
   marketVn: boolean;
   marketInternational: boolean;
   featured: boolean;
