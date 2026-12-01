@@ -1,6 +1,6 @@
 "use client";
-import {useRef,useState,type ReactNode} from "react";
-import {heroBackground,heroLink,heroRatio,heroRows,type HeroBlock,type HeroPanelConfig} from "@/lib/hero-panel";
+import {useRef,useState,type ReactNode,type CSSProperties} from "react";
+import {heroBackground,heroLink,heroRatio,heroRows,heroTypography,type HeroBlock,type HeroPanelConfig} from "@/lib/hero-panel";
 import type {WebsiteNavigationConfig} from "@/lib/website-navigation-api";
 import {uploadWebsiteImage} from "@/lib/website-products-api";
 
@@ -11,6 +11,7 @@ const slugOf=(link:string)=>{const m=/^\/collections\/([^/?#]+)\/?$/.exec(link);
 export default function HeroPanelEditor({value:c,theme,navigation,disabled,canUpload,onChange,onBusy,onPreview}:Props){
  const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [expanded,setExpanded]=useState<string|null>(null);const [drag,setDrag]=useState<string|null>(null);const current=useRef(c);current.current=c;
  const locked=disabled||busy;
+ const previewTypography=heroTypography(c);
  const update=(patch:Partial<HeroPanelConfig>)=>{if(!locked)onChange({...c,...patch});};
  const patchBlock=(id:string,patch:Partial<HeroBlock>)=>update({blocks:c.blocks.map(b=>b.id===id?{...b,...patch}:b)});
  const choices=new Map<string,string>([["/collections/all","Tất cả sản phẩm"]]);
@@ -31,8 +32,25 @@ export default function HeroPanelEditor({value:c,theme,navigation,disabled,canUp
     {select("mode","Kiểu bố cục",[["BLOCKS","Block danh mục"],["PINTEREST","Pinterest · sản phẩm"]])}
     {select("background","Nền panel",[["TRANSPARENT","Trong suốt"],["WHITE","Trắng"],["THEME","Nền chung website"],["CUSTOM","Màu tùy chỉnh"]])}
     {c.background==="CUSTOM"&&color("color","Màu nền")}{number("opacity","Độ đậm nền (%)",0,100)}{color("textColor","Màu chữ")}
-    {number("width","Rộng (% Hero)",15,65)}{select("position","Vị trí theo chiều dọc",[["TOP","Trên"],["CENTER","Giữa"],["BOTTOM","Dưới"]])}{number("inset","Cách mép (px)",0,100)}{number("gap","Khoảng cách (px)",0,32)}{number("padding","Đệm panel (px)",0,48)}{number("radius","Bo góc panel (px)",0,40)}{number("imageRadius","Bo góc ảnh (px)",0,40)}{number("fontSize","Cỡ chữ (px)",8,24)}{number("columns","Số cột block",1,6)}{number("productColumns","Số cột sản phẩm",2,4)}{number("initialCount","Số sản phẩm tải ban đầu",4,40)}
+    {number("width","Rộng (% Hero)",15,65)}{select("position","Vị trí theo chiều dọc",[["TOP","Trên"],["CENTER","Giữa"],["BOTTOM","Dưới"]])}{number("inset","Cách mép (px)",0,100)}{number("gap","Khoảng cách (px)",0,32)}{number("padding","Đệm panel (px)",0,48)}{number("radius","Bo góc panel (px)",0,40)}{number("imageRadius","Bo góc ảnh (px)",0,40)}{number("columns","Số cột block",1,6)}{number("productColumns","Số cột sản phẩm",2,4)}{number("initialCount","Số sản phẩm tải ban đầu",4,40)}
     <Field title="Danh mục mở mặc định"><select className={field} value={c.defaultBlockId} onChange={e=>update({defaultBlockId:e.target.value})}><option value="">Danh mục đầu tiên</option>{c.blocks.filter(b=>b.enabled&&b.collectionSlug).map(b=><option key={b.id} value={b.id}>{b.title||b.id}</option>)}</select></Field>
+   </div>
+   <div className="rounded-xl border border-neutral-200 p-4">
+    <h3 className="text-sm font-semibold">Kiểu chữ · đồng bộ thẻ editorial</h3>
+    <p className="mt-1 text-xs text-neutral-500">Đồng bộ lấy font, cỡ chữ, độ đậm và line-height của thẻ nhỏ đầu tiên trong Hero chia 2 cột (ví dụ Premium Suede Jacket). Màu chữ và nền của panel vẫn dùng cấu hình riêng.</p>
+    <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+      {select("typographyMode","Nguồn kiểu chữ",[["EDITORIAL","Đồng bộ 4 thẻ editorial"],["CUSTOM","Tự chỉnh kiểu chữ"]])}
+      {select("textAlign","Căn chữ",[["LEFT","Trái"],["CENTER","Giữa"],["RIGHT","Phải"]])}
+      {select("titleCase","Hiển thị tiêu đề",[["ORIGINAL","Giữ nguyên"],["UPPERCASE","Viết hoa"]])}
+      {c.typographyMode==="CUSTOM"&&<>
+       {select("titleFont","Font tiêu đề",[["SERIF","Serif"],["SANS","Sans"]])}
+       {number("fontSize","Cỡ tiêu đề (px)",8,40)}
+       {number("titleFontWeight","Độ đậm tiêu đề",100,900)}
+       <Field title="Line-height tiêu đề"><input className={field} type="number" min={.8} max={2} step={.05} value={c.titleLineHeight} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))update({titleLineHeight:Math.max(.8,Math.min(2,n))});}}/></Field>
+       {select("subtitleFont","Font dòng nhỏ / giá",[["SANS","Sans"],["SERIF","Serif"]])}
+       {number("subtitleFontSize","Cỡ dòng nhỏ (px)",8,24)}
+      </>}
+    </div>
    </div>
    <div className="flex flex-wrap gap-4">{check("showName","Tên sản phẩm")}{check("showPrice","Giá sản phẩm")}{check("mobileEnabled","Hiện trên điện thoại")}</div>
    {c.mobileEnabled&&<div className="grid grid-cols-3 gap-3">{number("mobileColumns","Cột block mobile",1,4)}{number("mobileProductColumns","Cột SP mobile",1,3)}{number("mobileHeight","Chiều cao panel mobile (px)",160,650)}</div>}
@@ -57,11 +75,11 @@ export default function HeroPanelEditor({value:c,theme,navigation,disabled,canUp
   </fieldset>
   <div className="mt-5 flex items-center justify-between"><b className="text-sm">Xem trước bố cục block</b><button type="button" onClick={onPreview} className="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium">Xem trước trên website</button></div>
   <div className="mt-2 rounded-lg bg-neutral-600 p-3" style={{backgroundImage:"linear-gradient(135deg,#625c51,#a58c72)"}}>
-    <div style={{marginLeft:"auto",width:`${c.width}%`,minWidth:"min(220px,100%)",background:heroBackground(c,theme),color:c.textColor,padding:c.padding,borderRadius:c.radius,display:"grid",gap:c.gap,fontSize:c.fontSize}}>
-      {heroRows(c.blocks,c.columns).map((row,i)=><div key={i} style={{display:"grid",gridTemplateColumns:`repeat(${c.columns},minmax(0,1fr))`,gap:c.gap,alignItems:"start"}}>{row.map(b=><div key={b.id} style={{gridColumn:`span ${b.span}`}}>{b.imageUrl&&heroLink(b.imageUrl)?<img src={b.imageUrl} alt="" style={{display:"block",width:"100%",aspectRatio:heroRatio(b.ratio).replace(":","/"),objectFit:"cover",borderRadius:c.imageRadius}}/>:<div style={{aspectRatio:heroRatio(b.ratio).replace(":","/"),background:"#ffffff30",borderRadius:c.imageRadius}}/>}<div className="mt-1 break-words">{b.title}</div></div>)}</div>)}
+    <div style={{marginLeft:"auto",width:`${c.width}%`,minWidth:"min(220px,100%)",background:heroBackground(c,theme),color:c.textColor,padding:c.padding,borderRadius:c.radius,display:"grid",gap:c.gap,fontFamily:previewTypography.subtitleFamily,fontSize:previewTypography.subtitleSize}}>
+      {heroRows(c.blocks,c.columns).map((row,i)=><div key={i} style={{display:"grid",gridTemplateColumns:`repeat(${c.columns},minmax(0,1fr))`,gap:c.gap,alignItems:"start"}}>{row.map(b=><div key={b.id} style={{gridColumn:`span ${b.span}`}}>{b.imageUrl&&heroLink(b.imageUrl)?<img src={b.imageUrl} alt="" style={{display:"block",width:"100%",aspectRatio:heroRatio(b.ratio).replace(":","/"),objectFit:"cover",borderRadius:c.imageRadius}}/>:<div style={{aspectRatio:heroRatio(b.ratio).replace(":","/"),background:"#ffffff30",borderRadius:c.imageRadius}}/>}<div className="mt-1 break-words" style={{fontFamily:previewTypography.titleFamily,fontSize:previewTypography.titleSize,fontWeight:previewTypography.titleWeight as CSSProperties["fontWeight"],lineHeight:previewTypography.titleLineHeight,textAlign:c.textAlign.toLowerCase() as CSSProperties["textAlign"],textTransform:c.titleCase==="UPPERCASE"?"uppercase":"none"}}>{b.title}</div></div>)}</div>)}
       {!c.blocks.length&&<div className="p-3 text-xs">Chưa có block</div>}
     </div>
   </div>
-  <p className="mt-2 text-xs text-neutral-500">Preview thực tế dùng ảnh/video Hero và sản phẩm đã xuất bản. Lưu cài đặt để áp dụng. Panel mặc định tắt, không ảnh hưởng Hero cũ.</p>
+  <p className="mt-2 text-xs text-neutral-500">Preview tại đây dùng font mẫu ở chế độ đồng bộ; Xem trước trên website dùng chính kiểu chữ của thẻ editorial thực tế cùng ảnh/video Hero và sản phẩm đã xuất bản. Lưu cài đặt để áp dụng. Panel mặc định tắt, không ảnh hưởng Hero cũ.</p>
  </section>
 }
