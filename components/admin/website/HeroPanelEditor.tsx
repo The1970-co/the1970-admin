@@ -37,11 +37,11 @@ export default function HeroPanelEditor({value:c,theme,navigation,disabled,canUp
    </div>
    <div className="rounded-xl border border-neutral-200 p-4">
     <h3 className="text-sm font-semibold">Kiểu chữ · đồng bộ thẻ editorial</h3>
-    <p className="mt-1 text-xs text-neutral-500">Đồng bộ lấy font, cỡ chữ, độ đậm và line-height của thẻ nhỏ đầu tiên trong Hero chia 2 cột (ví dụ Premium Suede Jacket). Màu chữ và nền của panel vẫn dùng cấu hình riêng.</p>
+    <p className="mt-1 text-xs text-neutral-500">Đồng bộ tên danh mục theo dòng chữ phụ của thẻ editorial đầu tiên (ví dụ MẪU DA LỘN CAO CẤP VÀ CHẤT LƯỢNG MỚI NHẤT): viết hoa, chữ mảnh và giãn ký tự 0.26em (mobile 0.1em). Tên sản phẩm vẫn theo tiêu đề editorial. Màu chữ, căn chữ và nền panel giữ riêng.</p>
     <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
       {select("typographyMode","Nguồn kiểu chữ",[["EDITORIAL","Đồng bộ 4 thẻ editorial"],["CUSTOM","Tự chỉnh kiểu chữ"]])}
       {select("textAlign","Căn chữ",[["LEFT","Trái"],["CENTER","Giữa"],["RIGHT","Phải"]])}
-      {select("titleCase","Hiển thị tiêu đề",[["ORIGINAL","Giữ nguyên"],["UPPERCASE","Viết hoa"]])}
+      {select("titleCase","Viết hoa tiêu đề SP / tự chỉnh",[["ORIGINAL","Giữ nguyên"],["UPPERCASE","Viết hoa"]])}
       {c.typographyMode==="CUSTOM"&&<>
        {select("titleFont","Font tiêu đề",[["SERIF","Serif"],["SANS","Sans"]])}
        {number("fontSize","Cỡ tiêu đề (px)",8,40)}
@@ -76,7 +76,7 @@ export default function HeroPanelEditor({value:c,theme,navigation,disabled,canUp
   <div className="mt-5 flex items-center justify-between"><b className="text-sm">Xem trước bố cục block</b><button type="button" onClick={onPreview} className="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium">Xem trước trên website</button></div>
   <div className="mt-2 rounded-lg bg-neutral-600 p-3" style={{backgroundImage:"linear-gradient(135deg,#625c51,#a58c72)"}}>
     <div style={{marginLeft:"auto",width:`${c.width}%`,minWidth:"min(220px,100%)",background:heroBackground(c,theme),color:c.textColor,padding:c.padding,borderRadius:c.radius,display:"grid",gap:c.gap,fontFamily:previewTypography.subtitleFamily,fontSize:previewTypography.subtitleSize}}>
-      {heroRows(c.blocks,c.columns).map((row,i)=><div key={i} style={{display:"grid",gridTemplateColumns:`repeat(${c.columns},minmax(0,1fr))`,gap:c.gap,alignItems:"start"}}>{row.map(b=><div key={b.id} style={{gridColumn:`span ${b.span}`}}>{b.imageUrl&&heroLink(b.imageUrl)?<img src={b.imageUrl} alt="" style={{display:"block",width:"100%",aspectRatio:heroRatio(b.ratio).replace(":","/"),objectFit:"cover",borderRadius:c.imageRadius}}/>:<div style={{aspectRatio:heroRatio(b.ratio).replace(":","/"),background:"#ffffff30",borderRadius:c.imageRadius}}/>}<div className="mt-1 break-words" style={{fontFamily:previewTypography.titleFamily,fontSize:previewTypography.titleSize,fontWeight:previewTypography.titleWeight as CSSProperties["fontWeight"],lineHeight:previewTypography.titleLineHeight,textAlign:c.textAlign.toLowerCase() as CSSProperties["textAlign"],textTransform:c.titleCase==="UPPERCASE"?"uppercase":"none"}}>{b.title}</div></div>)}</div>)}
+      {heroRows(c.blocks,c.columns).map((row,i)=><div key={i} style={{display:"grid",gridTemplateColumns:`repeat(${c.columns},minmax(0,1fr))`,gap:c.gap,alignItems:"start"}}>{row.map(b=><div key={b.id} style={{gridColumn:`span ${b.span}`}}>{b.imageUrl&&heroLink(b.imageUrl)?<img src={b.imageUrl} alt="" style={{display:"block",width:"100%",aspectRatio:heroRatio(b.ratio).replace(":","/"),objectFit:"cover",borderRadius:c.imageRadius}}/>:<div style={{aspectRatio:heroRatio(b.ratio).replace(":","/"),background:"#ffffff30",borderRadius:c.imageRadius}}/>}<div className="mt-1 break-words" style={{fontFamily:c.typographyMode==="EDITORIAL"?previewTypography.subtitleFamily:previewTypography.titleFamily,fontSize:c.typographyMode==="EDITORIAL"?previewTypography.subtitleSize:previewTypography.titleSize,fontWeight:c.typographyMode==="EDITORIAL"?400:previewTypography.titleWeight as CSSProperties["fontWeight"],lineHeight:c.typographyMode==="EDITORIAL"?1.35:previewTypography.titleLineHeight,letterSpacing:c.typographyMode==="EDITORIAL"?".26em":"normal",textAlign:c.textAlign.toLowerCase() as CSSProperties["textAlign"],textTransform:c.typographyMode==="EDITORIAL"||c.titleCase==="UPPERCASE"?"uppercase":"none"}}>{b.title}</div></div>)}</div>)}
       {!c.blocks.length&&<div className="p-3 text-xs">Chưa có block</div>}
     </div>
   </div>
