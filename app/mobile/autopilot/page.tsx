@@ -146,6 +146,10 @@ export default function MobileAutopilotPage() {
   const [managerBusyId, setManagerBusyId] = useState("");
   const [selectedLevel, setSelectedLevel] = useState<AutomationLevel>("manual");
   const [showLevelExplanation, setShowLevelExplanation] = useState(false);
+  const [todaySpend, setTodaySpend] = useState<{ day: string; amount: number } | null>(null);
+  const [todaySpendLoading, setTodaySpendLoading] = useState(true);
+  const [todaySpendError, setTodaySpendError] = useState(false);
+  const todaySpendRequestId = useRef(0);
   const [postFilter, setPostFilter] = useState<"all" | "no_ad" | "has_ad">("no_ad");
   const [mappingOptions, setMappingOptions] = useState<AnyRow[]>([]);
   const [manualProductByPost, setManualProductByPost] = useState<Record<string, string>>({});
@@ -208,6 +212,29 @@ export default function MobileAutopilotPage() {
   const [requireInventoryMatch, setRequireInventoryMatch] = useState(true);
   const [blockCriticalStock, setBlockCriticalStock] = useState(true);
   const [autoActivate, setAutoActivate] = useState(true);
+
+  // Account-level spend, independent of the active/paused list, selected period and display filters.
+  async function loadTodaySpend() {
+    const requestId = ++todaySpendRequestId.current;
+    const day = hcmDateKey(new Date());
+    setTodaySpendLoading(true);
+    setTodaySpendError(false);
+    try {
+      const payload = await apiJson<AnyRow>(`/meta-ads/summary?range=custom&fromDate=${encodeURIComponent(day)}&toDate=${encodeURIComponent(day)}`);
+      if (todaySpendRequestId.current !== requestId) return;
+      const raw = payload?.totalAdsCost;
+      const amount = Number(raw);
+      if (payload?.connected !== true || payload?.range?.since !== day || payload?.range?.until !== day ||
+          raw == null || raw === "" || !Number.isFinite(amount) || amount < 0 || hcmDateKey(new Date()) !== day) {
+        throw new Error("Không xác nhận được tổng chi tiêu hôm nay từ Meta");
+      }
+      setTodaySpend({ day, amount });
+    } catch {
+      if (todaySpendRequestId.current === requestId) setTodaySpendError(true);
+    } finally {
+      if (todaySpendRequestId.current === requestId) setTodaySpendLoading(false);
+    }
+  }
 
   async function ensureAdInsights(rangeKey: string) {
     if (insightsByRange[rangeKey]) return;
@@ -282,7 +309,7 @@ export default function MobileAutopilotPage() {
       const core = await Promise.allSettled([
         apiJson("/meta-ads/autopilot/performance/status"),
         apiJson("/meta-ads/autopilot/inventory/status"),
-        apiJson("/meta-ads/autopilot/live-ads?limit=500&includeInactive=true"),
+        apiJson(`/meta-ads/autopilot/live-ads?managerRange=${managerRange}`),
         apiJson("/meta-ads/autopilot/scale-history?limit=500"),
         apiJson("/meta-ads/autopilot/control-center"),
         apiJson("/meta-ads/autopilot/ad-status-history?limit=1000"),
@@ -302,7 +329,8 @@ export default function MobileAutopilotPage() {
       setPerformance(perf);
       setInventory(inv);
 
-      const rawLiveRows = Array.isArray(rawLive) ? rawLive : rawLive?.items || rawLive?.ads || rawLive?.rows || [];
+      const rawLiveRows = Array.isArray(rawLive) ? rawLive : rawLive?.items || rawLive?.ads || rawLive?.rows;
+      if (!Array.isArray(rawLiveRows)) { setLiveAds([]); throw new Error("Không tải được Ads trong khoảng ngày đã chọn. Nhấn tải lại."); }
       const controlRows = Array.isArray(control?.ads) ? control.ads : Array.isArray(control?.rows) ? control.rows : [];
 
       // Không được chọn 1 trong 2 nguồn rồi làm mất field của nguồn còn lại.
@@ -314,7 +342,8 @@ export default function MobileAutopilotPage() {
       const rawById = new Map<string, AnyRow>(
         rawLiveRows.map((row: AnyRow) => [String(row.metaAdId || row.adId || row.id || ''), row] as [string, AnyRow]),
       );
-      const allIds = Array.from(new Set([...rawById.keys(), ...controlById.keys()])).filter(Boolean);
+      // Control Center chỉ bổ sung field cho Ads thuộc kỳ, không kéo thêm Ads ngoài kỳ.
+      const allIds = Array.from(rawById.keys()).filter(Boolean);
 
       const adRows = allIds.map((id) => {
         const raw = rawById.get(id) || {};
@@ -544,7 +573,11 @@ export default function MobileAutopilotPage() {
     }
   }
 
-  useEffect(() => { void loadAll(); }, []);
+  useEffect(() => {
+    void loadTodaySpend();
+    return () => { todaySpendRequestId.current += 1; };
+  }, []);
+  useEffect(() => { void loadAll(); }, [managerRange]);
   useEffect(() => { void ensureAdInsights(managerRange); }, [managerRange]);
 
   const adSetOptions = useMemo(() => {
@@ -650,19 +683,9 @@ export default function MobileAutopilotPage() {
   const visiblePauseEvents = periodPaused.filter(x => historyFilter === "all" || (historyFilter === "auto" ? x.actor === "AUTOPILOT_INVENTORY" : historyFilter === "manual" ? x.actor !== "AUTOPILOT_INVENTORY" : false));
   const pauseByAd = new Map<string, AnyRow>();
   for (const a of periodPaused) if (!pauseByAd.has(String(a.metaAdId))) pauseByAd.set(String(a.metaAdId), a);
-  // Ngày quá khứ: ads có phân phối hoặc có sự kiện pause trong kỳ.
-  // Không ẩn toàn bộ nếu Meta insights chưa trả về.
-  const managerPeriodAds = useMemo(() => {
-    const metrics = insightsByRange[managerRange];
-    if (!metrics) return filteredAds;
-    return filteredAds.filter(row => {
-      const id = String(row.metaAdId || row.id || "");
-      const matched = metrics[id];
-      const hasDelivery = num(matched?.metrics?.spend ?? matched?.spend) > 0 || num(matched?.metrics?.impressions ?? matched?.impressions) > 0;
-      const pausedInRange = periodPaused.some(a => String(a.metaAdId) === id);
-      return hasDelivery || pausedInRange || adFilter === "paused" || (managerRange === "today" && String(row.effectiveStatus || row.status).toUpperCase() === "ACTIVE");
-    });
-  }, [filteredAds, insightsByRange, managerRange, periodDates.start, periodDates.end, statusHistory, adFilter]);
+  // Backend đã giới hạn theo delivery / pause event trong kỳ; không lọc lại
+  // bằng bảng insights có thể thiếu hoặc chưa refresh sau thao tác tắt.
+  const managerPeriodAds = filteredAds;
 
   const managerGroups = useMemo(() => {
     const groups = new Map<string, { id: string; name: string; rows: AnyRow[] }>();
@@ -809,13 +832,42 @@ export default function MobileAutopilotPage() {
   }
 
   async function setAdStatus(row: AnyRow, status: "ACTIVE" | "PAUSED") {
-    const id = String(row.metaAdId || row.id || ""); if (!id) return;
-    setBusy(true); setError("");
+    const id = String(row.metaAdId || row.adId || row.id || "");
+    if (!id || loading || busy || managerBusyId) return;
+    setManagerBusyId(id);
+    setBusy(true); setError(""); setMessage("");
     try {
-      const result = await apiJson("/meta-ads/actions/ad-status", { method: "POST", body: JSON.stringify({ metaAdId: id, status }) });
-      setMessage(result?.auditWarning || (status === "ACTIVE" ? "Đã bật Ad và ghi lịch sử." : "Đã pause Ad và ghi lịch sử.")); await loadAll(false);
+      const result: any = await apiJson("/meta-ads/actions/ad-status", { method: "POST", body: JSON.stringify({ metaAdId: id, status }) });
+      if (result?.ok !== true || String(result.metaAdId || "") !== id || result.status !== status) {
+        throw new Error("Chưa nhận được xác nhận trạng thái từ Core. Tải lại để kiểm tra trên Meta trước khi thao tác tiếp.");
+      }
+      if (status === "PAUSED") {
+        // Meta đã xác nhận. Cập nhật đúng Ad ngay, không tải lại toàn bộ Control Center,
+        // Budget, Inventory, Auto Launch... Chỉ đọc nhật ký đã lưu từ Core.
+        setLiveAds(prev => prev.map(ad => String(ad.metaAdId || ad.adId || ad.id || "") === id
+          ? { ...ad, status: "PAUSED", effectiveStatus: "PAUSED", canScale: false, autoScaleEligible: false, autoScaleReasons: ["Quảng cáo đã tắt"] }
+          : ad));
+        setMessage(result.auditSaved === true ? "Đã tắt Ads và ghi lịch sử." : "Meta đã xác nhận tắt Ads.");
+        if (result.auditWarning || result.auditSaved !== true) {
+          setStatusHistoryError(String(result.auditWarning || "Chưa xác nhận lưu được nhật ký của lần tắt Ads này."));
+        }
+        try {
+          const history: any = await apiJson("/meta-ads/autopilot/ad-status-history?limit=1000");
+          if (!Array.isArray(history?.items)) throw new Error("Core không trả về danh sách nhật ký.");
+          setStatusHistory(history.items);
+          if (result.auditSaved === true && !result.auditWarning) setStatusHistoryError("");
+        } catch (historyError: any) {
+          // Không rollback lệnh đã thành công, không tạo nhật ký giả khi đọc lịch sử lỗi.
+          setStatusHistoryError(String(historyError?.message || "Ads đã tắt nhưng chưa tải lại được nhật ký. Nhấn tải lại để kiểm tra."));
+        }
+      } else {
+        // Khi bật lại, trạng thái phân phối còn phụ thuộc Campaign/Ad Set.
+        // Giữ luồng kiểm tra đầy đủ cũ, không giả định Ads đã thực sự phân phối.
+        setMessage(result.auditWarning || "Đã bật Ad và ghi lịch sử.");
+        await loadAll(false);
+      }
     } catch (e: any) { setError(e?.message || "Không đổi được trạng thái Ad"); }
-    finally { setBusy(false); }
+    finally { setManagerBusyId(""); setBusy(false); }
   }
 
   async function setGroupStatus(id: string, status: "ACTIVE" | "PAUSED") {
@@ -1248,7 +1300,7 @@ export default function MobileAutopilotPage() {
             <Link href="/mobile/home" className="grid h-10 w-10 place-items-center rounded-full bg-white shadow-sm"><ArrowLeft className="h-5 w-5" /></Link>
             <div><div className="text-[10px] font-black uppercase tracking-[.18em] text-neutral-400">Meta Ads</div><h1 className="text-xl font-black tracking-tight">Autopilot</h1></div>
           </div>
-          <button onClick={() => void loadAll()} disabled={loading || busy} className="grid h-10 w-10 place-items-center rounded-full bg-white shadow-sm"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></button>
+          <button onClick={() => { void loadAll(); void loadTodaySpend(); }} disabled={loading || busy} className="grid h-10 w-10 place-items-center rounded-full bg-white shadow-sm"><RefreshCw className={`h-4 w-4 ${loading || todaySpendLoading ? "animate-spin" : ""}`} /></button>
         </div>
       </div>
 
@@ -1256,40 +1308,53 @@ export default function MobileAutopilotPage() {
         {error ? <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{error}</div> : null}
         {message ? <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">{message}</div> : null}
 
-        <section className="overflow-hidden rounded-[28px] bg-neutral-950 p-5 text-white shadow-sm">
-          <div className="flex items-start justify-between gap-3">
-            <div><div className="flex items-center gap-2 text-[11px] font-bold text-neutral-400"><Sparkles className="h-4 w-4" /> AUTOPILOT LIVE</div><div className="mt-2 text-2xl font-black">{level === "manual" ? "Mức 1 · Manual" : level === "semi" ? "Mức 2 · Semi" : "Mức 3 · Auto"}</div></div>
+        <section className="overflow-hidden rounded-2xl bg-neutral-950 p-3 text-white shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <div className="flex items-center gap-1 text-[10px] font-bold text-neutral-400"><Sparkles className="h-3 w-3" /> AUTOPILOT LIVE</div>
+              <div className="text-sm font-black leading-5">{level === "manual" ? "Mức 1 · Manual" : level === "semi" ? "Mức 2 · Semi" : "Mức 3 · Auto"}</div>
+            </div>
             <Badge value={dryRun ? "WAIT" : "ACTIVE"}>{dryRun ? "DRY RUN" : "LIVE"}</Badge>
           </div>
-          <div className="mt-5 grid grid-cols-3 gap-2">
-            <div className="rounded-2xl bg-white/10 p-3"><div className="text-[10px] text-neutral-400">Ads active</div><div className="mt-1 text-xl font-black">{activeAds.length}</div></div>
-            <div className="rounded-2xl bg-white/10 p-3"><div className="text-[10px] text-neutral-400">Critical ACTIVE</div><div className="mt-1 text-xl font-black">{criticalAds.length}</div></div>
-            <div className="rounded-2xl bg-white/10 p-3"><div className="text-[10px] text-neutral-400">Chờ duyệt</div><div className="mt-1 text-xl font-black">{readyPosts.length}</div></div>
+          <div className="mt-2 flex items-center justify-between gap-2 border-y border-white/10 py-1.5">
+            <div className="min-w-0 text-[11px] font-semibold text-neutral-300">Tổng chi tiêu hôm nay{todaySpendError && todaySpend?.day === hcmDateKey(new Date()) ? <span className="ml-1 text-[9px] text-amber-300">(lần cuối)</span> : null}</div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <strong className="text-sm font-black leading-5 tabular-nums" aria-live="polite">{todaySpend?.day === hcmDateKey(new Date()) ? money(todaySpend.amount) : todaySpendLoading ? "Đang tải…" : "—"}</strong>
+              {todaySpendError ? <button type="button" onClick={() => void loadTodaySpend()} className="text-[10px] text-amber-300 underline" aria-label="Tải lại tổng chi tiêu">Thử lại</button> : null}
+            </div>
+          </div>
+          <div className="mt-2 grid grid-cols-3 gap-1.5">
+            {[["Ads active", activeAds.length], ["Critical ACTIVE", criticalAds.length], ["Chờ duyệt", readyPosts.length]].map(([label, count]) => (
+              <div key={label} className="flex min-w-0 items-center justify-between gap-1 rounded-lg bg-white/10 px-2 py-1.5">
+                <div className="min-w-0 text-[9px] leading-3 text-neutral-400">{label}</div>
+                <div className="shrink-0 text-sm font-black leading-4 tabular-nums">{count}</div>
+              </div>
+            ))}
           </div>
         </section>
 
-        <section className="rounded-[26px] border border-neutral-200 bg-white p-3 shadow-sm">
-          <div className="grid grid-cols-3 gap-2">
+        <section className="rounded-2xl border border-neutral-200 bg-white p-2 shadow-sm">
+          <div className="grid grid-cols-3 gap-1.5">
             {([
               ["manual", "Mức 1", "Theo dõi"], ["semi", "Mức 2", "Xét duyệt"], ["auto", "Mức 3", "Tự động"],
             ] as Array<[AutomationLevel, string, string]>).map(([id, title, desc]) => (
-              <button key={id} disabled={busy} onClick={() => setSelectedLevel(id)} className={`relative rounded-2xl border px-2 py-3 text-center ${selectedLevel === id ? "border-neutral-950 bg-neutral-950 text-white" : "border-neutral-200 bg-neutral-50"}`}>
-                {level === id ? <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-400" /> : null}
-                <div className="text-xs font-black">{title}</div><div className={`mt-1 text-[10px] ${selectedLevel === id ? "text-neutral-300" : "text-neutral-400"}`}>{desc}</div>
+              <button key={id} type="button" disabled={busy} onClick={() => setSelectedLevel(id)} aria-label={`${title} · ${desc}`} aria-pressed={selectedLevel === id} className={`flex h-6 items-center justify-center gap-1 rounded-lg border px-1 text-[10px] font-black leading-none ${selectedLevel === id ? "border-neutral-950 bg-neutral-950 text-white" : "border-neutral-200 bg-neutral-50"}`}>
+                {level === id ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" /> : null}
+                {title}
               </button>
             ))}
           </div>
-          <button type="button" onClick={() => setShowLevelExplanation(v => !v)} className="mt-3 flex w-full items-center justify-between rounded-2xl bg-neutral-50 px-3 py-3 text-left text-xs font-bold text-neutral-700" aria-expanded={showLevelExplanation}>
+          <button type="button" onClick={() => setShowLevelExplanation(v => !v)} className="mt-1.5 flex w-full items-center justify-between rounded-lg bg-neutral-50 px-2 py-1.5 text-left text-[10px] font-bold text-neutral-700" aria-expanded={showLevelExplanation}>
             <span>{levelInfo[selectedLevel].title} · {showLevelExplanation ? "Ẩn giải thích" : "Xem giải thích"}</span>
-            {showLevelExplanation ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            {showLevelExplanation ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
-          {showLevelExplanation ? <div className="mt-2 rounded-2xl bg-neutral-50 p-3">
+          {showLevelExplanation ? <div className="mt-2 rounded-xl bg-neutral-50 p-2">
             <div className="text-[11px] leading-5 text-neutral-500">{levelInfo[selectedLevel].desc}</div>
             <div className="mt-2 space-y-1">{levelInfo[selectedLevel].points.map((p) => <div key={p} className="text-[11px] font-semibold text-neutral-600">• {p}</div>)}</div>
           </div> : null}
-          <button disabled={busy || selectedLevel === level} onClick={() => void changeLevel(selectedLevel)} className="mt-3 h-11 w-full rounded-2xl bg-neutral-950 text-xs font-black text-white disabled:bg-neutral-200 disabled:text-neutral-500">
-            {selectedLevel === level ? `Đang bật ${levelInfo[level].title}` : `Bật ${levelInfo[selectedLevel].title}`}
-          </button>
+          {selectedLevel !== level ? <button type="button" disabled={busy} onClick={() => void changeLevel(selectedLevel)} className="mt-1.5 h-8 w-full rounded-lg bg-neutral-950 text-[11px] font-black text-white disabled:opacity-50">
+            Bật {levelInfo[selectedLevel].title}
+          </button> : null}
         </section>
 
         <div className="grid grid-cols-3 gap-2 rounded-2xl bg-neutral-200/70 p-1">
@@ -1310,13 +1375,13 @@ export default function MobileAutopilotPage() {
               </div>
             </div>
             <div className="grid grid-cols-4 gap-1 rounded-xl bg-neutral-100 p-1">
-              {([ ["today","Hôm nay"], ["yesterday","Hôm qua"], ["7d","7 ngày"], ["30d","30 ngày"] ] as const).map(([id, label]) => <button key={id} onClick={() => setManagerRange(id)} className={`rounded-lg px-1 py-2 text-[10px] font-black ${managerRange === id ? "bg-white shadow-sm" : "text-neutral-500"}`}>{label}</button>)}
+              {([ ["today","Hôm nay"], ["yesterday","Hôm qua"], ["7d","7 ngày"], ["30d","30 ngày"] ] as const).map(([id, label]) => <button key={id} disabled={busy || Boolean(managerBusyId)} onClick={() => setManagerRange(id)} className={`rounded-lg px-1 py-2 text-[10px] font-black ${managerRange === id ? "bg-white shadow-sm" : "text-neutral-500"}`}>{label}</button>)}
             </div>
             {assessmentProgress ? <div className="rounded-xl bg-sky-50 p-3 text-[11px] font-semibold text-sky-800">Đang đối chiếu mã / màu / tồn kho với Core: {assessmentProgress.done}/{assessmentProgress.total} Ads. Các kết quả xác thực sẽ hiện dần.</div> : null}
             {assessmentError ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] font-semibold leading-5 text-amber-900">⚠ {assessmentError} <button className="ml-1 underline" onClick={() => void loadAll(false)}>Thử lại</button></div> : null}
             <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-xl bg-neutral-50 p-2"><div className="text-[10px] text-neutral-500">Ads đang bật</div><div className="font-black">{liveAds.filter(a => String(a.effectiveStatus || a.status).toUpperCase() === "ACTIVE").length}</div></div>
-              <div className="rounded-xl bg-neutral-50 p-2"><div className="text-[10px] text-neutral-500">Ads đang tắt</div><div className="font-black">{liveAds.filter(a => String(a.effectiveStatus || a.status).toUpperCase() !== "ACTIVE").length}</div></div>
+              <div className="rounded-xl bg-neutral-50 p-2"><div className="text-[10px] text-neutral-500">Ads bật trong danh sách</div><div className="font-black">{liveAds.filter(a => String(a.effectiveStatus || a.status).toUpperCase() === "ACTIVE").length}</div></div>
+              <div className="rounded-xl bg-neutral-50 p-2"><div className="text-[10px] text-neutral-500">Ads tắt trong danh sách</div><div className="font-black">{liveAds.filter(a => String(a.effectiveStatus || a.status).toUpperCase() !== "ACTIVE").length}</div></div>
               <button type="button" onClick={() => { setHistoryFilter("all"); setShowPauseHistory(v => !v); }} className="rounded-xl bg-amber-50 p-2 text-left"><div className="text-[10px] text-amber-700">Đã tắt trong kỳ</div><div className="font-black">{periodPaused.length}</div><div className="text-[9px] text-amber-700">Tự động {autoPaused.length} · Thủ công {manualPaused.length}</div></button>
             </div>
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-neutral-100 p-1">
@@ -1390,7 +1455,7 @@ export default function MobileAutopilotPage() {
                       const results = g.ads.reduce((sum, a) => sum + metricOf(a, "conversationStarts"), 0);
                       const fallbackResults = g.ads.reduce((sum, a) => sum + metricOf(a, "purchases"), 0);
                       const actualResults = results || fallbackResults;
-                      const canToggle = /^\d+$/.test(g.id) && !busy && !managerBusyId;
+                      const canToggle = /^\d+$/.test(g.id) && !loading && !busy && !managerBusyId;
                       return <tr key={`${managerLevel}-${g.id}-${index}`} className={`border-t border-neutral-100 ${index % 2 ? "bg-neutral-50/70" : "bg-white"}`}>
                         <td className="px-3 py-3 align-middle">
                           <button type="button" disabled={!canToggle} aria-label={`${on ? "Tắt" : "Bật"} ${g.name}`} aria-pressed={on} onClick={() => {
@@ -1505,7 +1570,7 @@ export default function MobileAutopilotPage() {
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1">
                     <Badge value={status}>{status}</Badge>
-                    <button disabled={busy || managerBusyId === id} onClick={() => { const configured = String(row.status || status).toUpperCase(); if (window.confirm(configured === "ACTIVE" ? "Tắt quảng cáo này trên Meta?" : "Bật quảng cáo này trên Meta?")) void setAdStatus(row, configured === "ACTIVE" ? "PAUSED" : "ACTIVE"); }} className={`rounded-lg px-2 py-1 text-[10px] font-black ${status === "ACTIVE" ? "bg-emerald-600 text-white" : "bg-neutral-200 text-neutral-700"}`}>{status === "ACTIVE" ? "● Bật · Tắt" : "○ Tắt · Bật"}</button>
+                    <button disabled={loading || busy || Boolean(managerBusyId)} aria-busy={managerBusyId === id} onClick={() => { const configured = String(row.status || status).toUpperCase(); if (window.confirm(configured === "ACTIVE" ? "Tắt quảng cáo này trên Meta?" : "Bật quảng cáo này trên Meta?")) void setAdStatus(row, configured === "ACTIVE" ? "PAUSED" : "ACTIVE"); }} className={`rounded-lg px-2 py-1 text-[10px] font-black disabled:opacity-60 ${status === "ACTIVE" ? "bg-emerald-600 text-white" : "bg-neutral-200 text-neutral-700"}`}>{managerBusyId === id ? "Đang xử lý…" : status === "ACTIVE" ? "● Bật · Tắt" : "○ Tắt · Bật"}</button>
                     {pauseByAd.get(id) ? <span className="text-[10px] font-bold text-amber-700">{pauseByAd.get(id)?.actor === "AUTOPILOT_INVENTORY" ? "Auto tắt" : "Tắt thủ công"}</span> : null}
                     {stock?.mappingMode === "CONTROL_CENTER_FALLBACK" ? <Badge value="WARN">CHƯA XÁC MINH TỒN</Badge> : familyLowGroups.length ? <Badge value="CRITICAL">MÀU TỒN THẤP</Badge> : stock?.level ? <Badge value={stock.level}>{familyMode ? "THEO MÃ CHÍNH" : stock.level}</Badge> : null}
                     {todayScaleText ? (
