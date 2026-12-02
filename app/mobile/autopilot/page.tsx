@@ -61,6 +61,17 @@ function postImage(post: AnyRow) {
 }
 
 const num = (v: any) => Number(v || 0) || 0;
+function positiveBudget(...values: unknown[]) {
+  for (const value of values) {
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+function productCodeOf(row: AnyRow, stock?: AnyRow) {
+  return String(stock?.productCode || row.manualProductCode || row.manualMapping?.productCode ||
+    row.familySku || row.productAttribution?.familySku || row.sku || row.productAttribution?.sku || "").trim();
+}
 const pct = (v: any) => Number(v || 0).toFixed(2);
 
 function insightRangeLabel(range: string) {
@@ -278,6 +289,7 @@ export default function MobileAutopilotPage() {
       ]);
 
       const value = (i: number) => core[i]?.status === "fulfilled" ? (core[i] as PromiseFulfilledResult<any>).value : null;
+      if (assessmentRequestId.current !== requestId) return;
       const perf = value(0) || {};
       const inv = value(1) || {};
       const rawLive = value(2);
@@ -322,8 +334,12 @@ export default function MobileAutopilotPage() {
           // Budget ưu tiên live structure; control-center không được ghi null đè mất.
           adSetDailyBudget: num(ctl.adSetDailyBudget) > 0 ? ctl.adSetDailyBudget : raw.adSetDailyBudget,
           campaignDailyBudget: num(ctl.campaignDailyBudget) > 0 ? ctl.campaignDailyBudget : raw.campaignDailyBudget,
-          currentBudget: num(ctl.currentBudget) > 0 ? ctl.currentBudget : raw.currentBudget,
+          currentBudget: positiveBudget(ctl.currentBudget, ctl.budgetDaily, raw.currentBudget, raw.budgetDaily),
+          budgetDaily: positiveBudget(ctl.budgetDaily, ctl.currentBudget, raw.budgetDaily, raw.currentBudget),
           budgetLevel: ctl.budgetLevel || raw.budgetLevel || null,
+          familySku: ctl.familySku || raw.familySku || ctl.productAttribution?.familySku || raw.productAttribution?.familySku || null,
+          sku: ctl.sku || raw.sku || null,
+          productAttribution: ctl.productAttribution || raw.productAttribution || null,
           // Metrics ưu tiên control-center.
           spend24h: ctl.spend24h ?? ctl.metrics?.spend ?? raw.spend24h ?? raw.spend,
           revenue24h: ctl.revenue24h ?? ctl.productAttribution?.totalRevenue ?? ctl.productAttribution?.familyOrderRevenue ?? ctl.productAttribution?.orderRevenue ?? raw.revenue24h ?? raw.revenue,
@@ -341,12 +357,18 @@ export default function MobileAutopilotPage() {
       });
 
       setLiveAds(adRows);
+      setBudgets({ adSets: [], campaigns: [] });
       // Control Center đã dùng cùng inventory assessor với web. Giữ fallback
       // khi request đánh giá riêng của mobile lỗi hoặc quá dung lượng.
       const stockFallback: Record<string, AnyRow> = {};
       for (const ctl of controlRows) {
         const cid = String(ctl.metaAdId || ctl.adId || ctl.id || "");
-        if (!cid || !ctl.stockLevel || ctl.stockLevel === "UNMAPPED") continue;
+        if (!cid) continue;
+        if (ctl.inventory && typeof ctl.inventory === "object") {
+          stockFallback[cid] = ctl.inventory;
+          continue;
+        }
+        if (!ctl.stockLevel || ctl.stockLevel === "UNMAPPED") continue;
         stockFallback[cid] = {
           metaAdId: cid, level: ctl.stockLevel, reason: ctl.stockReason,
           sizes: Array.isArray(ctl.sizes) ? ctl.sizes : [],
@@ -729,22 +751,23 @@ export default function MobileAutopilotPage() {
   }
 
   function budgetOf(row: AnyRow) {
-    const directCurrent = num(row.currentBudget);
-    if (directCurrent > 0) {
-      const level = String(row.budgetLevel || '').toUpperCase() === 'ADSET' ? 'Ad Set' : 'Campaign';
-      return { value: directCurrent, level };
+    const directCurrent = positiveBudget(row.currentBudget, row.budgetDaily, row.dailyBudget, row.daily_budget);
+    const directLevel = String(row.budgetLevel || '').toUpperCase();
+    if (directCurrent > 0 && (directLevel === 'ADSET' || directLevel === 'CAMPAIGN')) {
+      return { value: directCurrent, level: directLevel === 'ADSET' ? 'Ad Set' : 'Campaign' };
     }
 
-    const directAdSetBudget = num(row.adSetDailyBudget ?? row.adsetDailyBudget ?? row.adset_daily_budget);
+    const directAdSetBudget = positiveBudget(row.adSetDailyBudget, row.adsetDailyBudget, row.adset_daily_budget);
     if (directAdSetBudget > 0) return { value: directAdSetBudget, level: 'Ad Set' };
 
-    const directCampaignBudget = num(row.campaignDailyBudget ?? row.campaign_daily_budget);
+    const directCampaignBudget = positiveBudget(row.campaignDailyBudget, row.campaign_daily_budget);
     if (directCampaignBudget > 0) return { value: directCampaignBudget, level: 'Campaign' };
 
+    if (directCurrent > 0) return { value: directCurrent, level: 'Chưa rõ cấp' };
     const adSetId = String(row.metaAdSetId || row.adSetId || '');
-    const campaignId = String(row.metaCampaignId || row.campaignId || '');
     const adSet = budgets.adSets.find((x) => String(x.metaAdSetId || x.id || '') === adSetId);
     if (num(adSet?.dailyBudget ?? adSet?.daily_budget) > 0) return { value: num(adSet?.dailyBudget ?? adSet?.daily_budget), level: 'Ad Set' };
+    const campaignId = String(row.metaCampaignId || row.campaignId || adSet?.metaCampaignId || '');
     const campaign = budgets.campaigns.find((x) => String(x.metaCampaignId || x.id || '') === campaignId);
     if (num(campaign?.dailyBudget ?? campaign?.daily_budget) > 0) return { value: num(campaign?.dailyBudget ?? campaign?.daily_budget), level: 'Campaign' };
     return { value: 0, level: '—' };
@@ -911,6 +934,7 @@ export default function MobileAutopilotPage() {
       row.manualProductCode ||
       row.manualMapping?.productCode ||
       stock.productCode ||
+      productCodeOf(row, stock) ||
       ""
     ).trim().toUpperCase();
 
@@ -1384,11 +1408,12 @@ export default function MobileAutopilotPage() {
                               {managerLevel !== "ad" ? <div className="mt-0.5 text-[10px] text-neutral-400">{g.ads.length} quảng cáo</div> : <>
                                 {(() => {
                                   const mapping = assessments[String(first.metaAdId || first.id || "")];
-                                  if (!mapping) return <div className="mt-1 text-[10px] text-amber-700">{assessmentError ? "Chưa tải được tồn kho" : "Chưa có kết quả map"}</div>;
+                                  const code = productCodeOf(first, mapping);
+                                  if (!mapping) return <div className="mt-1 text-[10px] text-amber-700">{code ? `${code} · chưa xác minh tồn kho` : assessmentError ? "Chưa tải được tồn kho" : "Chưa có kết quả map"}</div>;
                                   if (mapping.mappingMode === "PRODUCT_FAMILY") return <div className="mt-1 text-[10px] text-amber-700">{mapping.productCode} · theo mã chính ({mapping.groups?.length || 0} màu)</div>;
                                   if (mapping.productCode && mapping.color) return <div className="mt-1 text-[10px] text-emerald-700">{mapping.productCode} · {mapping.color}</div>;
                                   if (mapping.mappingMode === "CONTROL_CENTER_FALLBACK") return <div className="mt-1 text-[10px] text-amber-700">Tồn kho dự phòng · chưa xác minh màu</div>;
-                                  return <div className="mt-1 text-[10px] text-amber-700">Chưa map chắc chắn mã / màu</div>;
+                                  return <div className="mt-1 text-[10px] text-amber-700">{code ? `${code} · chưa match tồn kho` : "Chưa map chắc chắn mã / màu"}</div>;
                                 })()}
                                 <button type="button" onClick={() => { chooseAdsView("cards"); setManagerLevel("ad"); setExpandedId(g.id); }} className="mt-0.5 text-[10px] font-semibold text-sky-700">Chi tiết</button>
                               </>}
@@ -1498,9 +1523,11 @@ export default function MobileAutopilotPage() {
                         : `${stock.productCode} · ${stock.color || ""}`
                       : row.manualProductCode || row.manualMapping?.productCode
                         ? `${row.manualProductCode || row.manualMapping?.productCode} · ${row.manualColor || row.manualMapping?.color || ""}`
-                        : assessmentError ? "Chưa xác minh được mapping (lỗi tải tồn kho)" : "Chưa map mã / màu"}
+                        : productCodeOf(row, stock)
+                          ? `${productCodeOf(row, stock)} · chưa match tồn kho`
+                          : assessmentError ? "Chưa xác minh được mapping (lỗi tải tồn kho)" : "Chưa map mã / màu"}
                   </div>
-                  {stock?.mappingMode === "PRODUCT_FAMILY" ? <div className="mt-1 text-[10px] font-semibold text-amber-700">Chưa khớp màu riêng; xem tồn tất cả màu trong chi tiết, chưa phải map màu chính xác.</div> : null}
+                  {stock?.mappingMode === "PRODUCT_FAMILY" ? <div className="mt-1 text-[10px] font-semibold text-amber-700">Chưa khớp màu riêng; xem tồn tất cả màu trong chi tiết, chưa phải map màu chính xác.{stock?.displayOnly ? " Chỉ hiển thị, chưa đủ điều kiện Auto Scale/Pause." : ""}</div> : null}
                   {stock?.mappingMode === "CONTROL_CENTER_FALLBACK" ? <div className="mt-1 text-[10px] font-semibold text-amber-700">Dữ liệu tồn kho dự phòng từ Control Center; cần xác nhận mã/màu trong chi tiết.</div> : null}
                 </div>
               </div>
@@ -1554,11 +1581,7 @@ export default function MobileAutopilotPage() {
                 </div>
                 {(() => {
                   const currentCode = String(
-                    manualProductByAd[id] ??
-                    row.manualProductCode ??
-                    row.manualMapping?.productCode ??
-                    stock?.productCode ??
-                    ""
+                    manualProductByAd[id] ?? productCodeOf(row, stock)
                   ).trim().toUpperCase();
 
                   const selectedProduct = mappingOptions.find(
@@ -1582,7 +1605,7 @@ export default function MobileAutopilotPage() {
                             ? `Không tìm được màu riêng. Hệ thống đang tự theo mã chính ${stock?.productCode || currentCode} và kiểm tra tất cả ${familyGroups.length} màu.`
                             : stock?.productCode
                               ? "Đã match với kho. Có thể đổi mapping thủ công nếu cần."
-                              : "Ads chưa có mã trong tên · chọn mã nội bộ để tồn kho và ROAS tính chính xác."}
+                              : currentCode ? "Đã nhận diện mã chính; chưa xác minh tồn kho/màu. Có thể chọn màu để map thủ công." : "Chưa nhận diện mã · chọn mã nội bộ để tồn kho và ROAS tính chính xác."}
                         </div>
                       </div>
                       <div className="flex flex-wrap justify-end gap-1">

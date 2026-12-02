@@ -13,7 +13,8 @@ type ProductReportSortKey =
   | "revenue"
   | "orderCount"
   | "shippedQty"
-  | "unshippedQty";
+  | "unshippedQty"
+  | "adsSpend" | "adsPerUnit" | "totalCost" | "profitAfterAds" | "profitPerUnit" | "profitMargin";
 type SortDirection = "asc" | "desc";
 
 type ProductReportOrderDetail = {
@@ -28,7 +29,22 @@ type ProductReportOrderDetail = {
   revenue: number;
 };
 
+type ProductEconomicsPayload = {
+  fromDate: string; toDate: string; fetchedAt: string; adsAvailable: boolean;
+  catalog: Array<{ id: string; sku: string; productId: string; productName: string; costPrice: number | null }>;
+  ads: Array<{ productId: string; name: string; code: string; spend: number; ads: number; activeAds: number; knownStatuses: number }>;
+  unallocatedSpend: number; unallocatedAds: number; totalSpend: number;
+  unmatched?: Array<{ id: string; name: string; spend: number; reason: string }>;
+};
+
 type ProductOrderReportItem = {
+  totalCost?: number | null;
+  adsSpend?: number | null;
+  adsPerUnit?: number | null;
+  profitAfterAds?: number | null;
+  profitPerUnit?: number | null;
+  profitMargin?: number | null;
+  adsInfo?: ProductEconomicsPayload["ads"][number];
   id: string;
   productId?: string | null;
   variantId?: string | null;
@@ -299,6 +315,8 @@ type DashboardData = {
     codOrders?: number;
     raw?: {
       revenue?: number;
+      revenueSources?: WarRoomDailySuccessRow | Omit<WarRoomDailySuccessRow, "date">;
+      revenueSourcesFallback?: boolean;
       cost?: number;
       grossProfit?: number;
       adsCost?: number;
@@ -1305,6 +1323,7 @@ async function fetchOrdersForDashboardReport(params: {
   fromDate: string;
   toDate: string;
   fulfillment?: ProductFulfillmentFilter;
+  requireComplete?: boolean;
 }) {
   // /orders hiện clamp pageSize tối đa 100. Báo cáo sản phẩm phải lấy HẾT
   // các trang trong khoảng ngày, nếu không range dài sẽ chỉ aggregate 100 đơn mới nhất.
@@ -1339,7 +1358,10 @@ async function fetchOrdersForDashboardReport(params: {
         `${basePath}?${query.toString()}`,
       );
 
-      if (!payload) break;
+      if (!payload) {
+        if (endpointWorked && params.requireComplete) throw new Error("Không tải đủ trang đơn hàng");
+        break;
+      }
       endpointWorked = true;
 
       const pageRows = normalizeOrdersPayload(payload);
@@ -1361,6 +1383,7 @@ async function fetchOrdersForDashboardReport(params: {
         break;
       }
 
+      if (guard === 99 && params.requireComplete) throw new Error("Báo cáo vượt giới hạn tải đơn hàng");
       page += 1;
     }
 
@@ -1377,6 +1400,7 @@ async function fetchOrdersForDashboardReport(params: {
     return rows;
   }
 
+  if (params.requireComplete) throw new Error("Không tải được đơn hàng");
   return [];
 }
 
@@ -1768,6 +1792,7 @@ function mergeProductRowsByMainProduct(
         orderCount: 0,
         quantity: 0,
         revenue: 0,
+        totalCost: 0,
         shippedQty: 0,
         unshippedQty: 0,
         shippedOrderCount: 0,
@@ -1830,6 +1855,7 @@ function mergeProductRowsByMainProduct(
     }
     target.quantity += toNumber(row.quantity);
     target.revenue += toNumber(row.revenue);
+    target.totalCost = target.totalCost == null || row.totalCost == null ? null : target.totalCost + row.totalCost;
     target.shippedQty += toNumber(row.shippedQty);
     target.unshippedQty += toNumber(row.unshippedQty);
     target.cancelledOrderCount =
@@ -2457,6 +2483,8 @@ export default function DashboardPage() {
   const [productConfigOpen, setProductConfigOpen] = useState(false);
   const [productColumns, setProductColumns] = useState({
     money: true,
+    adsStatus: true, adsSpend: true, adsPerUnit: true, totalCost: true,
+    profitAfterAds: true, profitPerUnit: true, profitMargin: true,
     mainProduct: true,
     variant: true,
     sku: true,
@@ -2491,6 +2519,10 @@ export default function DashboardPage() {
     ProductOrderReportItem[]
   >([]);
   const [productReportLoading, setProductReportLoading] = useState(false);
+  const [productReportReady, setProductReportReady] = useState(false);
+  const [productEconomics, setProductEconomics] = useState<ProductEconomicsPayload | null>(null);
+  const [productEconomicsLoading, setProductEconomicsLoading] = useState(false);
+  const [productRefresh, setProductRefresh] = useState(0);
   const [orderBreakdown, setOrderBreakdown] = useState<OrderChannelBreakdown>({
     total: 0,
     pos: 0,
@@ -2611,9 +2643,26 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let ignore = false;
+    const dateRange = productReportRange === "custom"
+      ? { fromDate: productCustomFrom, toDate: productCustomTo }
+      : getDefaultDateRange(productReportRange);
+    setProductEconomics(null);
+    setProductEconomicsLoading(true);
+    const query = new URLSearchParams(dateRange);
+    dashboardFetchJson<ProductEconomicsPayload>(`/dashboard/product-economics?${query.toString()}`)
+      .then(value => { if (!ignore) setProductEconomics(value); })
+      .catch(() => { if (!ignore) setProductEconomics(null); })
+      .finally(() => { if (!ignore) setProductEconomicsLoading(false); });
+    return () => { ignore = true; };
+  }, [productReportRange, productCustomFrom, productCustomTo, productRefresh]);
+
+  useEffect(() => {
+    let ignore = false;
 
     async function loadProductReport() {
       setProductReportLoading(true);
+      setProductReportReady(false);
+      setProductReportRows([]);
       try {
         const dateRange =
           productReportRange === "custom"
@@ -2636,13 +2685,14 @@ export default function DashboardPage() {
           const orders = await fetchOrdersForDashboardReport({
             range: productReportRange,
             fulfillment: productFulfillmentFilter,
+            requireComplete: true,
             fromDate: dateRange.fromDate,
             toDate: dateRange.toDate,
           });
           rows = productReportFromOrders(orders);
         }
 
-        if (!ignore) setProductReportRows(rows);
+        if (!ignore) { setProductReportRows(rows); setProductReportReady(true); }
       } catch {
         if (!ignore) setProductReportRows([]);
       } finally {
@@ -2660,6 +2710,7 @@ export default function DashboardPage() {
     productFulfillmentFilter,
     productCustomFrom,
     productCustomTo,
+    productRefresh,
   ]);
 
   useEffect(() => {
@@ -2901,6 +2952,8 @@ export default function DashboardPage() {
       raw: {
         ...(row.raw || {}),
         revenue: revenueValue,
+        revenueSources: successRow || row.raw?.revenueSources,
+        revenueSourcesFallback: !successRow && Boolean(row.raw?.revenueSources),
         cost: costValue,
         grossProfit,
         adsCost: adsCostValue,
@@ -2969,9 +3022,64 @@ export default function DashboardPage() {
     return true;
   };
 
-  const productReportBaseRows = productColumns.mainProduct
-    ? mergeProductRowsByMainProduct(productReportRows)
-    : productReportRows;
+  const productEconomicsRange = productReportRange === "custom"
+    ? { fromDate: productCustomFrom, toDate: productCustomTo }
+    : getDefaultDateRange(productReportRange);
+  const economics = productEconomics?.fromDate === productEconomicsRange.fromDate &&
+    productEconomics?.toDate === productEconomicsRange.toDate ? productEconomics : null;
+  const economicsRows = useMemo(() => {
+    const variants = economics?.catalog || [];
+    const byId = new Map(variants.map(v => [v.id, v]));
+    const bySku = new Map(variants.map(v => [v.sku.trim().toUpperCase(), v]));
+    return productReportRows.map(row => {
+      const v = byId.get(row.variantId || "") || bySku.get(String(row.sku || "").trim().toUpperCase());
+      return { ...row, productId: v?.productId || row.productId,
+        productName: v?.productName || row.productName,
+        totalCost: v?.costPrice != null && v.costPrice > 0 ? v.costPrice * row.quantity : null };
+    });
+  }, [productReportRows, economics]);
+  const adsByProduct = useMemo(() => new Map((economics?.ads || []).map(a => [a.productId, a])), [economics]);
+  const productReportBaseRows = (productColumns.mainProduct
+    ? mergeProductRowsByMainProduct(economicsRows)
+    : economicsRows).map((row): ProductOrderReportItem => {
+      const adsInfo = adsByProduct.get(row.productId || "");
+      // Ads are a product-family expense. Never repeat the full spend on each variant.
+      const adsSpend = productColumns.mainProduct && economics?.adsAvailable && row.productId ? (adsInfo?.spend || 0) : null;
+      const profitAfterAds = adsSpend != null && row.totalCost != null ? row.revenue - row.totalCost - adsSpend : null;
+      return { ...row, adsInfo, adsSpend,
+        adsPerUnit: adsSpend != null && row.quantity > 0 ? adsSpend / row.quantity : null,
+        profitAfterAds,
+        profitPerUnit: profitAfterAds != null && row.quantity > 0 ? profitAfterAds / row.quantity : null,
+        profitMargin: profitAfterAds != null && row.revenue > 0 ? profitAfterAds / row.revenue * 100 : null };
+    });
+  const productsWithOrders = new Set(economicsRows.map(r => r.productId).filter(Boolean));
+  const adsWithoutOrders = (economics?.ads || []).filter(a => a.spend > 0 && !productsWithOrders.has(a.productId))
+    .sort((a, b) => b.spend - a.spend);
+  const economicsColumns = [
+    ["adsSpend", "Chi phí Ads"], ["adsPerUnit", "Ads / SP"], ["totalCost", "Giá vốn"],
+    ["profitAfterAds", "Lãi sau Ads"], ["profitPerUnit", "Lãi / SP"], ["profitMargin", "Biên lãi"],
+  ] as const;
+
+  // Keep the product report readable when many optional columns are enabled.
+  // Column order matches the header/body; horizontal overflow stays inside the panel.
+  const productReportColumnWidths = [
+    40, 200, // #, product
+    ...(productColumns.variant ? [130] : []),
+    ...(productColumns.sku ? [130] : []),
+    ...(productColumns.source ? [150] : []),
+    ...(productColumns.customer ? [150] : []),
+    ...(productColumns.orderCode ? [150] : []),
+    ...(productColumns.orderStatus ? [125] : []),
+    76, 92, // orders, units
+    ...(productColumns.fulfillment ? [86, 94] : []),
+    ...(productColumns.money ? [118] : []),
+    ...(productColumns.avg ? [110] : []),
+    ...(productColumns.adsStatus ? [145] : []),
+    ...economicsColumns.filter(([key]) => productColumns[key]).map(([key]) =>
+      key === "profitMargin" ? 94 : key === "adsPerUnit" || key === "profitPerUnit" ? 112 : 120,
+    ),
+    120, // ads suggestion
+  ];
 
   const productReportFilteredBaseRows = productReportBaseRows.filter(
     matchesProductFulfillmentFilter,
@@ -2979,6 +3087,8 @@ export default function DashboardPage() {
 
   const productReportRowsToShow = [...productReportFilteredBaseRows]
     .sort((a, b) => {
+      if (a[productReportSort] == null && b[productReportSort] != null) return 1;
+      if (b[productReportSort] == null && a[productReportSort] != null) return -1;
       const av = toNumber(a[productReportSort]);
       const bv = toNumber(b[productReportSort]);
       const diff = av - bv;
@@ -4111,7 +4221,17 @@ export default function DashboardPage() {
                         {row.note}
                       </Badge>
                     </td>
-                    <td className="px-4 py-4">{row.revenue}</td>
+                    <td className="px-4 py-4">
+                      <div>{row.revenue}</div>
+                      {row.raw?.revenueSources ? (
+                        <div className="mt-1 text-[11px] leading-5 text-neutral-500 whitespace-nowrap">
+                          {row.raw.revenueSourcesFallback ? <div className="text-neutral-400">Theo soldAt (dự phòng)</div> : null}
+                          <div>POS {formatQty(row.raw.revenueSources.posOrders)} · {formatMoneyFull(row.raw.revenueSources.posAmount)}</div>
+                          <div>FB/COD {formatQty(row.raw.revenueSources.facebookDeliveredOrders)} · {formatMoneyFull(row.raw.revenueSources.facebookDeliveredAmount)}</div>
+                          {toNumber(row.raw.revenueSources.otherDeliveredOrders) || toNumber(row.raw.revenueSources.otherDeliveredAmount) ? <div>Khác {formatQty(row.raw.revenueSources.otherDeliveredOrders)} · {formatMoneyFull(row.raw.revenueSources.otherDeliveredAmount)}</div> : null}
+                        </div>
+                      ) : <div className="mt-1 text-[11px] text-neutral-400">Chưa có chi tiết nguồn</div>}
+                    </td>
                     <td className="px-4 py-4">
                       <div className="font-semibold text-sky-700">
                         {estimatedRevenue > 0 ? formatMoneyShort(estimatedRevenue) : "—"}
@@ -4224,6 +4344,8 @@ export default function DashboardPage() {
               >
                 Cấu hình hiển thị
               </button>
+              <button type="button" onClick={() => setProductRefresh(x => x + 1)} disabled={productEconomicsLoading || productReportLoading}
+                className="rounded-full border border-neutral-200 bg-white px-4 py-2 text-sm disabled:opacity-50">Làm mới</button>
             </div>
           </div>
         </div>
@@ -4233,6 +4355,13 @@ export default function DashboardPage() {
             <div className="flex flex-wrap gap-3 text-sm">
               {[
                 ["money", "Hiện cột tiền"],
+                ["adsStatus", "Trạng thái Ads"],
+                ["adsSpend", "Chi phí Ads"],
+                ["adsPerUnit", "Ads / SP"],
+                ["totalCost", "Giá vốn"],
+                ["profitAfterAds", "Lãi sau Ads"],
+                ["profitPerUnit", "Lãi / SP"],
+                ["profitMargin", "Biên lãi"],
                 ["source", "Hiện nguồn đơn"],
                 ["customer", "Hiện tên khách"],
                 ["orderCode", "Hiện mã đơn"],
@@ -4273,6 +4402,21 @@ export default function DashboardPage() {
           </div>
         ) : null}
 
+        <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs leading-5 text-neutral-600">
+          {productEconomicsLoading ? "Đang lấy chi phí Ads Meta..." : economics?.adsAvailable
+            ? `Ads Meta live: ${formatMoneyFull(economics.totalSpend)} · Chưa gắn mã / nhiều mã: ${formatMoneyFull(economics.unallocatedSpend)} (${economics.unallocatedAds} ads).`
+            : "Chưa lấy được chi phí Ads Meta; không tính lãi sau Ads khi thiếu dữ liệu."}
+          {economics?.adsAvailable ? <div>Cập nhật: {new Date(economics.fetchedAt).toLocaleString("vi-VN")}</div> : null}
+          {economics?.adsAvailable && !!economics.unmatched?.length ? <details className="mt-1">
+            <summary className="cursor-pointer font-medium">Xem quảng cáo chưa gắn mã / nhiều mã</summary>
+            <div className="mt-1 max-h-48 overflow-auto divide-y divide-neutral-200">
+              {economics.unmatched.map((ad, i) => <div key={`${ad.id}-${i}`} className="flex justify-between gap-3 py-1"><span>{ad.name} · {ad.reason}</span><span className="whitespace-nowrap">{ad.spend === 0 ? "0₫" : formatMoneyFull(ad.spend)}</span></div>)}
+            </div>
+          </details> : null}
+          <div>Ads tính toàn kỳ theo mã chính; Ads/SP = tổng Ads / SL tạo đơn hiển thị. Giá vốn hiện tại theo SKU (chưa có giá vốn: không tính lãi). Trạng thái Ads là trạng thái hiện tại. Lãi = doanh thu sản phẩm − giá vốn − Ads đã gắn mã, chưa trừ vận hành, hoàn hàng và Ads chưa gắn mã.</div>
+          {!productColumns.mainProduct ? <div className="font-medium">Bật Gộp theo sản phẩm chính để xem Ads và lãi; không nhân chi phí lên từng màu/size.</div> : null}
+          {productFulfillmentFilter !== "all" ? <div>Đang lọc xuất kho: ngân sách Ads vẫn là toàn kỳ, lãi chỉ tính trên các dòng hiển thị. Chọn Tất cả để xem đầy đủ.</div> : null}
+        </div>
         <div className="mt-5 grid gap-3 md:grid-cols-4">
           <div className="rounded-[22px] bg-neutral-50 p-4">
             <p className="text-sm text-neutral-600">Số sản phẩm</p>
@@ -4301,34 +4445,42 @@ export default function DashboardPage() {
         </div>
 
         <div className="mt-4 max-w-full overflow-x-auto overscroll-x-contain rounded-[24px] border border-neutral-200">
-          <table className="w-full min-w-[1080px] text-left">
-            <thead className="bg-neutral-950 text-sm text-white">
+          <table
+            className="w-full table-fixed text-left"
+            style={{ minWidth: productReportColumnWidths.reduce((sum, width) => sum + width, 0) }}
+          >
+            <colgroup>
+              {productReportColumnWidths.map((width, index) => (
+                <col key={index} style={{ width }} />
+              ))}
+            </colgroup>
+            <thead className="bg-neutral-950 text-[13px] leading-tight text-white whitespace-nowrap">
               <tr>
-                <th className="px-4 py-4 font-medium">#</th>
-                <th className="px-4 py-4 font-medium">Sản phẩm</th>
+                <th className="px-2.5 py-3 font-medium">#</th>
+                <th className="px-2.5 py-3 font-medium">Sản phẩm</th>
                 {productColumns.variant ? (
-                  <th className="px-4 py-4 font-medium">Phiên bản</th>
+                  <th className="px-2.5 py-3 font-medium">Phiên bản</th>
                 ) : null}
                 {productColumns.sku ? (
-                  <th className="px-4 py-4 font-medium">SKU / phân loại</th>
+                  <th className="px-2.5 py-3 font-medium">SKU / phân loại</th>
                 ) : null}
                 {productColumns.source ? (
-                  <th className="px-4 py-4 font-medium">Nguồn</th>
+                  <th className="px-2.5 py-3 font-medium">Nguồn</th>
                 ) : null}
                 {productColumns.customer ? (
-                  <th className="px-4 py-4 font-medium">Khách</th>
+                  <th className="px-2.5 py-3 font-medium">Khách</th>
                 ) : null}
                 {productColumns.orderCode ? (
-                  <th className="px-4 py-4 font-medium">Mã đơn</th>
+                  <th className="px-2.5 py-3 font-medium">Mã đơn</th>
                 ) : null}
                 {productColumns.orderStatus ? (
-                  <th className="px-4 py-4 font-medium">Trạng thái đơn</th>
+                  <th className="px-2.5 py-3 font-medium">Trạng thái đơn</th>
                 ) : null}
-                <th className="px-4 py-4 font-medium">
+                <th className="px-2.5 py-3 text-center font-medium">
                   <button
                     type="button"
                     onClick={() => toggleProductSort("orderCount")}
-                    className="flex items-center gap-1"
+                    className="inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     Số đơn{" "}
                     {sortArrow(
@@ -4337,11 +4489,11 @@ export default function DashboardPage() {
                     )}
                   </button>
                 </th>
-                <th className="px-4 py-4 font-medium">
+                <th className="px-2.5 py-3 text-center font-medium">
                   <button
                     type="button"
                     onClick={() => toggleProductSort("quantity")}
-                    className="flex items-center gap-1"
+                    className="inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     SL tạo đơn{" "}
                     {sortArrow(
@@ -4352,11 +4504,11 @@ export default function DashboardPage() {
                 </th>
                 {productColumns.fulfillment ? (
                   <>
-                    <th className="px-4 py-4 font-medium">
+                    <th className="px-2.5 py-3 text-center font-medium">
                       <button
                         type="button"
                         onClick={() => toggleProductSort("shippedQty")}
-                        className="flex items-center gap-1"
+                        className="inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         Đã xuất{" "}
                         {sortArrow(
@@ -4365,11 +4517,11 @@ export default function DashboardPage() {
                         )}
                       </button>
                     </th>
-                    <th className="px-4 py-4 font-medium">
+                    <th className="px-2.5 py-3 text-center font-medium">
                       <button
                         type="button"
                         onClick={() => toggleProductSort("unshippedQty")}
-                        className="flex items-center gap-1"
+                        className="inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         Chưa xuất{" "}
                         {sortArrow(
@@ -4381,11 +4533,11 @@ export default function DashboardPage() {
                   </>
                 ) : null}
                 {productColumns.money ? (
-                  <th className="px-4 py-4 font-medium">
+                  <th className="px-2.5 py-3 text-right font-medium">
                     <button
                       type="button"
                       onClick={() => toggleProductSort("revenue")}
-                      className="flex items-center gap-1"
+                      className="inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       Doanh thu{" "}
                       {sortArrow(
@@ -4396,9 +4548,15 @@ export default function DashboardPage() {
                   </th>
                 ) : null}
                 {productColumns.avg ? (
-                  <th className="px-4 py-4 font-medium">TB / đơn</th>
+                  <th className="px-2.5 py-3 text-right font-medium">TB / đơn</th>
                 ) : null}
-                <th className="px-4 py-4 text-right font-medium">Gợi ý ads</th>
+                {productColumns.adsStatus ? <th className="px-2.5 py-3 font-medium whitespace-nowrap">Trạng thái Ads</th> : null}
+                {economicsColumns.map(([key, label]) => productColumns[key] ? (
+                  <th key={key} className="px-2.5 py-3 text-right font-medium whitespace-nowrap">
+                    <button type="button" className="inline-flex items-center gap-1 whitespace-nowrap" onClick={() => toggleProductSort(key)}>{label} {sortArrow(productReportSort === key, productReportSortDirection)}</button>
+                  </th>
+                ) : null)}
+                <th className="px-2.5 py-3 text-right font-medium">Gợi ý ads</th>
               </tr>
             </thead>
             <tbody>
@@ -4418,10 +4576,10 @@ export default function DashboardPage() {
                   return (
                     <tr
                       key={`${item.id}-${index}`}
-                      className="border-t border-neutral-200 text-sm"
+                      className="border-t border-neutral-200 text-[13px] leading-snug"
                     >
-                      <td className="px-4 py-4 font-medium">{index + 1}</td>
-                      <td className="px-4 py-4">
+                      <td className="px-2.5 py-3 font-medium">{index + 1}</td>
+                      <td className="px-2.5 py-3">
                         <button
                           type="button"
                           onClick={() =>
@@ -4429,7 +4587,8 @@ export default function DashboardPage() {
                               ? goToDashboardUrl(item.actionUrl)
                               : openProductOrderDetails(item)
                           }
-                          className="max-w-[320px] truncate text-left font-medium text-neutral-900"
+                          title={productColumns.mainProduct ? item.productName || item.name : item.name}
+                          className="block w-full break-words text-left font-medium text-neutral-900"
                         >
                           {productColumns.mainProduct ? item.productName || item.name : item.name}
                         </button>
@@ -4447,7 +4606,7 @@ export default function DashboardPage() {
                         </button>
                       </td>
                       {productColumns.variant ? (
-                        <td className="px-4 py-4 text-neutral-700">
+                        <td className="px-2.5 py-3 break-words text-neutral-700">
                           <div>{item.variantName || item.meta || "—"}</div>
                           <div className="mt-1 text-xs text-neutral-500">
                             {[item.color, item.size]
@@ -4457,15 +4616,17 @@ export default function DashboardPage() {
                         </td>
                       ) : null}
                       {productColumns.sku ? (
-                        <td className="px-4 py-4 text-neutral-600">
-                          <div>{item.sku || "—"}</div>
-                          <div className="mt-1 text-xs text-neutral-500">
-                            {item.meta || "Không có phân loại"}
+                        <td className="px-2.5 py-3 text-neutral-600">
+                          <div className="break-words">{item.sku || "—"}</div>
+                          <div className="mt-1 text-xs text-neutral-500 break-words">
+                            {item.meta ? item.meta.split(/,\s*/).map((part, i) => (
+                              <div key={i}>{part}</div>
+                            )) : "Không có phân loại"}
                           </div>
                         </td>
                       ) : null}
                       {productColumns.source ? (
-                        <td className="px-4 py-4 text-neutral-700">
+                        <td className="px-2.5 py-3 text-neutral-700">
                           {item.channelQty &&
                           item.channelQty.pos + item.channelQty.facebook + item.channelQty.other === item.quantity ? (
                             <div className="space-y-1 whitespace-nowrap">
@@ -4481,18 +4642,18 @@ export default function DashboardPage() {
                         </td>
                       ) : null}
                       {productColumns.customer ? (
-                        <td className="px-4 py-4 text-neutral-600">
+                        <td className="px-2.5 py-3 break-words text-neutral-600">
                           {shortListText(item.customerNames)}
                         </td>
                       ) : null}
                       {productColumns.orderCode ? (
-                        <td className="px-4 py-4 text-neutral-600">
+                        <td className="px-2.5 py-3 break-words text-neutral-600">
                           {shortListText(item.orderCodes)}
                         </td>
                       ) : null}
                       {productColumns.orderStatus ? (
-                        <td className="px-4 py-4">
-                          <div className="flex flex-wrap gap-1">
+                        <td className="px-2.5 py-3">
+                          <div className="flex flex-wrap gap-1 [&>span]:whitespace-nowrap [&>span]:px-2">
                             {(item.orderStatuses && item.orderStatuses.length
                               ? item.orderStatuses
                               : ["Mới tạo"]
@@ -4511,21 +4672,21 @@ export default function DashboardPage() {
                           ) : null}
                         </td>
                       ) : null}
-                      <td className="px-4 py-4">
+                      <td className="px-2.5 py-3 text-center tabular-nums whitespace-nowrap">
                         {formatQty(item.orderCount)}
                       </td>
-                      <td className="px-4 py-4 font-medium">
+                      <td className="px-2.5 py-3 text-center tabular-nums font-medium whitespace-nowrap">
                         {formatQty(item.quantity)}
                       </td>
                       {productColumns.fulfillment ? (
                         <>
-                          <td className="px-4 py-4">
+                          <td className="px-2.5 py-3 text-center tabular-nums whitespace-nowrap">
                             {formatQty(item.shippedQty)}
-                            <span className="ml-2 text-xs text-neutral-500">
+                            <span className="ml-1 text-[11px] text-neutral-500">
                               {shippedRate}%
                             </span>
                           </td>
-                          <td className="px-4 py-4">
+                          <td className="px-2.5 py-3 text-center tabular-nums whitespace-nowrap">
                             <span
                               className={
                                 item.unshippedQty > 0
@@ -4539,12 +4700,12 @@ export default function DashboardPage() {
                         </>
                       ) : null}
                       {productColumns.money ? (
-                        <td className="px-4 py-4 font-medium">
+                        <td className="px-2.5 py-3 text-right tabular-nums whitespace-nowrap font-medium">
                           {formatMoneyFull(item.revenue)}
                         </td>
                       ) : null}
                       {productColumns.avg ? (
-                        <td className="px-4 py-4">
+                        <td className="px-2.5 py-3 text-right tabular-nums whitespace-nowrap">
                           {formatMoneyFull(
                             item.avgOrderValue ||
                               (item.orderCount
@@ -4553,7 +4714,22 @@ export default function DashboardPage() {
                           )}
                         </td>
                       ) : null}
-                      <td className="px-4 py-4 text-right">
+                      {productColumns.adsStatus ? <td className="px-2.5 py-3 whitespace-nowrap text-xs">
+                        {economics?.adsAvailable ? item.adsInfo ? <>
+                          <span className={item.adsInfo.activeAds ? "text-emerald-700 font-medium" : "text-neutral-600"}>
+                            {item.adsInfo.activeAds ? `Đang chạy ${item.adsInfo.activeAds}` : item.adsInfo.knownStatuses === item.adsInfo.ads ? "Không hoạt động" : "Có dữ liệu Ads"}
+                          </span><div className="mt-1 text-neutral-500">{item.adsInfo.ads} ads trong kỳ</div>
+                        </> : item.productId ? "Chưa ghi nhận Ads" : "Chưa xác định mã" : "Chưa có dữ liệu"}
+                      </td> : null}
+                      {economicsColumns.map(([key]) => {
+                        if (!productColumns[key]) return null;
+                        const value = item[key];
+                        const isProfit = key === "profitAfterAds" || key === "profitPerUnit" || key === "profitMargin";
+                        return <td key={key} className={`px-2.5 py-3 text-right tabular-nums whitespace-nowrap ${isProfit && value != null ? moneyTone(value) + " font-semibold" : ""}`}>
+                          {value == null ? "—" : key === "profitMargin" ? `${value.toFixed(1)}%` : value === 0 ? "0₫" : formatMoneyFull(value)}
+                        </td>;
+                      })}
+                      <td className="px-2.5 py-3 text-right whitespace-nowrap [&>span]:px-2">
                         <Badge
                           tone={
                             adsHint === "Ưu tiên đẩy"
@@ -4570,20 +4746,9 @@ export default function DashboardPage() {
                   );
                 })
               ) : (
-                <tr className="border-t border-neutral-200 text-sm">
+                <tr className="border-t border-neutral-200 text-[13px] leading-snug">
                   <td
-                    colSpan={
-                      5 +
-                      (productColumns.variant ? 1 : 0) +
-                      (productColumns.sku ? 1 : 0) +
-                      (productColumns.source ? 1 : 0) +
-                      (productColumns.customer ? 1 : 0) +
-                      (productColumns.orderCode ? 1 : 0) +
-                      (productColumns.orderStatus ? 1 : 0) +
-                      (productColumns.fulfillment ? 2 : 0) +
-                      (productColumns.money ? 1 : 0) +
-                      (productColumns.avg ? 1 : 0)
-                    }
+                    colSpan={productReportColumnWidths.length}
                     className="px-4 py-8 text-center text-neutral-500"
                   >
                     {productReportLoading
@@ -4595,6 +4760,17 @@ export default function DashboardPage() {
             </tbody>
           </table>
         </div>
+        {productFulfillmentFilter === "all" && productReportReady && !productReportLoading && economics?.adsAvailable && adsWithoutOrders.length > 0 ? (
+          <div className="mt-4 rounded-2xl border border-neutral-200 p-4">
+            <h3 className="font-semibold text-sm">Đã tiêu Ads nhưng chưa có đơn trong báo cáo ({adsWithoutOrders.length})</h3>
+            <div className="mt-2 max-h-64 overflow-auto divide-y divide-neutral-100">
+              {adsWithoutOrders.map(a => <div key={a.productId} className="flex items-center justify-between gap-3 py-2 text-sm">
+                <span>{a.name} <span className="text-neutral-500">{a.code} · {a.ads} ads</span></span>
+                <span className="whitespace-nowrap text-right"><span className="block text-neutral-600">Ads: {formatMoneyFull(a.spend)}</span><span className="font-medium text-rose-600">Lãi: {formatMoneyFull(-a.spend)}</span></span>
+              </div>)}
+            </div>
+          </div>
+        ) : null}
       </Panel>
 
       <div className="grid gap-4 xl:grid-cols-2">

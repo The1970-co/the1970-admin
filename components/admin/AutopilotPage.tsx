@@ -327,7 +327,7 @@ export default function AutopilotPage({
       roas24h,
       orderCount24h: Number(ad?.orderCount24h || ad?.productAttribution?.orderCount || 0) || 0,
       runHours: Number(ad?.runHours || 0) || 0,
-      budgetDaily: Number(ad?.budgetDaily ?? ad?.adSetDailyBudget ?? ad?.campaignDailyBudget ?? ad?.dailyBudget ?? ad?.daily_budget ?? 0) || 0,
+      budgetDaily: [ad?.currentBudget, ad?.budgetDaily, ad?.adSetDailyBudget, ad?.campaignDailyBudget, ad?.dailyBudget, ad?.daily_budget].map(Number).find((v) => Number.isFinite(v) && v > 0) || 0,
       budgetLevel: (ad?.budgetLevel || (Number(ad?.adSetDailyBudget || 0) > 0 ? "ADSET" : Number(ad?.campaignDailyBudget || 0) > 0 ? "CAMPAIGN" : null)) as "ADSET" | "CAMPAIGN" | null,
       budgetEntityId: String(ad?.budgetEntityId || (Number(ad?.adSetDailyBudget || 0) > 0 ? (ad?.metaAdSetId || ad?.adSetId || "") : Number(ad?.campaignDailyBudget || 0) > 0 ? (ad?.metaCampaignId || ad?.campaignId || "") : "")) || null,
       canScale: Boolean(ad?.autoScaleEligible ?? ad?.canScale),
@@ -342,12 +342,12 @@ export default function AutopilotPage({
         confidence: ad?.attributionConfidence || 0,
         allocationMode: ad?.allocationMode || null,
       } : null),
-      inventory: groups.length ? {
+      inventory: ad?.inventory || (groups.length ? {
         groups,
         safe: ad?.stockSafe ?? !groups.some((g: any) => (g.lowSizes || []).length > 0),
         level: ad?.stockLevel || null,
         reason: ad?.stockReason || null,
-      } : null,
+      } : null),
     };
   };
 
@@ -366,6 +366,7 @@ export default function AutopilotPage({
       const campaignMap = new Map((snapshot?.campaigns || []).map((item: any) => [String(item.metaCampaignId || ''), item]));
 
       return rows.map((row) => {
+        if (row.budgetDaily > 0 && row.budgetLevel) return row; // DB cache chỉ fallback
         const adSet = adSetMap.get(String(row.adSetId || '')) as any;
         const campaignId = String(row.campaignId || adSet?.metaCampaignId || '');
         const campaign = campaignMap.get(campaignId) as any;
@@ -488,6 +489,7 @@ export default function AutopilotPage({
         return {
           ...row,
           inventory: {
+            ...check,
             groups,
             safe: Boolean(check?.safe),
             level: check?.level || null,
@@ -580,7 +582,21 @@ export default function AutopilotPage({
     try {
       const data = await apiJson("/meta-ads/autopilot/control-center", undefined, 30000);
       const rawRows = Array.isArray(data?.ads) ? data.ads : Array.isArray(data?.rows) ? data.rows : [];
-      const normalizedRows = rawRows.map(normalizeLiveAd);
+      const previous = new Map(baseRows.map(row => [row.metaAdId, row]));
+      const normalizedRows = rawRows.map(normalizeLiveAd).map(row => {
+        const base = previous.get(row.metaAdId);
+        previous.delete(row.metaAdId);
+        if (!base) return row;
+        return {
+          ...base, ...row,
+          budgetDaily: row.budgetDaily || base.budgetDaily,
+          budgetLevel: row.budgetDaily > 0 ? row.budgetLevel : base.budgetLevel,
+          budgetEntityId: row.budgetDaily > 0 ? row.budgetEntityId : base.budgetEntityId,
+          productAttribution: row.productAttribution || base.productAttribution,
+          inventory: row.inventory || base.inventory,
+        };
+      });
+      normalizedRows.push(...previous.values());
       const withBudget = normalizedRows.length ? await enrichRowsWithBudgets(normalizedRows) : normalizedRows;
       const enrichedRows = withBudget.length ? await enrichRowsWithInventory(withBudget) : withBudget;
 
