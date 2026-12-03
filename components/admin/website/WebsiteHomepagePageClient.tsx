@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import {
-  getHomepageAdmin, publishHomepage, saveHomepageDraft,
+  getHomepageAdmin, publishHomepage, saveHomepageDraft, uploadHomepageVideo,
   type HomepageBlock, type HomepageBlockType, type HomepageConfig,
   type HomepageImage, type HomepageItem,
 } from "@/lib/website-homepage-api";
@@ -10,6 +10,16 @@ import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import ProductDetailLayoutSettings from "./ProductDetailLayoutSettings";
 import type { ProductDetailConfig } from "@/lib/product-detail-layout";
+type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain" };
+type HeroVideoItem = HomepageItem & HeroVideoFields;
+function heroVideoConfig(item: HomepageItem) {
+  const v = item as HeroVideoItem;
+  const layout = v.videoLayout === "portrait1" || v.videoLayout === "portrait2" || v.videoLayout === "portrait3" ? v.videoLayout : "wide";
+  const count = layout === "portrait3" ? 3 : layout === "portrait2" ? 2 : 1;
+  const urls = Array.from({ length: 3 }, (_, i) => typeof v.videoUrls?.[i] === "string" ? v.videoUrls[i] : i === 0 ? item.videoUrl || "" : "");
+  return {layout, count, urls, mobile: v.videoMobile === "all" ? "all" : "first", gap: Math.max(0, Math.min(24, Number(v.videoGap) || 0)), fit: v.videoFit === "contain" ? "contain" : "cover"};
+}
+
 type HomepageWithDetail = HomepageConfig & { productDetailConfig?: ProductDetailConfig };
 
 
@@ -190,6 +200,11 @@ export default function WebsiteHomepagePageClient(){
     ...old,blocks:old.blocks.map(b=>b.id===blockId?{...b,items:b.items.map(i=>i.id===itemId?{...i,...patch}:i)}:b)
   }));
 
+  function setHeroCardEnabled(blockId:string,itemId:string,enabled:boolean,exclusive=false){
+    if(!canEdit||saving||publishing)return;
+    setConfig(old=>({...old,blocks:old.blocks.map(block=>block.id!==blockId?block:{...block,items:block.items.map(item=>item.id===itemId?{...item,enabled}:exclusive?{...item,enabled:false}:item)})}));
+  }
+
   function pasteCardText(event: ClipboardEvent<HTMLInputElement>, blockId: string, item: HomepageItem, key: CardTextKey) {
     if (!canEdit) return;
     event.preventDefault();
@@ -251,6 +266,20 @@ export default function WebsiteHomepagePageClient(){
       patchItem(blockId,item.id,{images:[...item.images,...images]});
     }catch(e){setError(e instanceof Error?e.message:"Upload ảnh thất bại.");}
     finally{setSaving(false);}
+  }
+  async function uploadHeroVideo(blockId:string,itemId:string,index:number,file:File) {
+    if (!canEdit || !canUpload || saving || publishing) return;
+    setSaving(true); setError("");
+    try {
+      const url=await uploadHomepageVideo(file);
+      setConfig(old=>({...old,blocks:old.blocks.map(b=>b.id!==blockId?b:{...b,items:b.items.map(i=>{
+        if(i.id!==itemId)return i;
+        const urls=heroVideoConfig(i).urls; urls[index]=url;
+        return {...i,videoUrls:urls,videoUrl:urls[0]};
+      })})}));
+      showNotice("Đã tải video lên. Bấm Xuất bản để áp dụng.");
+    } catch(e) { setError(e instanceof Error?e.message:"Upload video thất bại."); }
+    finally {setSaving(false);}
   }
   function moveImage(blockId:string,item:HomepageItem,imageId:string,dir:-1|1){
     const i=item.images.findIndex(x=>x.id===imageId),to=i+dir;if(i<0||to<0||to>=item.images.length)return;
@@ -560,7 +589,12 @@ export default function WebsiteHomepagePageClient(){
             >
               <div className="mb-4 flex items-center justify-between">
                 <div><div className="text-sm font-semibold">Thẻ {index+1}</div><div className="text-xs text-neutral-400">{item.images.length} ảnh{(selected.type==="HERO_SPLIT"||selected.type==="FULL_BLEED_HERO")&&item.images.length>1?` · ${slidePlaybackOf(item)==="AUTO"?"Tự động":slidePlaybackOf(item)==="MANUAL"?"Thủ công":"Tắt slide"}`:""}</div></div>
-                <div className="flex gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {selected.type==="FULL_BLEED_HERO" && <>
+                    <label className="flex items-center gap-2 rounded border px-2 py-1 text-xs"><input type="checkbox" checked={(item as HeroVideoItem).enabled!==false} disabled={!canEdit||saving||publishing} onChange={e=>setHeroCardEnabled(selected.id,item.id,e.target.checked)}/> Hiển thị thẻ</label>
+                    <span className="text-xs text-neutral-500">{(item as HeroVideoItem).enabled===false?"Đang tắt":selected.enabled&&selected.items.find(i=>(i as HeroVideoItem).enabled!==false)?.id===item.id?"Thẻ đang chọn hiển thị":"Chờ ưu tiên"}</span>
+                    <button type="button" disabled={!canEdit||saving||publishing} onClick={()=>setHeroCardEnabled(selected.id,item.id,true,true)} className="rounded border bg-black px-2 py-1 text-xs text-white disabled:opacity-50">Dùng thẻ này</button>
+                  </>}
                   {canEdit ? <><button onClick={()=>moveItem(selected.id,item.id,-1)} className="rounded border px-2 py-1 text-xs">↑</button><button onClick={()=>moveItem(selected.id,item.id,1)} className="rounded border px-2 py-1 text-xs">↓</button></> : null}
                   {canDelete ? <button onClick={()=>removeItem(selected.id,item.id)} className="rounded px-2 py-1 text-xs text-red-600">Xóa thẻ</button> : null}
                 </div>
@@ -756,12 +790,9 @@ export default function WebsiteHomepagePageClient(){
                       </select>
                     </label>
                     {(item.mediaType||"image")==="video"?(
-                      <Field
-                        label="URL video MP4 / WebM"
-                        value={item.videoUrl||""}
-                        onChange={v=>patchItem(selected.id,item.id,{videoUrl:v})}
-                        placeholder="https://.../hero.mp4"
-                      />
+                      <HeroVideoEditor item={item} disabled={!canEdit||saving||publishing} canUpload={canUpload}
+                        onChange={patch=>patchItem(selected.id,item.id,patch)}
+                        onUpload={(index,file)=>void uploadHeroVideo(selected.id,item.id,index,file)}/>
                     ):null}
                   </>:null}
 
@@ -805,7 +836,7 @@ export default function WebsiteHomepagePageClient(){
                 <div>
                   {selected.type==="FULL_BLEED_HERO" && (item.mediaType||"image")==="video" ? (
                     <div className="rounded-xl border bg-neutral-50 p-5 text-sm text-neutral-600">
-                      Video dùng URL MP4/WebM ở cột bên trái. Video ngoài website sẽ autoplay + muted + loop + playsInline.
+                      Tải video trực tiếp hoặc nhập URL MP4/WebM ở cột bên trái. Video tự phát, tắt tiếng và lặp lại. Panel danh mục bên phải vẫn dùng cài đặt Hero hiện có.
                     </div>
                   ) : (
                     <label className="flex cursor-pointer items-center justify-center rounded-xl border-2 border-dashed bg-neutral-50 px-4 py-7 text-center">
@@ -865,4 +896,24 @@ function SlideDelayField({value,disabled,onChange}:{value:number;disabled:boolea
       }} className="h-11 w-full rounded-xl border bg-white px-3 text-sm disabled:bg-neutral-100 disabled:opacity-60"/>
     <div className="mt-1 text-[11px] text-neutral-500">1,5–60 giây</div>
   </label>;
+}
+
+function HeroVideoEditor({item,disabled,canUpload,onChange,onUpload}:{item:HomepageItem;disabled:boolean;canUpload:boolean;onChange:(p:Partial<HeroVideoItem>)=>void;onUpload:(index:number,file:File)=>void}) {
+  const c=heroVideoConfig(item);
+  const [failedUrls,setFailedUrls]=useState<Record<string,boolean>>({});
+  function setUrl(i:number,url:string){const urls=c.urls.slice();urls[i]=url;onChange({videoUrls:urls,videoUrl:urls[0]});}
+  return <fieldset disabled={disabled} className="space-y-3 rounded-xl border bg-neutral-50 p-3">
+    <div className="text-sm font-semibold">Bố cục video Hero</div>
+    <div className="grid grid-cols-2 gap-2 md:grid-cols-4">{([['wide','1 ngang'],['portrait1','1 đứng'],['portrait2','2 đứng'],['portrait3','3 đứng']] as const).map(([value,label])=><button type="button" key={value} onClick={()=>onChange({videoLayout:value})} className={`rounded-lg border bg-white p-2 text-xs ${c.layout===value?'ring-2 ring-black':''}`}>
+      <div className="mb-2 flex h-14 justify-center gap-1 bg-neutral-100 p-1">{Array.from({length:value==='portrait3'?3:value==='portrait2'?2:1},(_,i)=><div key={i} className={`bg-neutral-400 ${value==='wide'?'w-full':value==='portrait1'?'w-8':'flex-1'}`}/>)}</div>{label}</button>)}</div>
+    <div className="grid gap-2 md:grid-cols-2"><label className="text-xs">Hiển thị điện thoại<select className="mt-1 w-full rounded-lg border bg-white p-2" value={c.mobile} onChange={e=>onChange({videoMobile:e.target.value as HeroVideoFields['videoMobile']})}><option value="first">Chỉ video đầu (to, dễ xem)</option><option value="all">Tất cả video song song</option></select></label>
+    <label className="text-xs">Cách lấp khung<select className="mt-1 w-full rounded-lg border bg-white p-2" value={c.fit} onChange={e=>onChange({videoFit:e.target.value as HeroVideoFields['videoFit']})}><option value="cover">Lấp đầy khung</option><option value="contain">Giữ trọn video</option></select></label></div>
+    <label className="block text-xs">Khoảng cách video: {c.gap}px<input className="block w-full" type="range" min={0} max={24} value={c.gap} onChange={e=>onChange({videoGap:Number(e.target.value)})}/></label>
+    {Array.from({length:c.count},(_,i)=><div key={i} className="space-y-2 rounded-lg border bg-white p-3"><div className="text-sm font-medium">Video {i+1}</div>
+      <Field label="URL MP4 / WebM (hoặc tải file)" value={c.urls[i]} onChange={v=>setUrl(i,v)} placeholder="https://.../hero.mp4" disabled={disabled}/>
+      {canUpload&&<label className="block cursor-pointer rounded-lg border border-dashed p-3 text-center text-sm">+ Tải video từ máy<input type="file" accept="video/mp4,video/webm,.mp4,.webm" className="hidden" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)onUpload(i,file);}}/></label>}
+      {c.urls[i]&&<><video key={c.urls[i]} src={c.urls[i]} controls muted playsInline preload="metadata" onError={()=>setFailedUrls(old=>({...old,[c.urls[i]]:true}))} onLoadedMetadata={()=>setFailedUrls(old=>({...old,[c.urls[i]]:false}))} className="max-h-44 w-full bg-black object-contain"/>{(/\.m3u8(?:[?#]|$)/i.test(c.urls[i])||failedUrls[c.urls[i]])&&<p role="alert" className="text-xs text-red-700">{ /\.m3u8(?:[?#]|$)/i.test(c.urls[i])?"Link HLS (.m3u8) không được hỗ trợ ổn định trên Chrome. Hãy tải MP4/WebM lên hoặc dùng URL video trực tiếp.":"Không phát được video. Kiểm tra URL hoặc tải file MP4/WebM lên."}</p>}<button type="button" className="text-xs text-red-600" onClick={()=>setUrl(i,"")}>Gỡ video</button></>}
+    </div>)}
+    <p className="text-xs text-neutral-500">MP4/WebM tối đa 50 MB mỗi file; nên dùng MP4 H.264, 10–20 giây. Video đứng 9:16. Có thể dùng URL trực tiếp, không dùng link trang Pinterest. Video đã tải không bị xóa khi đổi bố cục.</p>
+  </fieldset>;
 }

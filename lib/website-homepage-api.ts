@@ -125,3 +125,17 @@ export function publishHomepage(
     },
   );
 }
+
+export async function uploadHomepageVideo(file: File): Promise<string> {
+  if (file.size > 50 * 1024 * 1024) throw new Error("Video tối đa 50 MB.");
+  if (!["video/mp4", "video/webm"].includes(file.type)) throw new Error("Chọn file MP4 hoặc WebM.");
+  const form = new FormData();
+  form.append("file", file);
+  const t = token();
+  const res = await fetch(`${base()}/website/homepage/upload-video`, { method: "POST", headers: t ? { Authorization: `Bearer ${t}` } : {}, body: form });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(Array.isArray(json?.message) ? json.message.join(", ") : json?.message || `Upload video thất bại (${res.status})`);
+  const url = json?.data?.url || json?.url;
+  if (typeof url !== "string" || !url.startsWith("https://")) throw new Error("Backend không trả URL video hợp lệ.");
+  return url;
+}
