@@ -4,7 +4,8 @@ import { getCurrentUserFromStorage, getCurrentUserPermissions } from "@/lib/curr
 import { BarChart3, Bot, ClipboardCheck, ClipboardList, Home, ShoppingBag, User } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
 const FULL_NAV_ITEMS = [
   { label: "Home", href: "/mobile", icon: Home, match: ["/mobile"], permissionKey: "mobile.nav.home" },
@@ -111,6 +112,10 @@ function isActive(pathname: string, item: (typeof FULL_NAV_ITEMS)[number]) {
 
 export default function MobileBottomNav() {
   const pathname = usePathname() || "";
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setPortalTarget(document.getElementById("mobile-bottom-nav-host"));
+  }, []);
   const user = typeof window === "undefined" ? null : getCurrentUserFromStorage();
   const stocktakeOnly = useMemo(() => isStocktakeOnlyUser(user), [user]);
   const items = useMemo(
@@ -132,10 +137,10 @@ export default function MobileBottomNav() {
                 ? "grid-cols-6"
                 : "grid-cols-7";
 
-  if (!items.length) return null;
+  if (!items.length || !portalTarget) return null;
 
-  return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-neutral-200 bg-white/95 px-3 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.08)] backdrop-blur">
+  return createPortal(
+    <nav className="mobile-app-bottom-nav z-50 border-t border-neutral-200 bg-white px-3 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.08)]">
       <div className={`mx-auto grid max-w-md ${gridCols} gap-1 rounded-[1.5rem] bg-neutral-100 p-1`}>
         {items.map((item) => {
           const active = isActive(pathname, item as any);
@@ -155,6 +160,7 @@ export default function MobileBottomNav() {
           );
         })}
       </div>
-    </nav>
+    </nav>,
+    portalTarget,
   );
 }
