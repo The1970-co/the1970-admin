@@ -24,15 +24,40 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
   function patchItem(p: Partial<ProductDetailContent>) { if (!disabled && slug && !["__proto__","constructor","prototype"].includes(slug)) onChange({...config,products:{...config.products,[slug]:{...item,...p}}}); }
   const inputClass = "h-10 w-full rounded-xl border bg-white px-3 text-sm disabled:opacity-50";
   const labels: Array<{key: keyof ProductDetailOptions; label:string; min:number; max:number}> = [
-    {key:"maxWidth",label:"Chiều rộng tối đa trang (px)",min:900,max:1900}, {key:"heroWidth",label:"Tỷ lệ cột ảnh chính (%)",min:45,max:72},
+    {key:"maxWidth",label:"Chiều rộng tối đa trang (px)",min:900,max:1900},
     {key:"gap",label:"Khoảng cách ảnh / cột (px)",min:0,max:90}, {key:"imageColumns",label:"Số cột ảnh chi tiết",min:1,max:3},
-    {key:"titleSize",label:"Cỡ tiêu đề (px)",min:14,max:48}, {key:"drawerWidth",label:"Độ rộng bảng bên phải (px)",min:300,max:720},
+    {key:"titleSize",label:"Cỡ tiêu đề (px)",min:14,max:48}, {key:"drawerWidth",label:"Độ rộng popup bảng size (px)",min:300,max:720},
     {key:"relatedColumns",label:"Số cột sản phẩm gợi ý",min:2,max:6}, {key:"relatedLimit",label:"Số sản phẩm gợi ý tối đa",min:4,max:36},
   ];
   return <section className="space-y-5 rounded-2xl border bg-white p-5">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Bố cục chi tiết sản phẩm</h2><p className="mt-1 text-sm text-neutral-500">Cấu hình toàn website VN. Lưu nháp / Xuất bản bằng nút ở trên; xuất bản cùng các thay đổi homepage hiện tại.</p></div><button disabled={disabled} type="button" className="rounded-xl border px-3 py-2 text-sm" onClick={()=>patch(DEFAULT_DETAIL_OPTIONS)}>Khôi phục bố cục mặc định</button></div>
     <fieldset disabled={disabled} className="space-y-4">
       <div className="grid gap-3 md:grid-cols-2">{(["ZARA","CLASSIC"] as const).map(mode => <button key={mode} type="button" onClick={()=>patch({layout:mode})} className={`rounded-xl border p-3 text-left ${options.layout===mode?"border-black ring-1 ring-black":""}`}><div className="mb-2 grid h-24 grid-cols-[2fr_1fr] gap-2 bg-neutral-50 p-2"><div className={mode==="CLASSIC"?"grid grid-cols-2 gap-1":"grid grid-cols-1 gap-1"}><div className="bg-neutral-300"/>{mode==="CLASSIC"?<div className="bg-neutral-300"/>:null}</div><div className="space-y-2 pt-2"><div className="h-2 bg-neutral-400"/><div className="h-1 bg-neutral-300"/><div className="h-3 border border-neutral-400"/><div className="h-1 bg-neutral-300"/></div></div><strong className="text-sm">{mode==="ZARA"?"Editorial / Zara":"Classic / Taylor Stitch"}</strong><p className="text-xs text-neutral-500">{mode==="ZARA"?"Ảnh chính lớn, ảnh chi tiết bên dưới":"Lưới ảnh bên trái, thông tin bên phải"}</p></button>)}</div>
+      <div className="space-y-4 rounded-xl border border-neutral-200 p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><h3 className="text-sm font-semibold">Tỷ lệ ảnh và thông tin sản phẩm</h3><p className="mt-1 text-xs text-neutral-500">Kéo thanh bên dưới để thay đổi độ rộng hai cột. Hình minh họa cập nhật ngay, chưa cần xuất bản.</p></div>
+          <div className="flex gap-1">{[58, 64, 68, 72].map(ratio => <button type="button" key={ratio} onClick={()=>patch({heroWidth:ratio})} className={`rounded-lg border px-2.5 py-1.5 text-xs ${options.heroWidth===ratio?"border-black bg-black text-white":"border-neutral-200"}`}>{ratio}%</button>)}</div>
+        </div>
+        <div className="rounded-lg p-3 md:p-5" style={{background:"#f2ede5"}}>
+          <div className="mx-auto grid items-start" style={{width:`${options.maxWidth / 1900 * 100}%`,gridTemplateColumns:`minmax(0, ${options.heroWidth}%) minmax(0, 1fr)`,gap:`${options.gap / options.maxWidth * 100}%`}}>
+            <div className="grid min-w-0 gap-1" style={{gridTemplateColumns:`repeat(${options.layout === "CLASSIC" ? options.imageColumns : 1}, minmax(0,1fr))`}}>
+              {Array.from({length: options.layout === "CLASSIC" ? options.imageColumns * 2 : 1}, (_,i)=><div key={i} className="rounded-sm" style={{aspectRatio:options.imageRatio==="PORTRAIT"?"4 / 5":"1 / 1",background:["#a48a6d","#80694f","#b09a7e","#937b60"][i%4]}}/>)}
+            </div>
+            <div className="min-w-0 space-y-2.5 pt-1 text-[#29251f] md:space-y-4">
+              <div className="truncate font-semibold" style={{fontSize:"clamp(8px, 1.1vw, 15px)"}}>Tên sản phẩm</div>
+              <div className="h-1.5 w-1/3 rounded-sm bg-[#9c9183]"/>
+              <div className="flex gap-1"><span className="h-3 w-3 rounded-full bg-[#80694f]"/><span className="h-3 w-3 rounded-full bg-[#29251f]"/></div>
+              <div className="grid grid-cols-3 gap-1">{["S","M","L","XL","XXL","3XL"].map(size=><span key={size} className="truncate border border-[#a79d90] py-1 text-center text-[8px] md:text-xs">{size}</span>)}</div>
+              <div className="border border-[#29251f] py-2 text-center text-[8px] font-medium md:text-xs">THÊM VÀO GIỎ</div>
+              <div className="space-y-1.5"><div className="h-1 bg-[#b6ada0]"/><div className="h-1 w-4/5 bg-[#b6ada0]"/><div className="h-1 w-3/5 bg-[#b6ada0]"/></div>
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-sm font-semibold"><span>Ảnh: {options.heroWidth}%</span><span>Thông tin: {100-options.heroWidth}%</span></div>
+        <input aria-label="Tỷ lệ cột ảnh chính" type="range" min={45} max={72} step={1} value={options.heroWidth} onChange={e=>patch({heroWidth:Number(e.target.value)})} className="h-2 w-full cursor-pointer accent-neutral-900"/>
+        <div className="relative flex justify-between text-xs text-neutral-500"><span>45% · Ảnh nhỏ hơn</span><span className="absolute left-1/2 -translate-x-1/2">58%</span><span>72% · Ảnh lớn hơn</span></div>
+        <p className="text-xs text-neutral-500">Tỷ lệ danh nghĩa trước khi trừ khoảng cách hai cột. Hình minh họa dùng ảnh vuông khi chọn giữ tỷ lệ gốc; ảnh thật giữ nguyên kích thước tương đối. Trên điện thoại hai phần vẫn xếp dọc.</p>
+      </div>
       <div className="grid gap-3 md:grid-cols-3">{labels.map(f=><label key={f.key} className="text-xs font-medium text-neutral-600">{f.label}<input className={inputClass+" mt-1"} type="number" min={f.min} max={f.max} key={`${f.key}-${options[f.key]}`} defaultValue={String(options[f.key])} onBlur={e=>{const n=Number(e.target.value);const v=e.target.value.trim()&&Number.isFinite(n)?Math.max(f.min,Math.min(f.max,Math.round(n))):Number(options[f.key]); e.target.value=String(v);patch({[f.key]:v});}} /></label>)}
       <label className="text-xs font-medium text-neutral-600">Tỷ lệ ảnh chi tiết<select className={inputClass+" mt-1"} value={options.imageRatio} onChange={e=>patch({imageRatio:e.target.value as ProductDetailOptions["imageRatio"]})}><option value="NATURAL">Giữ tỷ lệ gốc</option><option value="PORTRAIT">Dọc 4:5</option><option value="SQUARE">Vuông 1:1</option></select></label>
       <label className="text-xs font-medium text-neutral-600">Font thông tin<select className={inputClass+" mt-1"} value={options.font} onChange={e=>patch({font:e.target.value as ProductDetailOptions["font"]})}><option value="SANS">Sans</option><option value="SERIF">Serif</option></select></label>
