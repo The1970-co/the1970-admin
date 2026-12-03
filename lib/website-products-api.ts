@@ -1,5 +1,6 @@
 import type { Spin360 } from "@/components/ProductSpin360";
 import { API_BASE } from "@/lib/api-base";
+import type { ProductDetailInfo, SizeGuide, SizeTemplate } from "@/lib/size-guide";
 
 function token() {
   if (typeof window === "undefined") return "";
@@ -46,6 +47,7 @@ export type WebsiteProductPayload = {
   slug: string;
   status: "DRAFT" | "PUBLISHED" | "ARCHIVED" | "SCHEDULED";
   scheduledAt?: string | null;
+  launchDate?: string | null;
   marketVn: boolean;
   marketInternational: boolean;
   featured: boolean;
@@ -63,6 +65,7 @@ export type WebsiteProductPayload = {
   seoDescriptionVi?: string;
   seoDescriptionEn?: string;
   spin360?: Spin360 | null;
+  detailInfo?: ProductDetailInfo;
   images: WebsiteImageDraft[];
 };
 
@@ -136,4 +139,20 @@ export async function uploadWebsiteSpinFrame(file: File): Promise<string[]> {
   const urls = json?.data?.frameUrls || json?.frameUrls;
   if (!Array.isArray(urls) || !urls.length || !urls.every((url: unknown) => typeof url === "string")) throw new Error("Backend không trả bộ ảnh 360°.");
   return urls;
+}
+
+export function getWebsiteCollectionOrder() {
+  return request("/website/collection-order");
+}
+export function saveWebsiteCollectionOrder(body: {slug:string;mode:import("@/lib/collection-order").CollectionOrderMode;dates:Array<{id:string;launchDate:string|null}>}) {
+  return request("/website/collection-order", {method:"PATCH", body:JSON.stringify(body)});
+}
+
+export async function getSizeTemplates(): Promise<SizeTemplate[]> {
+  const rows = await request("/website/size-templates");
+  if (!Array.isArray(rows)) throw new Error("Không tải được bảng size mẫu.");
+  return rows;
+}
+export function saveSizeTemplate(name:string,guide:SizeGuide):Promise<SizeTemplate> {
+  return request("/website/size-templates",{method:"POST",body:JSON.stringify({name,guide})});
 }

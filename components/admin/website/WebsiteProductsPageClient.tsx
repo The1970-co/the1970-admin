@@ -20,6 +20,10 @@ import {
 } from "@/lib/website-navigation-api";
 
 import { collectionGroups } from "@/lib/website-collection-tree";
+import { launchDateInput } from "@/lib/collection-order";
+import WebsiteProductTimeline from "./WebsiteProductTimeline";
+import WebsiteProductDetailEditor from "./WebsiteProductDetailEditor";
+import { sizeGuideError, type ProductDetailInfo } from "@/lib/size-guide";
 
 type MasterProduct = {
   id: string;
@@ -47,6 +51,7 @@ type WebsiteRow = {
   colorKey?: string;
   publishedAt?: string | null;
   scheduledAt?: string | null;
+  launchAt?: string | null;
   slug: string;
   status: "DRAFT" | "PUBLISHED" | "ARCHIVED" | "SCHEDULED";
   marketVn?: boolean;
@@ -64,6 +69,7 @@ type WebsiteRow = {
     sortOrder?: number;
   }>;
   spin360?: Spin360 | null;
+  detailInfo?: ProductDetailInfo;
   product?: MasterProduct;
 };
 
@@ -80,12 +86,15 @@ type FormState = {
   descriptionVi: string;
   status: "DRAFT" | "PUBLISHED" | "SCHEDULED";
   scheduledLocal: string;
+  launchDate: string;
+  publishedAt?: string | null;
   featured: boolean;
   sortOrder: number;
   websiteCategorySlugs: string[];
   coverImageUrl: string;
   images: WebsiteImageDraft[];
   spin360: Spin360;
+  detailInfo?: ProductDetailInfo;
 };
 
 const emptySpin = (): Spin360 => ({frameUrls: [], enabled: true, autoplay: true, manual: true, autoZoom: true, durationMs: 8000});
@@ -101,6 +110,7 @@ const emptyForm = (): FormState => ({
   descriptionVi: "",
   status: "DRAFT",
   scheduledLocal: "",
+  launchDate: "",
   featured: false,
   sortOrder: 0,
   websiteCategorySlugs: [],
@@ -287,6 +297,7 @@ export default function WebsiteProductsPageClient() {
   const [masterTotal, setMasterTotal] = useState(0);
   const [masterSearchError, setMasterSearchError] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -401,11 +412,14 @@ export default function WebsiteProductsPageClient() {
       descriptionVi: row.descriptionVi || "",
       status: row.status === "PUBLISHED" ? "PUBLISHED" : row.status === "SCHEDULED" ? "SCHEDULED" : "DRAFT",
       scheduledLocal: scheduleLocal(row.scheduledAt),
+      launchDate: launchDateInput(row.launchAt),
+      publishedAt: row.publishedAt,
       featured: row.featured === true,
       sortOrder: Number(row.sortOrder || 0),
       websiteCategorySlugs: Array.isArray(row.websiteCategorySlugs) ? row.websiteCategorySlugs : [],
       coverImageUrl: row.coverImageUrl || imgs[0]?.url || "",
       images: imgs,
+      detailInfo: row.detailInfo,
       spin360: {...emptySpin(), ...(row.spin360 && Array.isArray(row.spin360.frameUrls) ? row.spin360 : {})},
     });
     setMasterQuery(row.product?.name || "");
@@ -424,6 +438,7 @@ export default function WebsiteProductsPageClient() {
         colorKey: changed ? (colors.length === 1 ? colors[0].key : "") : old.colorKey,
         slugManual: changed ? false : old.slugManual,
         spin360: changed ? emptySpin() : old.spin360,
+        detailInfo: changed ? undefined : old.detailInfo,
       };
       return { ...next, slug: next.slugManual ? next.slug : automaticSlug(next) };
     });
@@ -527,6 +542,7 @@ export default function WebsiteProductsPageClient() {
       colorKey: form.colorKey,
       slug: form.slugLocked ? form.slug : slugify(form.slug) || automaticSlug(form),
       status: form.status,
+      launchDate: form.launchDate || null,
       marketVn: true,
       marketInternational: false,
       featured: form.featured,
@@ -537,6 +553,7 @@ export default function WebsiteProductsPageClient() {
       descriptionVi: form.descriptionVi.trim() || undefined,
       coverImageUrl: form.coverImageUrl || undefined,
       spin360: form.spin360.frameUrls.length >= 2 ? form.spin360 : null,
+      detailInfo: form.detailInfo,
       images: form.images.map((x, index) => ({
         ...x,
         altVi: x.altVi || form.titleVi,
@@ -558,6 +575,7 @@ export default function WebsiteProductsPageClient() {
     if (!body.images.length) return setError("Phải upload ít nhất 1 ảnh cho website.");
     if (form.spin360.frameUrls.length === 1) return setError("Cần ít nhất 2 khung hình hoặc xóa bộ 360°.");
     if (!body.coverImageUrl) return setError("Chưa chọn ảnh đại diện.");
+    if (form.detailInfo?.sizeGuide) { const err=sizeGuideError(form.detailInfo.sizeGuide); if(err) return setError(err); }
 
     try {
       setSaving(true);
@@ -637,13 +655,18 @@ export default function WebsiteProductsPageClient() {
             </p>
           </div>
 
+          <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={()=>setTimelineOpen(v=>!v)} className="h-11 rounded-xl border border-zinc-300 bg-white px-4 text-sm font-semibold">{timelineOpen ? "Đóng timeline" : "Timeline & thứ tự hiển thị"}</button>
           <button
             onClick={openCreate}
             className="h-11 rounded-xl bg-zinc-950 px-5 text-sm font-semibold text-white shadow-sm hover:bg-zinc-800"
           >
             + Đăng sản phẩm
           </button>
+          </div>
         </div>
+
+        {timelineOpen ? <WebsiteProductTimeline onSaved={()=>void load()} /> : null}
 
         {error && !editorOpen ? (
           <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -1148,10 +1171,11 @@ export default function WebsiteProductsPageClient() {
                         value={form.descriptionVi}
                         onChange={(e) => setField("descriptionVi", e.target.value)}
                         rows={8}
-                        placeholder="Chất liệu, phom dáng, chi tiết sản phẩm..."
+                        placeholder="Giới thiệu sản phẩm..."
                         className="w-full rounded-xl border border-zinc-200 px-4 py-3 text-sm outline-none focus:border-zinc-500"
                       />
                     </label>
+                    <WebsiteProductDetailEditor key={form.id || form.productId || "new"} value={form.detailInfo || {}} onChange={value=>setField("detailInfo",value)} variantSizes={displayedVariants(form.master, form.colorKey).map(v=>v.size || "")} disabled={saving || uploading} />
                   </div>
                 </section>
               </div>
@@ -1196,6 +1220,14 @@ export default function WebsiteProductsPageClient() {
                     Khách không nhìn thấy số lượng tồn cụ thể.
                   </div>
 
+                  <div className="rounded-xl border border-zinc-200 p-4 text-sm">
+                    <label className="grid gap-2">
+                      <span className="font-semibold">Ngày ra mắt sản phẩm · Timeline</span>
+                      <input type="date" min="1900-01-01" value={form.launchDate} onChange={e=>setField("launchDate",e.target.value)} disabled={saving || uploading} className="w-full rounded-lg border border-zinc-300 p-2" />
+                      <span className="text-xs text-zinc-500">Để trống = tự lấy ngày đăng thật{form.publishedAt ? ` (${launchDateInput(form.publishedAt)})` : ""}. Nhập ngày cũ nếu đăng bổ sung sản phẩm đã ra mắt trước đây. Không ảnh hưởng lịch xuất bản.</span>
+                    </label>
+                    {form.launchDate ? <button type="button" onClick={()=>setField("launchDate","")} className="mt-2 text-xs underline">Dùng ngày đăng thật</button> : null}
+                  </div>
                   <div className="grid gap-2 pt-2">
                     <button
                       disabled={saving || uploading}
