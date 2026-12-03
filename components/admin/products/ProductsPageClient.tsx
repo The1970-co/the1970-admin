@@ -116,6 +116,9 @@ type CurrentUserPermissionProfile = {
   role?: string;
   roles?: string[];
   branchId?: string | null;
+  activeBranchId?: string | null;
+  workingBranchId?: string | null;
+  currentBranchId?: string | null;
   permissions?: string[];
   permissionKeys?: string[];
   branchPermissions?: Array<{
@@ -801,6 +804,134 @@ function getProductListAuthHeaders() {
       : "";
 
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function storageTagsRequest(path: string, signal?: AbortSignal, body?: object) {
+  const headers = new Headers(getProductListAuthHeaders() as HeadersInit);
+  if (body) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${API_BASE}/inventory/product-storage-tags${path}`, {
+    headers,
+    signal,
+    method: body ? "PATCH" : "GET",
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = Array.isArray(data?.message) ? data.message.join(" ") : data?.message;
+    throw Object.assign(new Error(message || "Không thể cập nhật vị trí lưu kho."), {
+      currentTags: response.status === 409 ? data?.tags : undefined,
+    });
+  }
+  return data;
+}
+
+function ProductStorageTagsCell({
+  product, branchId, tags, canEdit, onSaved,
+}: {
+  product: ProductItem;
+  branchId: string;
+  tags: string[];
+  canEdit: boolean;
+  onSaved: (tags: string[]) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [previousTags, setPreviousTags] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  async function save() {
+    if (draft === null || saving) return;
+    setSaving(true);
+    setMessage("");
+    setFailed(false);
+    try {
+      const result = await storageTagsRequest(`/${encodeURIComponent(product.id)}`, undefined, {
+        branchId,
+        previousTags,
+        tags: draft.split(",").map((tag) => tag.trim()).filter(Boolean),
+      });
+      onSaved(result.tags);
+      setDraft(null);
+      setMessage("Đã lưu vị trí");
+    } catch (error) {
+      setFailed(true);
+      const currentTags = (error as { currentTags?: string[] }).currentTags;
+      if (Array.isArray(currentTags)) {
+        onSaved(currentTags);
+        setDraft(null);
+      }
+      setMessage(error instanceof Error ? error.message : "Không lưu được vị trí.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {draft === null ? (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tags.map((tag) => <Badge key={tag} tone="blue">{tag}</Badge>)}
+            {canEdit ? (
+              <button
+                type="button"
+                className="rounded-md border px-2 py-1 text-xs font-medium hover:bg-neutral-100"
+                aria-label={`Sửa vị trí lưu kho của ${product.name}`}
+                onClick={() => {
+                  setPreviousTags(tags);
+                  setDraft(tags.join(", "));
+                  setMessage("");
+                  setFailed(false);
+                }}
+              >
+                {tags.length ? "Sửa" : "+ Gắn vị trí"}
+              </button>
+            ) : !tags.length ? <span className="text-xs text-neutral-400">—</span> : null}
+          </div>
+        </>
+      ) : (
+        <form
+          className="space-y-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !saving) {
+              event.preventDefault();
+              setDraft(null);
+              setMessage("");
+            }
+          }}
+        >
+          <input
+            autoFocus
+            aria-label={`Vị trí lưu kho của ${product.name}`}
+            className="w-full rounded-md border px-2 py-1.5 text-sm"
+            placeholder="Tầng 2, Kho trong"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            disabled={saving}
+          />
+          <p className="text-xs text-neutral-500">Phân tách các thẻ bằng dấu phẩy.</p>
+          <div className="flex gap-2">
+            <button type="submit" disabled={saving} className="rounded-md bg-neutral-900 px-2 py-1 text-xs text-white disabled:opacity-50">
+              {saving ? "Đang lưu…" : "Lưu"}
+            </button>
+            <button type="button" disabled={saving} className="rounded-md border px-2 py-1 text-xs" onClick={() => {
+              setDraft(null);
+              setMessage("");
+            }}>
+              Hủy
+            </button>
+          </div>
+        </form>
+      )}
+      {message ? <p role={failed ? "alert" : "status"} className={failed ? "text-xs text-red-600" : "text-xs text-green-700"}>{message}</p> : null}
+    </div>
+  );
 }
 
 type ProductColorPreviewItem = {
@@ -2435,6 +2566,56 @@ export default function ProductsPageClient() {
     role,
     "inventory.view",
   );
+
+  const [selectedStorageBranch, setSelectedStorageBranch] = useState("");
+  const workingStorageBranch = currentUser?.activeBranchId || currentUser?.workingBranchId
+    || currentUser?.currentBranchId || currentBranchId || "";
+  const storageBranchId = isOwner ? selectedStorageBranch || workingStorageBranch : workingStorageBranch;
+  const [storageTagsData, setStorageTagsData] = useState<{
+    branchId: string;
+    tagsByProduct: Record<string, string[]>;
+  } | null>(null);
+  const [storageTagsError, setStorageTagsError] = useState("");
+  const [storageTagsReload, setStorageTagsReload] = useState(0);
+  const canEditStorageTags =
+    hasProductInventoryPermission(currentUser, role, "inventory.adjust");
+
+  useEffect(() => {
+    if (!canViewInventory || !storageBranchId) return;
+    const controller = new AbortController();
+    setStorageTagsError("");
+    setStorageTagsData(null);
+    storageTagsRequest(`?branchId=${encodeURIComponent(storageBranchId)}`, controller.signal)
+      .then((rows: Array<{ productId: string; tags: string[] }>) => {
+        if (controller.signal.aborted) return;
+        setStorageTagsData({
+          branchId: storageBranchId,
+          tagsByProduct: Object.fromEntries(rows.map(({ productId, tags }) => [productId, tags])),
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStorageTagsError("Không tải được vị trí lưu kho.");
+      });
+    return () => controller.abort();
+  }, [canViewInventory, storageBranchId, storageTagsReload]);
+
+  function renderStorageTags(product: ProductItem) {
+    if (!storageBranchId || storageTagsError) return "—";
+    if (storageTagsData?.branchId !== storageBranchId) return "Đang tải…";
+    return (
+      <ProductStorageTagsCell
+        key={storageBranchId}
+        product={product}
+        branchId={storageBranchId}
+        tags={storageTagsData.tagsByProduct[product.id] || []}
+        canEdit={canEditStorageTags && product.variants.length > 0}
+        onSaved={(tags) => setStorageTagsData((current) => {
+          if (!current || current.branchId !== storageBranchId) return current;
+          return { ...current, tagsByProduct: { ...current.tagsByProduct, [product.id]: tags } };
+        })}
+      />
+    );
+  }
 
   const visibleBranches = useMemo(() => {
     // Đã có quyền xem tồn kho thì được thấy số tồn của tất cả chi nhánh để tư vấn/chốt đơn.
@@ -5196,6 +5377,34 @@ export default function ProductsPageClient() {
         );
       })() : null}
 
+      {canViewInventory ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <label className="font-medium" htmlFor={isOwner ? "product-storage-branch" : undefined}>Chi nhánh lưu kho</label>
+          {isOwner ? (
+            <select
+              id="product-storage-branch"
+              className="rounded-md border bg-white px-2 py-1.5"
+              value={storageBranchId}
+              onChange={(event) => {
+                setStorageTagsError("");
+                setSelectedStorageBranch(event.target.value);
+              }}
+            >
+              <option value="" disabled>Chọn chi nhánh</option>
+              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+            </select>
+          ) : (
+            <span>{branches.find((branch) => branch.id === storageBranchId)?.name || storageBranchId || "Chưa có chi nhánh"}</span>
+          )}
+          {storageTagsError ? (
+            <>
+              <span role="alert" className="text-red-600">{storageTagsError}</span>
+              <button type="button" className="underline" onClick={() => setStorageTagsReload((value) => value + 1)}>Thử lại</button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
       <Panel className="overflow-hidden">
         {loading ? (
           <div className="p-5">
@@ -5234,53 +5443,60 @@ export default function ProductsPageClient() {
                   productPreviewDetailsById[product.id] || product;
 
                 return (
-                  <button
-                    key={product.id}
-                    type="button"
-                    onClick={() => openProductDetail(product)}
-                    className="flex w-full items-center gap-3 bg-white px-3 py-3 text-left transition active:bg-neutral-50"
-                    title="Mở chi tiết sản phẩm"
-                  >
-                    <ProductImage
-                      src={productForPreview.imageUrl || product.imageUrl}
-                      alt={product.name}
-                      product={productForPreview}
-                      showColorPreview
-                      onPreview={(src, label) =>
-                        openProductImagePreview(productForPreview, src, label)
-                      }
-                    />
+                  <div key={product.id}>
+                    <button
+                      type="button"
+                      onClick={() => openProductDetail(product)}
+                      className="flex w-full items-center gap-3 bg-white px-3 py-3 text-left transition active:bg-neutral-50"
+                      title="Mở chi tiết sản phẩm"
+                    >
+                      <ProductImage
+                        src={productForPreview.imageUrl || product.imageUrl}
+                        alt={product.name}
+                        product={productForPreview}
+                        showColorPreview
+                        onPreview={(src, label) =>
+                          openProductImagePreview(productForPreview, src, label)
+                        }
+                      />
 
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[15px] font-semibold leading-5 text-neutral-950">
-                        {product.name}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[15px] font-semibold leading-5 text-neutral-950">
+                          {product.name}
+                        </div>
+                        <div className="mt-1 truncate text-xs text-neutral-500">
+                          /{product.slug || getMainSku(product)} ·{" "}
+                          {variants.length} SKU
+                        </div>
+                        <div className="mt-1 truncate text-[11px] text-neutral-500">
+                          {shortBranchText || "Chưa có tồn theo chi nhánh"}
+                        </div>
                       </div>
-                      <div className="mt-1 truncate text-xs text-neutral-500">
-                        /{product.slug || getMainSku(product)} ·{" "}
-                        {variants.length} SKU
-                      </div>
-                      <div className="mt-1 truncate text-[11px] text-neutral-500">
-                        {shortBranchText || "Chưa có tồn theo chi nhánh"}
-                      </div>
-                    </div>
 
-                    <div className="shrink-0 text-right">
-                      <div
-                        className={`text-[17px] font-semibold leading-none ${
-                          productStock <= 0
-                            ? "text-red-600"
-                            : productStock <= 3
-                              ? "text-amber-600"
-                              : "text-neutral-950"
-                        }`}
-                      >
-                        {productStock}
+                      <div className="shrink-0 text-right">
+                        <div
+                          className={`text-[17px] font-semibold leading-none ${
+                            productStock <= 0
+                              ? "text-red-600"
+                              : productStock <= 3
+                                ? "text-amber-600"
+                                : "text-neutral-950"
+                          }`}
+                        >
+                          {productStock}
+                        </div>
+                        <div className="mt-1 text-[11px] text-neutral-500">
+                          tồn
+                        </div>
                       </div>
-                      <div className="mt-1 text-[11px] text-neutral-500">
-                        tồn
+                    </button>
+                    {canViewInventory ? (
+                      <div className="px-3 pb-3">
+                        <p className="mb-1 text-xs text-neutral-500">Vị trí lưu kho</p>
+                        {renderStorageTags(product)}
                       </div>
-                    </div>
-                  </button>
+                    ) : null}
+                  </div>
                 );
               })}
 
@@ -5350,6 +5566,11 @@ export default function ProductsPageClient() {
                         onClick={() => handleSort("name")}
                       />
                     </th>
+                    {canViewInventory ? (
+                      <th scope="col" className="border-b border-neutral-200 px-3 py-3 text-left">
+                        Vị trí lưu kho
+                      </th>
+                    ) : null}
                     <th className="border-b border-neutral-200 px-3 py-3">
                       <SortButton
                         label="Loại"
@@ -5550,6 +5771,11 @@ export default function ProductsPageClient() {
                           </div>
                         </td>
 
+                        {canViewInventory ? (
+                          <td className="min-w-[215px] border-b border-neutral-100 px-3 py-3">
+                            {renderStorageTags(product)}
+                          </td>
+                        ) : null}
                         <td className="whitespace-nowrap border-b border-neutral-100 px-3 py-3">
                           {canManageProductMasterData ? (
                             <Link

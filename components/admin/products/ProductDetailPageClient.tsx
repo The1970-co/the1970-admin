@@ -860,6 +860,7 @@ function movementTypeLabel(type?: string) {
     SALE: "Bán hàng",
     CANCEL: "Huỷ đơn / hoàn tồn",
     RETURN: "Khách trả hàng",
+    STORAGE_LOCATION: "Đổi vị trí lưu kho",
     ADJUSTMENT: "Điều chỉnh kho",
     RESERVE: "Giữ hàng",
     RELEASE: "Xả giữ hàng",
@@ -930,8 +931,10 @@ function getMovementRefLabel(row: InventoryMovement) {
     INVENTORY_TRANSFER: "Chuyển kho",
     TRANSFER: "Chuyển kho",
     INVENTORY: "Điều chỉnh kho",
+    STORAGE_LOCATION: "Vị trí lưu kho",
   };
   const label = refLabels[refType] || row.refType || "Chứng từ";
+  if (refType === "STORAGE_LOCATION") return label;
   const code = row.refCode || row.refId;
   return code ? `${label} · ${code}` : label;
 }
@@ -1023,13 +1026,13 @@ function ProductInventoryHistoryPanel({
                       {formatMovementTime(row)} · {getMovementActor(row)}
                     </p>
                     <p className="mt-1 text-xs text-neutral-500">
-                      {getMovementRefLabel(row)}
+                      {row.type === "STORAGE_LOCATION" ? row.note : getMovementRefLabel(row)}
                     </p>
                   </div>
                   <span
                     className={`shrink-0 text-sm font-semibold ${qty >= 0 ? "text-emerald-600" : "text-red-600"}`}
                   >
-                    {qty > 0 ? `+${qty}` : qty}
+                    {row.type === "STORAGE_LOCATION" ? "—" : qty > 0 ? `+${qty}` : qty}
                   </span>
                 </div>
               </div>
@@ -1080,7 +1083,7 @@ function ProductInventoryHistoryPanel({
                       <span
                         className={`font-semibold ${qty >= 0 ? "text-emerald-600" : "text-red-600"}`}
                       >
-                        {qty > 0 ? `+${qty}` : qty}
+                        {row.type === "STORAGE_LOCATION" ? "—" : qty > 0 ? `+${qty}` : qty}
                       </span>
                     </td>
                     <td className="border-b px-4 py-3 text-neutral-600">

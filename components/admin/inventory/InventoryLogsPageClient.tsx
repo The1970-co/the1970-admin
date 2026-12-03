@@ -509,6 +509,7 @@ function movementLabel(type?: string | null) {
     SALE: "Bán hàng",
     CANCEL: "Huỷ đơn / hoàn tồn",
     RETURN: "Trả hàng",
+    STORAGE_LOCATION: "Đổi vị trí lưu kho",
     ADJUSTMENT: "Điều chỉnh",
     RESERVE: "Giữ tồn",
     RELEASE: "Huỷ giữ tồn",
@@ -542,6 +543,7 @@ function refTypeLabel(type?: string | null) {
     MANUAL: "Ghi nhận thủ công",
     ADJUSTMENT: "Phiếu điều chỉnh",
     PRODUCT_IMPORT: "Import sản phẩm",
+    STORAGE_LOCATION: "Vị trí lưu kho",
   };
 
   return labels[key] || type || "—";
@@ -1730,7 +1732,7 @@ export default function InventoryLogsPageClient() {
 
                         <td className="px-4 py-3">
                           <span className={row.qty >= 0 ? "font-semibold text-green-700" : "font-semibold text-red-700"}>
-                            {row.qty > 0 ? `+${row.qty}` : row.qty}
+                            {row.type === "STORAGE_LOCATION" ? "—" : row.qty > 0 ? `+${row.qty}` : row.qty}
                           </span>
                         </td>
 
@@ -1802,7 +1804,7 @@ export default function InventoryLogsPageClient() {
                                   <p><span className="text-neutral-500">Giá vốn:</span> {formatMoney(firstNumber(row.costPrice, row.unitCost, meta.costPrice, meta.unitCost))}</p>
                                   <p><span className="text-neutral-500">Giá bán:</span> {formatMoney(firstNumber(row.salePrice, meta.salePrice))}</p>
                                   <p><span className="text-neutral-500">Tổng giá vốn:</span> {formatMoney(firstNumber(row.totalCost, meta.totalCost))}</p>
-                                  <p><span className="text-neutral-500">Số lượng:</span> {row.qty > 0 ? `+${row.qty}` : row.qty}</p>
+                                  <p><span className="text-neutral-500">Số lượng:</span> {row.type === "STORAGE_LOCATION" ? "—" : row.qty > 0 ? `+${row.qty}` : row.qty}</p>
                                 </div>
                               </div>
 
