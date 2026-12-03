@@ -932,11 +932,10 @@ function HeroVideoEditor({item,disabled,canUpload,onChange,onUpload}:{item:Homep
     </div>
     <div className="space-y-3 rounded-lg border bg-white p-3">
       <div className="text-sm font-semibold">Âm thanh video Hero</div>
-      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={c.soundControl} onChange={e=>onChange({videoSoundControl:e.target.checked})}/> Hiện nút loa bật/tắt tiếng trên website</label>
-      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={c.soundDefault} onChange={e=>onChange({videoSoundDefault:e.target.checked})}/> Thử bật tiếng mặc định (nếu trình duyệt cho phép)</label>
+      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={c.soundDefault} disabled={disabled} onChange={e=>onChange({videoSoundDefault:e.target.checked,videoSoundControl:false})}/> Bật âm thanh Hero</label>
       <label className="block text-xs">Video phát âm thanh mặc định<select className="mt-1 w-full rounded-lg border p-2" value={Math.min(c.audioIndex,c.count-1)} onChange={e=>onChange({videoAudioIndex:Number(e.target.value)})}>{Array.from({length:c.count},(_,i)=><option key={i} value={i}>Video {i+1}</option>)}</select></label>
       <label className="block text-xs">Âm lượng: {c.volume}%<input type="range" min={1} max={100} value={c.volume} onChange={e=>onChange({videoVolume:Number(e.target.value)})} className="block w-full"/></label>
-      <p className="text-xs text-neutral-500">Chỉ một video phát tiếng tại một thời điểm. Khách bấm loa để bật tiếng nếu trình duyệt chặn autoplay có âm thanh.</p>
+      <p className="text-xs text-neutral-500">Chỉ một video phát tiếng. Không hiện nút loa trên trang chủ. Nếu trình duyệt chặn tự phát tiếng, hệ thống sẽ thử lại khi khách tương tác với trang.</p>
     </div>
     {Array.from({length:c.count},(_,i)=><div key={i} className="space-y-2 rounded-lg border bg-white p-3"><div className="text-sm font-medium">Video {i+1}</div>
       <Field label="URL MP4 / WebM (hoặc tải file)" value={c.urls[i]} onChange={v=>setUrl(i,v)} placeholder="https://.../hero.mp4" disabled={disabled}/>
