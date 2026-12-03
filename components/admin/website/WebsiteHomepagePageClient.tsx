@@ -10,14 +10,22 @@ import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import ProductDetailLayoutSettings from "./ProductDetailLayoutSettings";
 import type { ProductDetailConfig } from "@/lib/product-detail-layout";
-type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain" };
+type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain"; videoGroupWidth?: number; videoAlign?: "left" | "center" | "right"; videoSizing?: "natural" | "equal"; videoBackground?: "theme" | "transparent" | "custom"; videoBackgroundColor?: string; videoSoundDefault?: boolean; videoSoundControl?: boolean; videoAudioIndex?: number; videoVolume?: number };
 type HeroVideoItem = HomepageItem & HeroVideoFields;
 function heroVideoConfig(item: HomepageItem) {
   const v = item as HeroVideoItem;
   const layout = v.videoLayout === "portrait1" || v.videoLayout === "portrait2" || v.videoLayout === "portrait3" ? v.videoLayout : "wide";
   const count = layout === "portrait3" ? 3 : layout === "portrait2" ? 2 : 1;
   const urls = Array.from({ length: 3 }, (_, i) => typeof v.videoUrls?.[i] === "string" ? v.videoUrls[i] : i === 0 ? item.videoUrl || "" : "");
-  return {layout, count, urls, mobile: v.videoMobile === "all" ? "all" : "first", gap: Math.max(0, Math.min(24, Number(v.videoGap) || 0)), fit: v.videoFit === "contain" ? "contain" : "cover"};
+  return {layout, count, urls, mobile: v.videoMobile === "all" ? "all" : "first", gap: Math.max(0, Math.min(24, Number(v.videoGap) || 0)), fit: v.videoFit === "contain" ? "contain" : "cover",
+    width: Math.max(25,Math.min(100,Number(v.videoGroupWidth)||100)),
+    align: v.videoAlign === "left" || v.videoAlign === "right" ? v.videoAlign : "center",
+    sizing: v.videoSizing === "equal" ? "equal" : v.videoSizing === "natural" || v.videoFit === "contain" || layout === "portrait1" ? "natural" : "equal",
+    background: v.videoBackground === "custom" || v.videoBackground === "transparent" ? v.videoBackground : "theme",
+    backgroundColor: /^#[0-9a-f]{6}$/i.test(v.videoBackgroundColor||"") ? v.videoBackgroundColor! : "#111111",
+    soundDefault: v.videoSoundDefault === true, soundControl: v.videoSoundControl !== false,
+    audioIndex: Math.max(0,Math.min(2,Math.round(Number(v.videoAudioIndex)||0))),
+    volume: typeof v.videoVolume === "number" && Number.isFinite(v.videoVolume) ? Math.max(1,Math.min(100,v.videoVolume)) : 100};
 }
 
 type HomepageWithDetail = HomepageConfig & { productDetailConfig?: ProductDetailConfig };
@@ -381,6 +389,7 @@ export default function WebsiteHomepagePageClient(){
               ref={previewFrameRef}
               src={previewUrl}
               title="Homepage visual preview"
+              allow="autoplay; fullscreen"
               className="h-full w-full rounded-xl border bg-white"
               onLoad={()=>{
                 setPreviewReady(true);
@@ -909,10 +918,30 @@ function HeroVideoEditor({item,disabled,canUpload,onChange,onUpload}:{item:Homep
     <div className="grid gap-2 md:grid-cols-2"><label className="text-xs">Hiển thị điện thoại<select className="mt-1 w-full rounded-lg border bg-white p-2" value={c.mobile} onChange={e=>onChange({videoMobile:e.target.value as HeroVideoFields['videoMobile']})}><option value="first">Chỉ video đầu (to, dễ xem)</option><option value="all">Tất cả video song song</option></select></label>
     <label className="text-xs">Cách lấp khung<select className="mt-1 w-full rounded-lg border bg-white p-2" value={c.fit} onChange={e=>onChange({videoFit:e.target.value as HeroVideoFields['videoFit']})}><option value="cover">Lấp đầy khung</option><option value="contain">Giữ trọn video</option></select></label></div>
     <label className="block text-xs">Khoảng cách video: {c.gap}px<input className="block w-full" type="range" min={0} max={24} value={c.gap} onChange={e=>onChange({videoGap:Number(e.target.value)})}/></label>
+    <div className="space-y-3 rounded-lg border bg-white p-3">
+      <div className="text-sm font-semibold">Kích thước & căn video</div>
+      <label className="block text-xs">Chiều rộng nhóm video: {c.width}%<input type="range" min={25} max={100} value={c.width} onChange={e=>onChange({videoGroupWidth:Number(e.target.value)})} className="block w-full"/></label>
+      <div className="grid gap-2 md:grid-cols-2">
+        <label className="text-xs">Căn nhóm video<select className="mt-1 w-full rounded-lg border p-2" value={c.align} onChange={e=>onChange({videoAlign:e.target.value as HeroVideoFields['videoAlign']})}><option value="left">Trái</option><option value="center">Giữa</option><option value="right">Phải</option></select></label>
+        <label className="text-xs">Chia khung<select className="mt-1 w-full rounded-lg border p-2" value={c.sizing} onChange={e=>onChange({videoSizing:e.target.value as HeroVideoFields['videoSizing']})}><option value="natural">Theo tỷ lệ gốc · sát nhau</option><option value="equal">Chia đều chiều rộng</option></select></label>
+        <label className="text-xs">Nền khoảng trống<select className="mt-1 w-full rounded-lg border p-2" value={c.background} onChange={e=>onChange({videoBackground:e.target.value as HeroVideoFields['videoBackground']})}><option value="theme">Nền chung website</option><option value="transparent">Trong suốt</option><option value="custom">Màu tùy chọn</option></select></label>
+        {c.background==="custom"&&<label className="text-xs">Màu nền<input type="color" value={c.backgroundColor} onChange={e=>onChange({videoBackgroundColor:e.target.value})} className="block h-9 w-full"/></label>}
+      </div>
+      <div className="flex h-24 items-center bg-neutral-200" style={{justifyContent:c.align==="left"?"flex-start":c.align==="right"?"flex-end":"center",background:c.background==="custom"?c.backgroundColor:undefined}}><div className="flex h-full items-center" style={{width:`${c.width}%`,gap:c.gap/4,justifyContent:"center"}}>{Array.from({length:c.count},(_,i)=><div key={i} className="grid h-full place-items-center bg-neutral-500 text-white text-xs" style={c.sizing==="natural"&&c.layout!=="wide"?{aspectRatio:"9/16",maxWidth:`${100/c.count}%`}:{flex:1}}>V{i+1}</div>)}</div></div>
+      <p className="text-xs text-neutral-500">Theo tỷ lệ gốc giữ nguyên toàn bộ hình, video nằm sát nhau; chiều rộng thực tế có thể nhỏ hơn mức tối đa để không kéo méo hình.</p>
+    </div>
+    <div className="space-y-3 rounded-lg border bg-white p-3">
+      <div className="text-sm font-semibold">Âm thanh video Hero</div>
+      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={c.soundControl} onChange={e=>onChange({videoSoundControl:e.target.checked})}/> Hiện nút loa bật/tắt tiếng trên website</label>
+      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={c.soundDefault} onChange={e=>onChange({videoSoundDefault:e.target.checked})}/> Thử bật tiếng mặc định (nếu trình duyệt cho phép)</label>
+      <label className="block text-xs">Video phát âm thanh mặc định<select className="mt-1 w-full rounded-lg border p-2" value={Math.min(c.audioIndex,c.count-1)} onChange={e=>onChange({videoAudioIndex:Number(e.target.value)})}>{Array.from({length:c.count},(_,i)=><option key={i} value={i}>Video {i+1}</option>)}</select></label>
+      <label className="block text-xs">Âm lượng: {c.volume}%<input type="range" min={1} max={100} value={c.volume} onChange={e=>onChange({videoVolume:Number(e.target.value)})} className="block w-full"/></label>
+      <p className="text-xs text-neutral-500">Chỉ một video phát tiếng tại một thời điểm. Khách bấm loa để bật tiếng nếu trình duyệt chặn autoplay có âm thanh.</p>
+    </div>
     {Array.from({length:c.count},(_,i)=><div key={i} className="space-y-2 rounded-lg border bg-white p-3"><div className="text-sm font-medium">Video {i+1}</div>
       <Field label="URL MP4 / WebM (hoặc tải file)" value={c.urls[i]} onChange={v=>setUrl(i,v)} placeholder="https://.../hero.mp4" disabled={disabled}/>
       {canUpload&&<label className="block cursor-pointer rounded-lg border border-dashed p-3 text-center text-sm">+ Tải video từ máy<input type="file" accept="video/mp4,video/webm,.mp4,.webm" className="hidden" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)onUpload(i,file);}}/></label>}
-      {c.urls[i]&&<><video key={c.urls[i]} src={c.urls[i]} controls muted playsInline preload="metadata" onError={()=>setFailedUrls(old=>({...old,[c.urls[i]]:true}))} onLoadedMetadata={()=>setFailedUrls(old=>({...old,[c.urls[i]]:false}))} className="max-h-44 w-full bg-black object-contain"/>{(/\.m3u8(?:[?#]|$)/i.test(c.urls[i])||failedUrls[c.urls[i]])&&<p role="alert" className="text-xs text-red-700">{ /\.m3u8(?:[?#]|$)/i.test(c.urls[i])?"Link HLS (.m3u8) không được hỗ trợ ổn định trên Chrome. Hãy tải MP4/WebM lên hoặc dùng URL video trực tiếp.":"Không phát được video. Kiểm tra URL hoặc tải file MP4/WebM lên."}</p>}<button type="button" className="text-xs text-red-600" onClick={()=>setUrl(i,"")}>Gỡ video</button></>}
+      {c.urls[i]&&<><video key={c.urls[i]} src={c.urls[i]} controls playsInline preload="metadata" onError={()=>setFailedUrls(old=>({...old,[c.urls[i]]:true}))} onLoadedMetadata={()=>setFailedUrls(old=>({...old,[c.urls[i]]:false}))} className="max-h-44 w-full bg-black object-contain"/>{(/\.m3u8(?:[?#]|$)/i.test(c.urls[i])||failedUrls[c.urls[i]])&&<p role="alert" className="text-xs text-red-700">{ /\.m3u8(?:[?#]|$)/i.test(c.urls[i])?"Link HLS (.m3u8) không được hỗ trợ ổn định trên Chrome. Hãy tải MP4/WebM lên hoặc dùng URL video trực tiếp.":"Không phát được video. Kiểm tra URL hoặc tải file MP4/WebM lên."}</p>}<button type="button" className="text-xs text-red-600" onClick={()=>setUrl(i,"")}>Gỡ video</button></>}
     </div>)}
     <p className="text-xs text-neutral-500">MP4/WebM tối đa 50 MB mỗi file; nên dùng MP4 H.264, 10–20 giây. Video đứng 9:16. Có thể dùng URL trực tiếp, không dùng link trang Pinterest. Video đã tải không bị xóa khi đổi bố cục.</p>
   </fieldset>;
