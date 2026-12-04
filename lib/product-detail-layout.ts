@@ -1,6 +1,15 @@
-export type DetailLayout = "ZARA" | "CLASSIC";
+export type DetailLayout = "ZARA" | "CLASSIC" | "RL";
 export type ProductDetailOptions = {
   layout: DetailLayout;
+  mobileGallery?: "AUTO" | "SWIPE" | "LEGACY";
+  mobileFullBleed?: boolean;
+  galleryCounter?: boolean;
+  galleryZoom?: boolean;
+  mobileStickyCart?: boolean;
+  relatedSwipe?: boolean;
+  recentEnabled?: boolean;
+  mixEnabled?: boolean;
+  productVideoEnabled?: boolean;
   maxWidth: number;
   heroWidth: number;
   gap: number;
@@ -21,6 +30,7 @@ export type ProductDetailContent = {
   measurements?: string;
   fit?: string;
   mixSlugs?: string;
+  videoUrl?: string;
 };
 export type ProductDetailConfig = {
   options: ProductDetailOptions;
@@ -43,14 +53,16 @@ export function normalizeDetailConfig(value: unknown): ProductDetailConfig {
   for (const [slug, raw] of Object.entries(object(root.products))) {
     if (!slug || slug === "__proto__" || slug === "constructor" || slug === "prototype") continue;
     const item = object(raw), result: ProductDetailContent = {};
-    if (item.layout === "ZARA" || item.layout === "CLASSIC") result.layout = item.layout;
-    for (const key of ["material", "care", "origin", "measurements", "fit", "mixSlugs"] as const) {
+    if (item.layout === "ZARA" || item.layout === "CLASSIC" || item.layout === "RL") result.layout = item.layout;
+    for (const key of ["material", "care", "origin", "measurements", "fit", "mixSlugs", "videoUrl"] as const) {
       if (typeof item[key] === "string") result[key] = item[key].slice(0, 20000);
     }
     products[slug] = result;
   }
   return { options: {
-    layout: o.layout === "CLASSIC" ? "CLASSIC" : "ZARA",
+    layout: o.layout === "RL" ? "RL" : o.layout === "CLASSIC" ? "CLASSIC" : "ZARA",
+    mobileGallery: o.mobileGallery === "SWIPE" || o.mobileGallery === "LEGACY" ? o.mobileGallery : "AUTO",
+    ...Object.fromEntries((["mobileFullBleed","galleryCounter","galleryZoom","mobileStickyCart","relatedSwipe","recentEnabled","mixEnabled","productVideoEnabled"] as const).filter(k=>typeof o[k]==="boolean").map(k=>[k,o[k]])),
     maxWidth: integer(o.maxWidth, 900, 1900, d.maxWidth),
     heroWidth: integer(o.heroWidth, 45, 72, d.heroWidth),
     gap: integer(o.gap, 0, 90, d.gap),
