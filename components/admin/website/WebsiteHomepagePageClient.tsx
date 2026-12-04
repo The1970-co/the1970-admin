@@ -10,7 +10,7 @@ import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import ProductDetailLayoutSettings from "./ProductDetailLayoutSettings";
 import type { ProductDetailConfig } from "@/lib/product-detail-layout";
-type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain"; videoGroupWidth?: number; videoAlign?: "left" | "center" | "right"; videoSizing?: "natural" | "equal"; videoBackground?: "theme" | "transparent" | "custom"; videoBackgroundColor?: string; videoSoundDefault?: boolean; videoSoundControl?: boolean; videoAudioIndex?: number; videoVolume?: number };
+type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain"; videoGroupWidth?: number; videoAlign?: "left" | "center" | "right"; videoSizing?: "natural" | "equal"; videoBackground?: "theme" | "transparent" | "custom"; videoBackgroundColor?: string; videoSoundDefault?: boolean; videoSoundControl?: boolean; videoAudioIndex?: number; videoVolume?: number; videoShowMute?: boolean; videoShowPause?: boolean; videoSoundOnce?: boolean; videoPauseOffscreen?: boolean; videoClickReplay?: boolean };
 type HeroVideoItem = HomepageItem & HeroVideoFields;
 function heroVideoConfig(item: HomepageItem) {
   const v = item as HeroVideoItem;
@@ -24,6 +24,7 @@ function heroVideoConfig(item: HomepageItem) {
     background: v.videoBackground === "custom" || v.videoBackground === "transparent" ? v.videoBackground : "theme",
     backgroundColor: /^#[0-9a-f]{6}$/i.test(v.videoBackgroundColor||"") ? v.videoBackgroundColor! : "#111111",
     soundDefault: v.videoSoundDefault === true, soundControl: v.videoSoundControl !== false,
+    showMute: v.videoShowMute !== false, showPause: v.videoShowPause !== false, soundOnce: v.videoSoundOnce !== false, pauseOffscreen: v.videoPauseOffscreen !== false, clickReplay: v.videoClickReplay !== false,
     audioIndex: Math.max(0,Math.min(2,Math.round(Number(v.videoAudioIndex)||0))),
     volume: typeof v.videoVolume === "number" && Number.isFinite(v.videoVolume) ? Math.max(1,Math.min(100,v.videoVolume)) : 100};
 }
@@ -932,10 +933,20 @@ function HeroVideoEditor({item,disabled,canUpload,onChange,onUpload}:{item:Homep
     </div>
     <div className="space-y-3 rounded-lg border bg-white p-3">
       <div className="text-sm font-semibold">Âm thanh video Hero</div>
-      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={c.soundDefault} disabled={disabled} onChange={e=>onChange({videoSoundDefault:e.target.checked,videoSoundControl:false})}/> Bật âm thanh Hero</label>
+      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={c.soundDefault} disabled={disabled} onChange={e=>onChange({videoSoundDefault:e.target.checked})}/> Bật âm thanh Hero</label>
       <label className="block text-xs">Video phát âm thanh mặc định<select className="mt-1 w-full rounded-lg border p-2" value={Math.min(c.audioIndex,c.count-1)} onChange={e=>onChange({videoAudioIndex:Number(e.target.value)})}>{Array.from({length:c.count},(_,i)=><option key={i} value={i}>Video {i+1}</option>)}</select></label>
       <label className="block text-xs">Âm lượng: {c.volume}%<input type="range" min={1} max={100} value={c.volume} onChange={e=>onChange({videoVolume:Number(e.target.value)})} className="block w-full"/></label>
-      <p className="text-xs text-neutral-500">Chỉ một video phát tiếng. Không hiện nút loa trên trang chủ. Nếu trình duyệt chặn tự phát tiếng, hệ thống sẽ thử lại khi khách tương tác với trang.</p>
+      <div className="grid gap-3 md:grid-cols-2">
+        {([
+          ["videoShowMute",c.showMute,"Hiện nút bật / tắt tiếng"],
+          ["videoShowPause",c.showPause,"Hiện nút phát / tạm dừng"],
+          ["videoSoundOnce",c.soundOnce,"Âm thanh chỉ phát một lượt"],
+          ["videoPauseOffscreen",c.pauseOffscreen,"Tạm dừng khi cuộn khỏi video (50%)"],
+          ["videoClickReplay",c.clickReplay,"Bấm video để phát lại âm thanh"],
+        ] as const).map(([key,checked,label])=><label key={key} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={checked} onChange={e=>onChange({[key]:e.target.checked})}/>{label}</label>)}
+      </div>
+      <button type="button" className="rounded-lg border px-3 py-2 text-xs" onClick={()=>onChange({videoShowMute:true,videoShowPause:true,videoSoundOnce:true,videoPauseOffscreen:true,videoClickReplay:true,videoSoundDefault:false,videoAudioIndex:0,videoVolume:100})}>Khôi phục cài đặt phát video mặc định</button>
+      <p className="text-xs text-neutral-500">Mặc định: tự chạy không tiếng, hiện hai nút điều khiển, âm thanh một lượt, dừng khi cuộn khỏi video và bấm để phát lại. Chỉ một video phát tiếng; trình duyệt có thể chặn tự phát có tiếng. Khôi phục không xóa video hoặc thay đổi bố cục.</p>
     </div>
     {Array.from({length:c.count},(_,i)=><div key={i} className="space-y-2 rounded-lg border bg-white p-3"><div className="text-sm font-medium">Video {i+1}</div>
       <Field label="URL MP4 / WebM (hoặc tải file)" value={c.urls[i]} onChange={v=>setUrl(i,v)} placeholder="https://.../hero.mp4" disabled={disabled}/>
