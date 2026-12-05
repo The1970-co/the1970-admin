@@ -14,6 +14,7 @@ export type ProductDetailOptions = Omit<BaseOptions,"layout"> & {
   layout: Preset;
   descriptionMode?: "INLINE" | "ACCORDION";
   compactWidth?: number;
+  infoWidth?: number;
   informationFont?: DetailFont;
   sectionStyles?: Partial<Record<DetailSection,DetailCopyStyle>>;
   disabledPresets?: Preset[];
@@ -28,8 +29,18 @@ export type ProductDetailBottom = {
   mediaUrl: string;
   mediaAlt: string;
   contactUrl: string;
+  footerColumns: { titleVi:string; titleEn:string; links:string }[];
+  socialLinks: string;
+  legalLinks: string;
+  copyright: string;
+  footerNoteVi: string;
+  footerNoteEn: string;
 };
-export const DEFAULT_PRODUCT_BOTTOM: ProductDetailBottom = {relatedEnabled:true,relatedLimit:8,columns:4,recentEnabled:true,mediaType:"IMAGE",mediaUrl:"",mediaAlt:"",contactUrl:""};
+export const DEFAULT_PRODUCT_BOTTOM: ProductDetailBottom = {relatedEnabled:true,relatedLimit:8,columns:4,recentEnabled:true,mediaType:"IMAGE",mediaUrl:"",mediaAlt:"",contactUrl:"",footerColumns:[
+  {titleVi:"Hỗ trợ khách hàng",titleEn:"Customer care",links:"Tài khoản | My account | /account\nLịch sử đơn hàng | Order history | /account/orders\nGiao hàng & đổi trả | Shipping & returns | #pdp-shipping"},
+  {titleVi:"THE 1970",titleEn:"THE 1970",links:"Trang chủ | Home | /\nBộ sưu tập | Collections | /collections/all"},
+  {titleVi:"Khám phá",titleEn:"Discover",links:"Tất cả sản phẩm | Shop all | /collections/all"}
+],socialLinks:"",legalLinks:"",copyright:"© THE 1970",footerNoteVi:"Trang phục nam The 1970",footerNoteEn:"The 1970 menswear"};
 export type ProductDetailConfig = Omit<BaseConfig,"options"|"products"> & {
   options: ProductDetailOptions;
   products: Record<string,ProductDetailContent>;
@@ -58,6 +69,15 @@ export function normalizeProductBottom(value:unknown,legacy:Record<string,unknow
     mediaUrl:safeUrl(row.mediaUrl),
     mediaAlt:typeof row.mediaAlt==="string"?row.mediaAlt.trim().slice(0,180):"",
     contactUrl:safeUrl(row.contactUrl),
+    footerColumns:Array.isArray(row.footerColumns)?row.footerColumns.slice(0,3).map(value=>{
+      const item=record(value);
+      return {titleVi:String(item.titleVi??"").slice(0,100),titleEn:String(item.titleEn??"").slice(0,100),links:String(item.links??"").slice(0,10000)};
+    }):DEFAULT_PRODUCT_BOTTOM.footerColumns,
+    socialLinks:String(row.socialLinks??"").slice(0,5000),
+    legalLinks:String(row.legalLinks??"").slice(0,5000),
+    copyright:String(row.copyright??DEFAULT_PRODUCT_BOTTOM.copyright).slice(0,200),
+    footerNoteVi:String(row.footerNoteVi??DEFAULT_PRODUCT_BOTTOM.footerNoteVi).slice(0,1000),
+    footerNoteEn:String(row.footerNoteEn??DEFAULT_PRODUCT_BOTTOM.footerNoteEn).slice(0,1000),
   };
 }
 
@@ -65,7 +85,7 @@ function normalizeOptions(options: Record<string,unknown>,layout: Preset,disable
   const base=normalizeBase({options:{...options,layout}}).options;
   const compactWidth=typeof options.compactWidth==="number" && Number.isFinite(options.compactWidth)
     ? Math.max(55,Math.min(100,Math.round(options.compactWidth))) : 100;
-  return {...base,layout,descriptionMode:options.descriptionMode==="ACCORDION"?"ACCORDION":"INLINE",galleryZoom:options.galleryZoom!==false,compactWidth,disabledPresets,sectionStyles:cleanDetailStyles(options.sectionStyles),informationFont:cleanCopyStyle({font:options.informationFont}).font};
+  return {...base,layout,infoWidth:typeof options.infoWidth==="number"&&Number.isFinite(options.infoWidth)?Math.max(50,Math.min(100,options.infoWidth)):100,descriptionMode:options.descriptionMode==="ACCORDION"?"ACCORDION":"INLINE",galleryZoom:options.galleryZoom!==false,compactWidth,disabledPresets,sectionStyles:cleanDetailStyles(options.sectionStyles),informationFont:cleanCopyStyle({font:options.informationFont}).font};
 }
 
 export function optionsForPreset(config: ProductDetailConfig,layout: Preset): ProductDetailOptions {
@@ -97,4 +117,14 @@ export function normalizeDetailConfig(value: unknown): ProductDetailConfig {
     return [slug,{...item,layout:preset(selected)?selected:item.layout,relatedSlugs}];
   }));
   return {...base,options:active,products,presetOptions,bottom:normalizeProductBottom(raw.bottom,options)};
+}
+
+
+export function footerLinks(text:string) {
+  return text.split(/\r?\n/).map(line=>{
+    const [vi,en,...parts]=line.split("|").map(value=>value.trim());
+    const raw=parts.join("|");
+    const href=raw==="#pdp-shipping"?raw:safeUrl(raw);
+    return {vi,en,href};
+  }).filter(link=>link.vi && link.href);
 }

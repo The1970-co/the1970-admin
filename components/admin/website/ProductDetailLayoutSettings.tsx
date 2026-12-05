@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { DETAIL_FONTS, DETAIL_SECTIONS, DETAIL_TITLES, type DetailFont, type DetailCopyStyle } from "@/lib/size-guide";
 import { uploadHomepageVideo } from "@/lib/website-homepage-api";
 import { getWebsiteProducts, uploadWebsiteImage } from "@/lib/website-products-api";
-import { PDP_PRESETS, optionsForPreset, type Preset, DEFAULT_DETAIL_OPTIONS, normalizeDetailConfig, parseMeasurements, type ProductDetailBottom, type ProductDetailConfig, type ProductDetailOptions, type ProductDetailContent } from "@/lib/product-detail-presets";
+import { PDP_PRESETS, footerLinks, optionsForPreset, type Preset, DEFAULT_DETAIL_OPTIONS, normalizeDetailConfig, parseMeasurements, type ProductDetailBottom, type ProductDetailConfig, type ProductDetailOptions, type ProductDetailContent } from "@/lib/product-detail-presets";
 
 type WebsiteRow = { status?: string; marketVn?: boolean; slug?: string; titleVi?: string; product?: { name?: string } };
 export default function ProductDetailLayoutSettings({ value, onChange, disabled }: {value: unknown; onChange: (value: ProductDetailConfig) => void; disabled: boolean}) {
@@ -148,6 +148,31 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
         <label className="text-sm">Mô tả banner<input className={inputClass} maxLength={180} value={bottom.mediaAlt} onChange={event=>patchBottom({mediaAlt:event.target.value})}/></label>
         <label className="text-sm">Link liên hệ ở chân trang<input className={inputClass} key={bottom.contactUrl} defaultValue={bottom.contactUrl} onBlur={event=>patchBottom({contactUrl:event.target.value})}/></label>
       </div>
+      <p className="text-sm">Thứ tự hiển thị — Có thể bạn quan tâm → Panel ảnh/video → Đã xem gần đây → Chân trang. Panel xuất hiện sau khi tải tệp hoặc nhập URL và xuất bản.</p>
+      {bottom.mediaUrl && <div className="rounded border p-3">
+        {bottom.mediaType==="VIDEO"?<video src={bottom.mediaUrl} controls playsInline className="max-h-64 w-full"/>:<img src={bottom.mediaUrl} alt={bottom.mediaAlt} className="max-h-64 w-full object-contain"/>}
+        <button type="button" className="mt-2 underline" onClick={()=>patchBottom({mediaUrl:""})}>Gỡ panel</button>
+      </div>}
+      <details className="mt-4 rounded-xl border p-4" open>
+        <summary className="font-semibold cursor-pointer">Chỉnh sửa chân trang sản phẩm</summary>
+        <p className="my-3 text-sm">Mỗi dòng liên kết nhập theo mẫu — Tên tiếng Việt | English name | /duong-dan</p>
+        <div className="grid gap-4 md:grid-cols-3">
+          {bottom.footerColumns.map((column,index)=><div key={index} className="space-y-2">
+            <label className="block text-sm">Tiêu đề tiếng Việt<input className={inputClass} value={column.titleVi} onChange={e=>patchBottom({footerColumns:bottom.footerColumns.map((item,i)=>i===index?{...item,titleVi:e.target.value}:item)})}/></label>
+            <label className="block text-sm">Tiêu đề tiếng Anh<input className={inputClass} value={column.titleEn} onChange={e=>patchBottom({footerColumns:bottom.footerColumns.map((item,i)=>i===index?{...item,titleEn:e.target.value}:item)})}/></label>
+            <label className="block text-sm">Liên kết<textarea className="w-full rounded border p-2" rows={6} value={column.links} onChange={e=>patchBottom({footerColumns:bottom.footerColumns.map((item,i)=>i===index?{...item,links:e.target.value}:item)})}/></label>
+          </div>)}
+        </div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {([["footerNoteVi","Giới thiệu chân trang VI"],["footerNoteEn","Giới thiệu chân trang EN"],["socialLinks","Liên kết mạng xã hội"],["legalLinks","Liên kết chính sách"]] as const).map(([key,label])=><label key={key} className="text-sm">{label}<textarea rows={3} className="w-full rounded border p-2" value={bottom[key]} onChange={e=>patchBottom({[key]:e.target.value})}/></label>)}
+          <label className="text-sm">Dòng bản quyền<input className={inputClass} value={bottom.copyright} onChange={e=>patchBottom({copyright:e.target.value})}/></label>
+        </div>
+        <div className="mt-4 border bg-neutral-50 p-5">
+          <div className="grid gap-5 sm:grid-cols-4">{bottom.footerColumns.map((column,index)=><div key={index}><strong className="text-xs">{column.titleVi}</strong>{footerLinks(column.links).map((link,i)=><p key={i} className="mt-2 text-xs">{link.vi}</p>)}</div>)}<div className="text-xs"><strong>THE 1970</strong><p className="mt-2">{bottom.footerNoteVi}</p></div></div>
+          <div className="mt-5 border-t pt-3 text-center text-xs">{footerLinks(bottom.socialLinks).map(link=>link.vi).join(" · ")}</div>
+          <div className="mt-3 text-center text-xs">{bottom.copyright}</div>
+        </div>
+      </details>
       {bottomBusy&&<p role="status" className="text-sm">Đang tải banner…</p>}
       {bottomError&&<p role="alert" className="text-sm text-red-700">{bottomError}</p>}
     </fieldset>
@@ -162,6 +187,22 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
       <label className="block text-sm font-medium">Độ rộng toàn trang desktop · {options.compactWidth??100}%
         <input type="range" min={55} max={100} value={options.compactWidth??100} onChange={e=>patch({compactWidth:e.target.valueAsNumber})} className="block w-full"/>
       </label>
+      <div className="rounded-xl border p-4 space-y-3">
+        <label className="block text-sm font-medium">Độ rộng riêng nội dung bên phải · {options.infoWidth??100}%
+          <input className="block w-full" type="range" min={50} max={100} value={options.infoWidth??100} onChange={e=>patch({infoWidth:e.target.valueAsNumber})}/>
+        </label>
+        <p className="text-xs text-neutral-600">Thu gọn phần chọn size, mua hàng và mô tả trong cột bên phải. Áp dụng trên máy tính, nội dung căn giữa cột.</p>
+        <div className="grid gap-4 rounded bg-stone-100 p-4" style={{gridTemplateColumns:`${options.heroWidth}fr ${100-options.heroWidth}fr`}}>
+          <div className="flex min-h-40 items-center justify-center rounded bg-stone-300 text-sm">Khu vực ảnh</div>
+          <div className="flex items-start justify-center border border-dashed border-stone-400 p-2">
+            <div className="space-y-3 bg-white p-2" style={{width:`${options.infoWidth??100}%`}}>
+              <p className="text-xs">Thông tin sản phẩm</p>
+              <div className="grid grid-cols-3 gap-1">{["S","M","L"].map(size=><span key={size} className="border text-center text-xs">{size}</span>)}</div>
+              <div className="h-6 bg-stone-800"/><div className="h-1 bg-stone-300"/><div className="h-1 bg-stone-300"/>
+            </div>
+          </div>
+        </div>
+      </div>
       <div className="space-y-4 rounded-xl border border-neutral-200 p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><h3 className="text-sm font-semibold">Tỷ lệ ảnh và thông tin sản phẩm</h3><p className="mt-1 text-xs text-neutral-500">Kéo thanh bên dưới để thay đổi độ rộng hai cột. Bản xem trước bên dưới cập nhật ngay.</p></div>
