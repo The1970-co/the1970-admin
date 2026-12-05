@@ -1,13 +1,35 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { DETAIL_FONTS, DETAIL_SECTIONS, DETAIL_TITLES, type DetailFont, type DetailCopyStyle } from "@/lib/size-guide";
-import { getWebsiteProducts } from "@/lib/website-products-api";
-import { PDP_PRESETS, optionsForPreset, type Preset, DEFAULT_DETAIL_OPTIONS, normalizeDetailConfig, parseMeasurements, type ProductDetailConfig, type ProductDetailOptions, type ProductDetailContent } from "@/lib/product-detail-presets";
+import { uploadHomepageVideo } from "@/lib/website-homepage-api";
+import { getWebsiteProducts, uploadWebsiteImage } from "@/lib/website-products-api";
+import { PDP_PRESETS, optionsForPreset, type Preset, DEFAULT_DETAIL_OPTIONS, normalizeDetailConfig, parseMeasurements, type ProductDetailBottom, type ProductDetailConfig, type ProductDetailOptions, type ProductDetailContent } from "@/lib/product-detail-presets";
 
 type WebsiteRow = { status?: string; marketVn?: boolean; slug?: string; titleVi?: string; product?: { name?: string } };
 export default function ProductDetailLayoutSettings({ value, onChange, disabled }: {value: unknown; onChange: (value: ProductDetailConfig) => void; disabled: boolean}) {
   const config = normalizeDetailConfig(value);
   const options = config.options;
+  const bottom = config.bottom;
+  const configRef=useRef(config);
+  configRef.current=config;
+  const [bottomBusy,setBottomBusy]=useState(false);
+  const [bottomError,setBottomError]=useState("");
+  const [relatedQuery,setRelatedQuery]=useState("");
+  function patchBottom(change:Partial<ProductDetailBottom>){
+    if(!disabled)onChange({...configRef.current,bottom:{...configRef.current.bottom,...change}});
+  }
+  async function uploadBottom(file:File){
+    if(disabled||bottomBusy)return;
+    setBottomBusy(true);
+    setBottomError("");
+    const type=bottom.mediaType;
+    try {
+      const url=type==="VIDEO"?await uploadHomepageVideo(file):await uploadWebsiteImage(file);
+      patchBottom({mediaType:type,mediaUrl:url});
+    } catch(error) {
+      setBottomError(error instanceof Error?error.message:"Không tải được tệp.");
+    } finally { setBottomBusy(false); }
+  }
   const [rows,setRows] = useState<WebsiteRow[]>([]);
   const [slug,setSlug] = useState("");
   const [error,setError] = useState("");
@@ -39,13 +61,13 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
     function receive(event:MessageEvent){
       if(event.origin!==previewOrigin || event.source!==previewFrame.current?.contentWindow || event.data?.type!=="THE1970_PDP_READY")return;
       setPreviewStatus(true);
-      previewFrame.current?.contentWindow?.postMessage({type:"THE1970_PDP_PREVIEW",options:optionsRef.current},previewOrigin);
+      previewFrame.current?.contentWindow?.postMessage({type:"THE1970_PDP_PREVIEW",options:optionsRef.current,bottom:configRef.current.bottom},previewOrigin);
     }
     window.addEventListener("message",receive);
     return ()=>window.removeEventListener("message",receive);
   },[previewOrigin]);
   useEffect(()=>{
-    if(preview && previewStatus)previewFrame.current?.contentWindow?.postMessage({type:"THE1970_PDP_PREVIEW",options},previewOrigin);
+    if(preview && previewStatus)previewFrame.current?.contentWindow?.postMessage({type:"THE1970_PDP_PREVIEW",options,bottom},previewOrigin);
   },[value,preview,previewStatus,previewOrigin]);
   useEffect(() => {
     let alive = true;
@@ -71,7 +93,6 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
     {key:"maxWidth",label:"Chiều rộng tối đa trang (px)",min:900,max:1900},
     {key:"gap",label:"Khoảng cách ảnh / cột (px)",min:0,max:90}, {key:"imageColumns",label:"Số cột ảnh chi tiết",min:1,max:3},
     {key:"titleSize",label:"Cỡ tiêu đề (px)",min:14,max:48}, {key:"drawerWidth",label:"Độ rộng popup bảng size (px)",min:300,max:720},
-    {key:"relatedColumns",label:"Số cột sản phẩm gợi ý",min:2,max:6}, {key:"relatedLimit",label:"Số sản phẩm gợi ý tối đa",min:4,max:36},
   ];
   return <section className="space-y-5 rounded-2xl border bg-white p-5">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Bố cục chi tiết sản phẩm</h2><p className="mt-1 text-sm text-neutral-500">Cấu hình toàn website VN. Lưu nháp / Xuất bản bằng nút ở trên; xuất bản cùng các thay đổi homepage hiện tại.</p></div><button disabled={disabled} type="button" className="rounded-xl border px-3 py-2 text-sm" onClick={()=>patch({...DEFAULT_DETAIL_OPTIONS,layout:options.layout,compactWidth:100,informationFont:undefined,sectionStyles:{},mobileGallery:"AUTO",mobileFullBleed:undefined,galleryCounter:undefined,galleryZoom:undefined,mobileStickyCart:undefined,relatedSwipe:undefined,recentEnabled:undefined,productVideoEnabled:undefined})}>Khôi phục bố cục mặc định</button></div>
@@ -97,6 +118,39 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
         </div>
       </>}
     </section>
+    <fieldset disabled={disabled||bottomBusy} className="space-y-3 rounded-xl border p-4">
+      <legend className="px-1 font-semibold">Cuối trang sản phẩm · dùng chung mọi bố cục</legend>
+      <div className="flex flex-wrap gap-3">
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={bottom.relatedEnabled} onChange={event=>patchBottom({relatedEnabled:event.target.checked})}/>Có thể bạn quan tâm</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={bottom.recentEnabled} onChange={event=>patchBottom({recentEnabled:event.target.checked})}/>Đã xem gần đây</label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">Tổng số sản phẩm gợi ý
+          <select className={inputClass} value={bottom.relatedLimit} onChange={event=>patchBottom({relatedLimit:Number(event.target.value)})}>
+            {Array.from({length:33},(_,i)=>i+4).map(count=><option key={count} value={count}>{count}</option>)}
+          </select>
+        </label>
+        <label className="text-sm">Số thẻ nhìn thấy trên máy tính
+          <select className={inputClass} value={bottom.columns} onChange={event=>patchBottom({columns:Number(event.target.value)})}>
+            {[2,3,4,5,6].map(count=><option key={count} value={count}>{count}</option>)}
+          </select>
+        </label>
+        <label className="text-sm">Loại banner
+          <select className={inputClass} value={bottom.mediaType} onChange={event=>patchBottom({mediaType:event.target.value as ProductDetailBottom["mediaType"],mediaUrl:""})}>
+            <option value="IMAGE">Ảnh</option><option value="VIDEO">Video MP4 / WebM</option>
+          </select>
+        </label>
+        <label className="text-sm">Tải banner
+          <input type="file" className="block" accept={bottom.mediaType==="IMAGE"?"image/*":"video/mp4,video/webm"}
+            onChange={event=>{const file=event.target.files?.[0];if(file)void uploadBottom(file);event.target.value="";}}/>
+        </label>
+        <label className="text-sm">URL banner<input className={inputClass} key={bottom.mediaUrl} defaultValue={bottom.mediaUrl} onBlur={event=>patchBottom({mediaUrl:event.target.value})}/></label>
+        <label className="text-sm">Mô tả banner<input className={inputClass} maxLength={180} value={bottom.mediaAlt} onChange={event=>patchBottom({mediaAlt:event.target.value})}/></label>
+        <label className="text-sm">Link liên hệ ở chân trang<input className={inputClass} key={bottom.contactUrl} defaultValue={bottom.contactUrl} onBlur={event=>patchBottom({contactUrl:event.target.value})}/></label>
+      </div>
+      {bottomBusy&&<p role="status" className="text-sm">Đang tải banner…</p>}
+      {bottomError&&<p role="alert" className="text-sm text-red-700">{bottomError}</p>}
+    </fieldset>
     <fieldset disabled={disabled} className="space-y-4">
       <div className="grid gap-3 md:grid-cols-3">{(Object.keys(PDP_PRESETS) as Preset[]).map(mode=>{
         const off=options.disabledPresets?.includes(mode)??false;
@@ -119,11 +173,22 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
         <p className="text-xs text-neutral-500">Tỷ lệ danh nghĩa trước khi trừ khoảng cách hai cột. Trên điện thoại hai phần vẫn xếp dọc.</p>
       </div>
       <div className="grid gap-3 md:grid-cols-3">{labels.map(f=><label key={f.key} className="text-xs font-medium text-neutral-600">{f.label}<input className={inputClass+" mt-1"} type="number" min={f.min} max={f.max} key={`${f.key}-${options[f.key]}`} defaultValue={String(options[f.key])} onBlur={e=>{const n=Number(e.target.value);const v=e.target.value.trim()&&Number.isFinite(n)?Math.max(f.min,Math.min(f.max,Math.round(n))):Number(options[f.key]); e.target.value=String(v);patch({[f.key]:v});}} /></label>)}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={options.galleryZoom??true} onChange={event=>patch({galleryZoom:event.target.checked})}/>
+        Nút + xem ảnh nét (máy tính và điện thoại)
+      </label>
       <label className="text-xs font-medium text-neutral-600">Tỷ lệ ảnh chi tiết<select className={inputClass+" mt-1"} value={options.imageRatio} onChange={e=>patch({imageRatio:e.target.value as ProductDetailOptions["imageRatio"]})}><option value="NATURAL">Giữ tỷ lệ gốc</option><option value="PORTRAIT">Dọc 4:5</option><option value="SQUARE">Vuông 1:1</option></select></label>
       <label className="text-xs font-medium text-neutral-600">Font thông tin<select className={inputClass+" mt-1"} value={options.informationFont??""} onChange={e=>patch({informationFont:(e.target.value||undefined) as DetailFont|undefined})}><option value="">Theo thiết lập hiện tại</option>{Object.keys(DETAIL_FONTS).map(font=><option key={font}>{font}</option>)}</select></label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.relatedEnabled} onChange={e=>patch({relatedEnabled:e.target.checked})}/> Hiện sản phẩm gợi ý</label></div>
-<div className="rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Điện thoại · cấu hình của mẫu đang chọn</h3><label className="block text-xs">Thư viện ảnh mobile<select className={inputClass+" mt-1"} value={options.mobileGallery||"AUTO"} onChange={e=>patch({mobileGallery:e.target.value as ProductDetailOptions["mobileGallery"]})}><option value="AUTO">Theo mẫu bố cục (RL vuốt ngang)</option><option value="SWIPE">Một ảnh lớn · vuốt ngang</option><option value="LEGACY">Bố cục ảnh cũ</option></select></label><div className="grid gap-3 md:grid-cols-2">{([ ["mobileFullBleed","Ảnh tràn viền mobile"],["galleryCounter","Hiện bộ đếm ảnh"],["galleryZoom","Bấm ảnh phóng to"],["mobileStickyCart","Nút thêm giỏ cố định mobile"],["relatedSwipe","Gợi ý vuốt ngang mobile"],["recentEnabled","Sản phẩm đã xem gần đây"],["productVideoEnabled","Video giới thiệu sản phẩm"] ] as const).map(([k,label])=><label className="flex gap-2 items-center text-sm" key={k}><input type="checkbox" checked={options[k]??(options.layout==="RL")} onChange={e=>patch({[k]:e.target.checked})}/>{label}</label>)}</div><p className="text-xs text-neutral-500">Gợi ý phối đồ chỉ hiển thị trong mẫu RL. Chọn sản phẩm phối ở màn sửa sản phẩm.</p></div>
+      </div>
+<div className="rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Điện thoại · cấu hình của mẫu đang chọn</h3><label className="block text-xs">Thư viện ảnh mobile<select className={inputClass+" mt-1"} value={options.mobileGallery||"AUTO"} onChange={e=>patch({mobileGallery:e.target.value as ProductDetailOptions["mobileGallery"]})}><option value="AUTO">Theo mẫu bố cục (RL vuốt ngang)</option><option value="SWIPE">Một ảnh lớn · vuốt ngang</option><option value="LEGACY">Bố cục ảnh cũ</option></select></label><div className="grid gap-3 md:grid-cols-2">{([ ["mobileFullBleed","Ảnh tràn viền mobile"],["galleryCounter","Hiện bộ đếm ảnh"],["mobileStickyCart","Nút thêm giỏ cố định mobile"],["productVideoEnabled","Video giới thiệu sản phẩm"] ] as const).map(([k,label])=><label className="flex gap-2 items-center text-sm" key={k}><input type="checkbox" checked={options[k]??(options.layout==="RL")} onChange={e=>patch({[k]:e.target.checked})}/>{label}</label>)}</div><p className="text-xs text-neutral-500">Gợi ý phối đồ chỉ hiển thị trong mẫu RL. Chọn sản phẩm phối ở màn sửa sản phẩm.</p></div>
       <section className="space-y-3 rounded-xl border p-4">
+        <label className="block text-sm font-medium">Cách hiển thị mô tả
+          <select className={inputClass+" mt-1"} value={options.descriptionMode??"INLINE"}
+            onChange={event=>patch({descriptionMode:event.target.value==="ACCORDION"?"ACCORDION":"INLINE"})}>
+            <option value="INLINE">Hiện nội dung như hiện tại</option>
+            <option value="ACCORDION">Đầu mục có biểu tượng · bấm để mở tại chỗ</option>
+          </select>
+        </label>
         <h3 className="font-semibold">Kiểu chữ nội dung chi tiết sản phẩm</h3>
         <p className="text-xs text-neutral-600">Áp dụng cho mọi sản phẩm dùng mẫu {PDP_PRESETS[options.layout]}.</p>
         <div className="grid gap-3 md:grid-cols-2">
@@ -151,6 +216,19 @@ export default function ProductDetailLayoutSettings({ value, onChange, disabled 
     <label className="block text-xs text-neutral-600">Hoặc nhập slug chính xác<input className={inputClass+" mt-1"} value={slug} onChange={e=>setSlug(e.target.value.trim())} placeholder="premium-suede-jacket-dark-brown"/></label>
     {slug?<fieldset key={slug} disabled={disabled} className="space-y-3"><label className="block text-xs font-medium">Bố cục riêng<select className={inputClass+" mt-1"} value={item.layout||""} onChange={e=>patchItem({layout:e.target.value?e.target.value as ProductDetailContent["layout"]:undefined})}><option value="">Theo cài đặt chung</option><option value="ZARA">Editorial / Zara</option><option value="CLASSIC">Classic</option>{(Object.keys(PDP_PRESETS) as Preset[]).filter(mode=>mode!=="ZARA"&&mode!=="CLASSIC"&&!options.disabledPresets?.includes(mode)).map(mode=><option key={mode} value={mode}>{PDP_PRESETS[mode]}</option>)}</select></label>
     <div className="grid gap-3 md:grid-cols-2">{([ ["videoUrl","URL video giới thiệu MP4 / WebM"]] as const).map(([key,label])=><label key={key} className="block text-xs font-medium">{label}<textarea rows={3} className="mt-1 w-full rounded-xl border p-3 text-sm" value={item[key]||""} onChange={e=>patchItem({[key]:e.target.value})}/></label>)}</div>
+    <section className="space-y-2 rounded-lg border p-3">
+      <h4 className="text-sm font-semibold">Chọn sản phẩm gợi ý ưu tiên</h4>
+      <p className="text-xs text-neutral-600">Các sản phẩm được chọn xuất hiện trước. Hệ thống bổ sung gợi ý tự động để đủ số lượng nếu còn sản phẩm phù hợp.</p>
+      <input aria-label="Tìm sản phẩm gợi ý" className={inputClass} placeholder="Tìm theo tên hoặc slug" value={relatedQuery} onChange={event=>setRelatedQuery(event.target.value)}/>
+      <select aria-label="Thêm sản phẩm gợi ý" className={inputClass} value="" onChange={event=>{if(event.target.value)patchItem({relatedSlugs:[...(item.relatedSlugs??[]),event.target.value].slice(0,36)});}}>
+        <option value="">Chọn sản phẩm đã xuất bản</option>
+        {rows.filter(row=>row.slug&&row.slug!==slug&&row.status==="PUBLISHED"&&row.marketVn!==false&&!(item.relatedSlugs??[]).includes(row.slug)&&`${row.titleVi||row.product?.name||""} ${row.slug}`.toLowerCase().includes(relatedQuery.trim().toLowerCase())).slice(0,100).map(row=><option key={row.slug} value={row.slug}>{row.titleVi||row.product?.name||row.slug}</option>)}
+      </select>
+      <ul className="space-y-1">{(item.relatedSlugs??[]).map(id=><li key={id} className="flex items-center justify-between gap-2 text-sm">
+        <span>{rows.find(row=>row.slug===id)?.titleVi||id}</span>
+        <button type="button" className="underline" onClick={()=>patchItem({relatedSlugs:item.relatedSlugs?.filter(value=>value!==id)})}>Bỏ chọn</button>
+      </li>)}</ul>
+    </section>
     <label className="block text-xs font-medium">Bảng thông số (cm) — mỗi dòng một vị trí, phân cột bằng dấu | hoặc dán từ Excel<textarea rows={5} className="mt-1 w-full rounded-xl border p-3 font-mono text-sm" placeholder={"Vị trí | S | M | L\nNgực | ... | ... | ...\nDài áo | ... | ... | ..."} value={item.measurements||""} onChange={e=>patchItem({measurements:e.target.value})}/></label>
     {item.measurements?.trim()&&!parseMeasurements(item.measurements)?<p className="text-xs text-red-600">Bảng cần hàng tiêu đề và ít nhất một hàng số đo, tất cả hàng cùng số cột.</p>:null}
     <button type="button" className="text-sm text-red-600" onClick={()=>{const next={...config.products};delete next[slug];onChange({...config,products:next});}}>Xóa cấu hình riêng của sản phẩm</button></fieldset>:null}</div>

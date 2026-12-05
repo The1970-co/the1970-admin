@@ -12,8 +12,12 @@ import {
   type WebsiteNavigationConfig,
   type WebsiteNavigationSettings,
 } from "@/lib/website-navigation-api";
+import CollectionLayoutEditor from "./CollectionLayoutEditor";
+import { collectionSlugFromLink, normalizeCollectionLayout, type CollectionLayout } from "@/lib/collection-layout";
 import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
+
+type CollectionSettings = WebsiteNavigationSettings & { collectionLayouts?: Record<string, CollectionLayout> };
 
 type EditLanguage = "VI" | "EN";
 
@@ -161,6 +165,8 @@ export default function WebsiteNavigationPageClient() {
     settings: DEFAULT_SETTINGS,
     items: [],
   });
+  const [collectionChanges, setCollectionChanges] = useState<Record<string, CollectionLayout>>({});
+  const [uploadingCollection, setUploadingCollection] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [editLanguage, setEditLanguage] = useState<EditLanguage>("VI");
   const labelKey = editLanguage === "EN" ? "labelEn" : "labelVi";
@@ -198,6 +204,16 @@ export default function WebsiteNavigationPageClient() {
     () => config.items.find((item) => item.id === selectedId) || null,
     [config.items, selectedId],
   );
+
+  const savedLayouts = (config.settings as CollectionSettings).collectionLayouts || {};
+  const layouts = { ...savedLayouts, ...collectionChanges };
+  const collectionOptions = new Map([["all", "Tất cả sản phẩm"], ["sale", "Giảm giá"]]);
+  for (const item of config.items) {
+    for (const link of [item, ...item.columns.flatMap(column => column.links)]) {
+      const slug = collectionSlugFromLink(link.link || "");
+      if (slug) collectionOptions.set(slug, link.labelVi || link.labelEn || slug);
+    }
+  }
 
   function setItems(items: WebsiteNavItem[]) {
     setConfig((old) => ({ ...old, items }));
@@ -394,10 +410,16 @@ export default function WebsiteNavigationPageClient() {
   async function menuConfigForSave(): Promise<WebsiteNavigationConfig> {
     const row = await getWebsiteNavigation("VN");
     const latest = row?.draftConfig || row?.publishedConfig;
+    const latestSettings = latest?.settings as CollectionSettings | undefined;
+    const settings: CollectionSettings = {
+      ...config.settings,
+      ...latestSettings,
+      collectionLayouts: { ...savedLayouts, ...latestSettings?.collectionLayouts, ...collectionChanges },
+    };
     return {
       ...config,
       version: Math.max(2, Number(config.version || 2)),
-      settings: { ...config.settings, ...(latest?.settings || {}) },
+      settings,
     };
   }
 
@@ -481,7 +503,7 @@ export default function WebsiteNavigationPageClient() {
           {canEdit ? (
             <button
               onClick={() => void save()}
-              disabled={saving}
+              disabled={saving || publishing || uploadingCollection}
               className="rounded-xl border border-neutral-300 bg-white px-4 py-2.5 text-sm font-semibold"
             >
               {saving ? "Đang lưu..." : "Lưu nháp"}
@@ -491,7 +513,7 @@ export default function WebsiteNavigationPageClient() {
           {canPublish ? (
             <button
               onClick={() => void publish()}
-              disabled={saving || publishing}
+              disabled={saving || publishing || uploadingCollection}
               className="rounded-xl bg-black px-4 py-2.5 text-sm font-semibold text-white"
             >
               {publishing ? "Đang xuất bản..." : "Xuất bản"}
@@ -553,6 +575,21 @@ export default function WebsiteNavigationPageClient() {
         </aside>
 
         <main className="min-h-0 overflow-y-auto p-6">
+          <div className="mx-auto mb-6 max-w-6xl">
+              <CollectionLayoutEditor
+                options={Array.from(collectionOptions, ([slug, label]) => ({ slug, label }))}
+                layouts={layouts}
+                onChange={(slug, patch) => setCollectionChanges(old => ({
+                  ...old,
+                  [slug]: normalizeCollectionLayout({ ...(old[slug] || savedLayouts[slug]), ...patch }),
+                }))}
+                canEdit={canEdit}
+                canUpload={canUpload}
+                busy={saving || publishing || uploadingCollection}
+                onUploading={setUploadingCollection}
+              />
+
+          </div>
           {!selected ? (
             <div className="rounded-2xl border border-dashed border-neutral-300 bg-white p-10 text-center text-sm text-neutral-500">
               Chọn một menu bên trái hoặc tạo menu mới.

@@ -218,12 +218,17 @@ export default function WebsiteSettingsPageClient() {
       // Settings and menu are edited in separate screens. Keep the latest menu draft.
       const latestRow = await getWebsiteNavigation("VN");
       const latestNavigation = (latestRow?.draftConfig || latestRow?.publishedConfig || navigation) as WebsiteNavigationConfig;
+      const latestSettings = latestNavigation.settings as WebsiteNavigationSettings & { collectionLayouts?: unknown };
+      const nextNavigationSettings = {
+        ...latestSettings,
+        ...navSettings,
+        collectionLayouts: latestSettings.collectionLayouts,
+      };
       const nextNavigation: WebsiteNavigationConfig = {
         ...latestNavigation,
         version: Math.max(2, Number(latestNavigation.version || 2)),
         settings: {
-          ...latestNavigation.settings,
-          ...navSettings,
+          ...nextNavigationSettings,
           heroPanel: normalizeHeroPanel(navSettings.heroPanel),
           siteBackgroundColor: colorInput.toUpperCase(),
           menuFontSize: clamp(
