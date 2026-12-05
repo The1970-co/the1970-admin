@@ -9,7 +9,7 @@ import {
 import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import ProductDetailLayoutSettings from "./ProductDetailLayoutSettings";
-import type { ProductDetailConfig } from "@/lib/product-detail-layout";
+import type { ProductDetailConfig } from "@/lib/product-detail-presets";
 type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain"; videoGroupWidth?: number; videoAlign?: "left" | "center" | "right"; videoSizing?: "natural" | "equal"; videoBackground?: "theme" | "transparent" | "custom"; videoBackgroundColor?: string; videoSoundDefault?: boolean; videoSoundControl?: boolean; videoAudioIndex?: number; videoVolume?: number; videoShowMute?: boolean; videoShowPause?: boolean; videoSoundOnce?: boolean; videoPauseOffscreen?: boolean; videoClickReplay?: boolean };
 type HeroVideoItem = HomepageItem & HeroVideoFields;
 function heroVideoConfig(item: HomepageItem) {

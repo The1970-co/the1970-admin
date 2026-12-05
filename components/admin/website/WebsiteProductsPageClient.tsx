@@ -59,6 +59,8 @@ type WebsiteRow = {
   sortOrder?: number;
   websiteCategorySlugs?: string[];
   titleVi?: string;
+  titleEn?: string|null;
+  marketInternational?: boolean;
   shortDescriptionVi?: string | null;
   descriptionVi?: string | null;
   coverImageUrl?: string | null;
@@ -81,6 +83,8 @@ type FormState = {
   slugManual: boolean;
   slugLocked: boolean;
   titleVi: string;
+  titleEn: string;
+  marketInternational: boolean;
   slug: string;
   shortDescriptionVi: string;
   descriptionVi: string;
@@ -105,6 +109,8 @@ const emptyForm = (): FormState => ({
   slugManual: false,
   slugLocked: false,
   titleVi: "",
+  titleEn: "",
+  marketInternational: false,
   slug: "",
   shortDescriptionVi: "",
   descriptionVi: "",
@@ -406,6 +412,8 @@ export default function WebsiteProductsPageClient() {
       colorKey: row.colorKey || "",
       slugManual: !!row.slug,
       slugLocked: !!row.slug && (!!row.publishedAt || row.status === "PUBLISHED"),
+      titleEn: row.titleEn||"",
+      marketInternational: row.marketInternational===true,
       titleVi: row.titleVi || websiteTitleFromMaster(row.product?.name || ""),
       slug: row.slug || "",
       shortDescriptionVi: row.shortDescriptionVi || "",
@@ -434,6 +442,7 @@ export default function WebsiteProductsPageClient() {
     setForm((old) => {
       const changed = old.productId !== p.id;
       const next = { ...old, productId: p.id, master: p,
+        titleEn: changed ? "" : old.titleEn,
         titleVi: changed ? title : old.titleVi || title,
         colorKey: changed ? (colors.length === 1 ? colors[0].key : "") : old.colorKey,
         slugManual: changed ? false : old.slugManual,
@@ -544,11 +553,12 @@ export default function WebsiteProductsPageClient() {
       status: form.status,
       launchDate: form.launchDate || null,
       marketVn: true,
-      marketInternational: false,
+      marketInternational: form.marketInternational,
       featured: form.featured,
       sortOrder: Number(form.sortOrder || 0),
       websiteCategorySlugs: form.websiteCategorySlugs,
       titleVi: form.titleVi.trim(),
+      titleEn: form.titleEn.trim(),
       shortDescriptionVi: form.shortDescriptionVi.trim() || undefined,
       descriptionVi: form.descriptionVi.trim() || undefined,
       coverImageUrl: form.coverImageUrl || undefined,
@@ -1088,6 +1098,11 @@ export default function WebsiteProductsPageClient() {
                       />
                     </label>
 
+                    <label className="text-sm">Tên sản phẩm tiếng Anh
+                      <input className="h-12 w-full rounded-xl border border-zinc-200 px-4" value={form.titleEn} onChange={e=>setField("titleEn",e.target.value)} placeholder="Để trống để dùng bản dịch theo từ điển"/>
+                    </label>
+                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.marketInternational} onChange={e=>setField("marketInternational",e.target.checked)}/>Cho bán ở thị trường quốc tế</label>
+
                     <label>
                       <div className="mb-1.5 text-sm font-medium text-zinc-700">Đường dẫn</div>
                       <div className="flex h-12 overflow-hidden rounded-xl border border-zinc-200">
@@ -1154,28 +1169,7 @@ export default function WebsiteProductsPageClient() {
                       </div> : null}
                     </div>
 
-                    <label>
-                      <div className="mb-1.5 text-sm font-medium text-zinc-700">Mô tả ngắn</div>
-                      <textarea
-                        value={form.shortDescriptionVi}
-                        onChange={(e) => setField("shortDescriptionVi", e.target.value)}
-                        rows={3}
-                        placeholder="1–2 câu giới thiệu ngắn..."
-                        className="w-full rounded-xl border border-zinc-200 px-4 py-3 text-sm outline-none focus:border-zinc-500"
-                      />
-                    </label>
-
-                    <label>
-                      <div className="mb-1.5 text-sm font-medium text-zinc-700">Mô tả chi tiết</div>
-                      <textarea
-                        value={form.descriptionVi}
-                        onChange={(e) => setField("descriptionVi", e.target.value)}
-                        rows={8}
-                        placeholder="Giới thiệu sản phẩm..."
-                        className="w-full rounded-xl border border-zinc-200 px-4 py-3 text-sm outline-none focus:border-zinc-500"
-                      />
-                    </label>
-                    <WebsiteProductDetailEditor key={form.id || form.productId || "new"} value={form.detailInfo || {}} onChange={value=>setField("detailInfo",value)} variantSizes={displayedVariants(form.master, form.colorKey).map(v=>v.size || "")} disabled={saving || uploading} />
+                    <WebsiteProductDetailEditor legacyIntroduction={form.descriptionVi || form.shortDescriptionVi} productSlug={form.slug} key={form.id || form.productId || "new"} value={form.detailInfo || {}} onChange={value=>setField("detailInfo",value)} variantSizes={displayedVariants(form.master, form.colorKey).map(v=>v.size || "")} disabled={saving || uploading} />
                   </div>
                 </section>
               </div>
