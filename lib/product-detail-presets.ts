@@ -29,6 +29,18 @@ export type ProductDetailBottom = {
   mediaUrl: string;
   mediaAlt: string;
   contactUrl: string;
+  footerBackgroundUrl: string;
+  footerTextColor: string;
+  footerFont: string;
+  footerBackgroundX: number;
+  footerBackgroundY: number;
+  mediaPositionX: number;
+  mediaPositionY: number;
+  mediaHeight: number;
+  footerFontSize: number;
+  footerTitleSize: number;
+
+  newsletterEnabled: boolean;
   footerColumns: { titleVi:string; titleEn:string; links:string }[];
   socialLinks: string;
   legalLinks: string;
@@ -40,7 +52,7 @@ export const DEFAULT_PRODUCT_BOTTOM: ProductDetailBottom = {relatedEnabled:true,
   {titleVi:"Hỗ trợ khách hàng",titleEn:"Customer care",links:"Tài khoản | My account | /account\nLịch sử đơn hàng | Order history | /account/orders\nGiao hàng & đổi trả | Shipping & returns | #pdp-shipping"},
   {titleVi:"THE 1970",titleEn:"THE 1970",links:"Trang chủ | Home | /\nBộ sưu tập | Collections | /collections/all"},
   {titleVi:"Khám phá",titleEn:"Discover",links:"Tất cả sản phẩm | Shop all | /collections/all"}
-],socialLinks:"",legalLinks:"",copyright:"© THE 1970",footerNoteVi:"Trang phục nam The 1970",footerNoteEn:"The 1970 menswear"};
+],footerBackgroundUrl:"",footerTextColor:"#202020",footerFont:"Arial, sans-serif",footerBackgroundX:50,footerBackgroundY:50,mediaPositionX:50,mediaPositionY:50,mediaHeight:0,footerFontSize:13,footerTitleSize:12,newsletterEnabled:true,socialLinks:"",legalLinks:"",copyright:"© THE 1970",footerNoteVi:"Trang phục nam The 1970",footerNoteEn:"The 1970 menswear"};
 export type ProductDetailConfig = Omit<BaseConfig,"options"|"products"> & {
   options: ProductDetailOptions;
   products: Record<string,ProductDetailContent>;
@@ -69,12 +81,23 @@ export function normalizeProductBottom(value:unknown,legacy:Record<string,unknow
     mediaUrl:safeUrl(row.mediaUrl),
     mediaAlt:typeof row.mediaAlt==="string"?row.mediaAlt.trim().slice(0,180):"",
     contactUrl:safeUrl(row.contactUrl),
+    footerBackgroundUrl:safeUrl(row.footerBackgroundUrl),
+    footerTextColor:typeof row.footerTextColor==="string" && /^#[0-9a-f]{6}$/i.test(row.footerTextColor)?row.footerTextColor:"#202020",
+    footerFont:FOOTER_FONTS.includes(String(row.footerFont))?String(row.footerFont):FOOTER_FONTS[0],
+    footerBackgroundX:count(row.footerBackgroundX,50,0,100),
+    footerBackgroundY:count(row.footerBackgroundY,50,0,100),
+    mediaPositionX:count(row.mediaPositionX,50,0,100),
+    mediaPositionY:count(row.mediaPositionY,50,0,100),
+    mediaHeight:count(row.mediaHeight,0,0,1200),
+    footerFontSize:count(row.footerFontSize,13,8,32),
+    footerTitleSize:count(row.footerTitleSize,12,8,32),
+    newsletterEnabled:row.newsletterEnabled!==false,
     footerColumns:Array.isArray(row.footerColumns)?row.footerColumns.slice(0,3).map(value=>{
       const item=record(value);
-      return {titleVi:String(item.titleVi??"").slice(0,100),titleEn:String(item.titleEn??"").slice(0,100),links:String(item.links??"").slice(0,10000)};
+      return {titleVi:String(item.titleVi??"").slice(0,100),titleEn:String(item.titleEn??"").slice(0,100),links:normalizeFooterText(item.links)};
     }):DEFAULT_PRODUCT_BOTTOM.footerColumns,
-    socialLinks:String(row.socialLinks??"").slice(0,5000),
-    legalLinks:String(row.legalLinks??"").slice(0,5000),
+    socialLinks:normalizeFooterText(row.socialLinks),
+    legalLinks:normalizeFooterText(row.legalLinks),
     copyright:String(row.copyright??DEFAULT_PRODUCT_BOTTOM.copyright).slice(0,200),
     footerNoteVi:String(row.footerNoteVi??DEFAULT_PRODUCT_BOTTOM.footerNoteVi).slice(0,1000),
     footerNoteEn:String(row.footerNoteEn??DEFAULT_PRODUCT_BOTTOM.footerNoteEn).slice(0,1000),
@@ -120,11 +143,21 @@ export function normalizeDetailConfig(value: unknown): ProductDetailConfig {
 }
 
 
-export function footerLinks(text:string) {
-  return text.split(/\r?\n/).map(line=>{
-    const [vi,en,...parts]=line.split("|").map(value=>value.trim());
-    const raw=parts.join("|");
-    const href=raw==="#pdp-shipping"?raw:safeUrl(raw);
-    return {vi,en,href};
-  }).filter(link=>link.vi && link.href);
+export const FOOTER_FONTS = ["Arial, sans-serif", "Georgia, serif", '"Times New Roman", serif', "Verdana, sans-serif"];
+export const FOOTER_ICONS = ["", "•", "→", "›", "✓", "✦", "☎", "✉", "◎"];
+export type FooterRow = {vi:string;en:string;href:string;icon:string};
+export function footerRows(text:string):FooterRow[] {
+  if(text.trim().startsWith("[")) {
+    try {const rows:unknown=JSON.parse(text);if(Array.isArray(rows))return rows.map(value=>{const r=record(value);return {vi:String(r.vi??""),en:String(r.en??""),href:String(r.href??""),icon:FOOTER_ICONS.includes(String(r.icon))?String(r.icon):""};});}catch{}
+  }
+  return text.split(/\r?\n/).filter(line=>line.trim()).map(line=>{const [vi,en="",...parts]=line.split("|").map(v=>v.trim());return {vi,en,href:parts.join("|"),icon:""};});
+}
+export function footerLinks(text:string):FooterRow[] {
+  return footerRows(text).filter(r=>r.vi.trim()||r.en.trim()).map(r=>({...r,vi:r.vi||r.en,href:r.href==="#pdp-shipping"?r.href:safeUrl(r.href)}));
+}
+
+function normalizeFooterText(value:unknown):string {
+ const text=typeof value==="string"?value:"";
+ if(!text.trim().startsWith("["))return text.slice(0,10000);
+ return JSON.stringify(footerRows(text).slice(0,100).map(row=>({...row,vi:row.vi.slice(0,160),en:row.en.slice(0,160),href:row.href.slice(0,1000)})));
 }
