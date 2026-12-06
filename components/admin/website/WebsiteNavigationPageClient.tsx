@@ -8,10 +8,13 @@ import {
   type WebsiteNavColumn,
   type WebsiteNavItem,
   type WebsiteNavLink,
-  type WebsiteNavPromo,
+  type WebsiteNavPromo as BaseWebsiteNavPromo,
   type WebsiteNavigationConfig,
   type WebsiteNavigationSettings,
 } from "@/lib/website-navigation-api";
+import MenuPromoEditor, { type MenuPromo } from "./MenuPromoEditor";
+import { uploadHomepageVideo } from "@/lib/website-homepage-api";
+type WebsiteNavPromo = BaseWebsiteNavPromo & MenuPromo;
 import CollectionLayoutEditor from "./CollectionLayoutEditor";
 import { collectionSlugFromLink, normalizeCollectionLayout, type CollectionLayout } from "@/lib/collection-layout";
 import { uploadWebsiteImage } from "@/lib/website-products-api";
@@ -76,6 +79,7 @@ function blankPromo(): WebsiteNavPromo {
     titleVi: "",
     titleEn: "",
     link: "/collections/all",
+    ratio: "3/4", placement: "bottom",
   };
 }
 
@@ -146,7 +150,7 @@ function normalizeConfig(row: any): WebsiteNavigationConfig {
                     : [],
                 }))
               : [],
-            promos: promos.slice(0, 2),
+            promos: promos.map((promo: any) => ({ ...promo, id: promo.id || uid("promo") })),
           } as WebsiteNavItem;
         })
       : [],
@@ -360,51 +364,37 @@ export default function WebsiteNavigationPageClient() {
     });
   }
 
-  function ensureTwoPromos() {
-    if (!selected) return;
-
-    const promos = [...selected.promos];
-    while (promos.length < 2) promos.push(blankPromo());
-
-    patchItem(selected.id, {
-      promos: promos.slice(0, 2),
-    });
+  function addPromo() {
+    if (!selected || !canEdit) return;
+    patchItem(selected.id, { promos: [...selected.promos, blankPromo()] });
   }
-
-  function patchPromo(
-    promoId: string,
-    patch: Partial<WebsiteNavPromo>,
-  ) {
-    if (!selected) return;
-
-    patchItem(selected.id, {
-      promos: selected.promos.map((promo) =>
-        promo.id === promoId ? { ...promo, ...patch } : promo,
-      ),
-    });
+  function patchPromo(promoId: string, patch: Partial<MenuPromo>, menuId = selected?.id) {
+    if (!menuId || !canEdit) return;
+    setConfig(old => ({...old, items: old.items.map(item => item.id === menuId ? {...item, promos: item.promos.map(promo => promo.id === promoId ? {...promo,...patch} : promo)} : item)}));
   }
-
-  async function uploadPromo(
-    promoId: string,
-    file: File | undefined,
-  ) {
-    if (!file || !selected || !canUpload) return;
-
+  function removePromo(id: string) {
+    if (!selected || !canEdit || !canDelete) return;
+    patchItem(selected.id,{promos:selected.promos.filter(p => p.id !== id)});
+  }
+  function movePromo(id:string, dir:-1|1) {
+    if (!selected || !canEdit) return;
+    const promos=[...selected.promos],i=promos.findIndex(p=>p.id===id),j=i+dir;
+    if(i<0||j<0||j>=promos.length)return;
+    [promos[i],promos[j]]=[promos[j],promos[i]];patchItem(selected.id,{promos});
+  }
+  async function uploadPromo(promoId: string, file: File | undefined) {
+    if (!file || !selected || !canUpload || !canEdit || uploadingPromoId) return;
+    const menuId=selected.id;
+    const promo=selected.promos.find(p=>p.id===promoId) as MenuPromo|undefined;
+    if(!promo)return;
     try {
-      setUploadingPromoId(promoId);
-      setError("");
-      const url = await uploadWebsiteImage(file);
-      patchPromo(promoId, {
-        imageUrl: url,
-        enabled: true,
-      });
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Upload ảnh promo thất bại.",
-      );
-    } finally {
-      setUploadingPromoId("");
-    }
+      setUploadingPromoId(promoId); setError("");
+      const gif=file.type === "image/gif" || /\.gif$/i.test(file.name);
+      const video=promo.mediaType === "video";
+      const url=await (video || gif || promo.mediaType === "gif" ? uploadHomepageVideo(file) : uploadWebsiteImage(file));
+      patchPromo(promoId, video ? {videoUrl:url,mediaType:"video",enabled:true} : {imageUrl:url,mediaType:gif?"gif":"image",enabled:true},menuId);
+    } catch(e) {setError(e instanceof Error?e.message:"Upload media promo thất bại.");}
+    finally{setUploadingPromoId("");}
   }
 
   async function menuConfigForSave(): Promise<WebsiteNavigationConfig> {
@@ -482,7 +472,7 @@ export default function WebsiteNavigationPageClient() {
             Menu website
           </h1>
           <p className="mt-1 text-sm text-neutral-500">
-            Menu global trên toàn website. Mega menu hỗ trợ 2 ảnh promo như Taylor Stitch.
+            Menu global trên toàn website. Mega menu hỗ trợ nhiều promo ảnh, GIF và video.
           </p>
         </div>
 
@@ -503,7 +493,7 @@ export default function WebsiteNavigationPageClient() {
           {canEdit ? (
             <button
               onClick={() => void save()}
-              disabled={saving || publishing || uploadingCollection}
+              disabled={saving || publishing || uploadingCollection || Boolean(uploadingPromoId)}
               className="rounded-xl border border-neutral-300 bg-white px-4 py-2.5 text-sm font-semibold"
             >
               {saving ? "Đang lưu..." : "Lưu nháp"}
@@ -513,7 +503,7 @@ export default function WebsiteNavigationPageClient() {
           {canPublish ? (
             <button
               onClick={() => void publish()}
-              disabled={saving || publishing || uploadingCollection}
+              disabled={saving || publishing || uploadingCollection || Boolean(uploadingPromoId)}
               className="rounded-xl bg-black px-4 py-2.5 text-sm font-semibold text-white"
             >
               {publishing ? "Đang xuất bản..." : "Xuất bản"}
@@ -585,7 +575,7 @@ export default function WebsiteNavigationPageClient() {
                 }))}
                 canEdit={canEdit}
                 canUpload={canUpload}
-                busy={saving || publishing || uploadingCollection}
+                busy={saving || publishing || uploadingCollection || Boolean(uploadingPromoId)}
                 onUploading={setUploadingCollection}
               />
 
@@ -858,144 +848,7 @@ export default function WebsiteNavigationPageClient() {
                     </div>
               </section>
 
-              {selected.type === "MEGA" ? (
-                <section className="rounded-2xl border border-neutral-200 bg-white p-5">
-                    <div className="mb-4 flex items-center justify-between">
-                      <div>
-                        <h2 className="text-lg font-semibold">
-                          2 ảnh promo
-                        </h2>
-                        <p className="text-sm text-neutral-500">
-                          Giống Taylor Stitch: 2 ảnh nổi bật nằm bên phải mega menu.
-                        </p>
-                      </div>
-
-                      {canEdit &&
-                      selected.promos.length < 2 ? (
-                        <button
-                          onClick={ensureTwoPromos}
-                          className="rounded-lg border px-3 py-2 text-xs font-semibold"
-                        >
-                          Tạo đủ 2 ảnh
-                        </button>
-                      ) : null}
-                    </div>
-
-                    <div className="grid gap-5 lg:grid-cols-2">
-                      {[0, 1].map((slot) => {
-                        const promo =
-                          selected.promos[slot] || null;
-
-                        return (
-                          <div
-                            key={promo?.id || `slot-${slot}`}
-                            className="rounded-xl border border-neutral-200 p-4"
-                          >
-                            <div className="mb-3 text-sm font-semibold">
-                              Ảnh promo {slot + 1}
-                            </div>
-
-                            {!promo ? (
-                              <button
-                                disabled={!canEdit}
-                                onClick={ensureTwoPromos}
-                                className="w-full rounded-xl border border-dashed p-8 text-sm text-neutral-500 disabled:opacity-50"
-                              >
-                                + Tạo ô ảnh
-                              </button>
-                            ) : (
-                              <div className="space-y-3">
-                                <label className="flex items-center gap-2 text-sm">
-                                  <input
-                                    type="checkbox"
-                                    checked={promo.enabled}
-                                    disabled={!canEdit}
-                                    onChange={(e) =>
-                                      patchPromo(promo.id, {
-                                        enabled:
-                                          e.target.checked,
-                                      })
-                                    }
-                                  />
-                                  Hiển thị ảnh này
-                                </label>
-
-                                <div className="aspect-[4/3] overflow-hidden rounded-xl bg-neutral-100">
-                                  {promo.imageUrl ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                      src={promo.imageUrl}
-                                      alt=""
-                                      className="h-full w-full object-cover"
-                                    />
-                                  ) : (
-                                    <div className="flex h-full items-center justify-center text-xs text-neutral-400">
-                                      Chưa có ảnh
-                                    </div>
-                                  )}
-                                </div>
-
-                                {canUpload ? (
-                                  <label className="block cursor-pointer rounded-xl border border-neutral-300 px-3 py-2.5 text-center text-sm font-medium">
-                                    {uploadingPromoId ===
-                                    promo.id
-                                      ? "Đang upload..."
-                                      : "Chọn ảnh"}
-                                    <input
-                                      type="file"
-                                      accept="image/*"
-                                      className="hidden"
-                                      disabled={
-                                        uploadingPromoId ===
-                                        promo.id
-                                      }
-                                      onChange={(e) =>
-                                        void uploadPromo(
-                                          promo.id,
-                                          e.target.files?.[0],
-                                        )
-                                      }
-                                    />
-                                  </label>
-                                ) : null}
-
-                                <input
-                                  value={promo[titleKey] || ""}
-                                  disabled={!canEdit}
-                                  onChange={(e) =>
-                                    patchPromo(promo.id, {
-                                      [titleKey]: e.target.value,
-                                    })
-                                  }
-                                  placeholder={editLanguage === "EN" ? "Tiêu đề dưới ảnh (EN)" : "Tiêu đề dưới ảnh (VI)"}
-                                  aria-label={editLanguage === "EN" ? "Tiêu đề ảnh tiếng Anh" : "Tiêu đề ảnh tiếng Việt"}
-                                  className="w-full rounded-xl border px-3 py-2.5 text-sm"
-                                />
-
-                                <label className="block text-sm">
-                                  <span className="mb-1 block font-medium">
-                                    Link khi khách bấm vào ảnh
-                                  </span>
-                                  <input
-                                    value={promo.link}
-                                    disabled={!canEdit}
-                                    onChange={(e) =>
-                                      patchPromo(promo.id, {
-                                        link: e.target.value,
-                                      })
-                                    }
-                                    placeholder="/products/... hoặc /collections/..."
-                                    className="w-full rounded-xl border px-3 py-2.5 text-sm"
-                                  />
-                                </label>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                </section>
-              ) : null}
+              {selected.type === "MEGA" ? <MenuPromoEditor key={selected.id} promos={selected.promos} language={editLanguage} canEdit={canEdit && !saving && !publishing && !uploadingPromoId} canDelete={canDelete} canUpload={canUpload} uploading={uploadingPromoId} onAdd={addPromo} onPatch={patchPromo} onRemove={removePromo} onMove={movePromo} onUpload={(id,file)=>void uploadPromo(id,file)} /> : null}
             </div>
           )}
         </main>

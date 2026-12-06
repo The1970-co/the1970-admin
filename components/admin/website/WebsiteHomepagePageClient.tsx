@@ -8,6 +8,7 @@ import {
 } from "@/lib/website-homepage-api";
 import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
+import "./homepage-editor-compact.css";
 import ProductDetailLayoutSettings from "./ProductDetailLayoutSettings";
 import type { ProductDetailConfig } from "@/lib/product-detail-presets";
 type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain"; videoGroupWidth?: number; videoAlign?: "left" | "center" | "right"; videoSizing?: "natural" | "equal"; videoBackground?: "theme" | "transparent" | "custom"; videoBackgroundColor?: string; videoSoundDefault?: boolean; videoSoundControl?: boolean; videoAudioIndex?: number; videoVolume?: number; videoShowMute?: boolean; videoShowPause?: boolean; videoSoundOnce?: boolean; videoPauseOffscreen?: boolean; videoClickReplay?: boolean };
@@ -255,7 +256,7 @@ export default function WebsiteHomepagePageClient(){
     if(!confirm("Xóa block này?"))return;
     const next=config.blocks.filter(b=>b.id!==id);setBlocks(next);if(selectedId===id)setSelectedId(next[0]?.id||"");
   }
-  function addItem(blockId:string){const b=config.blocks.find(x=>x.id===blockId);if(b)patchBlock(blockId,{items:[...b.items,blankItem()]});}
+  function addItem(blockId:string){const b=config.blocks.find(x=>x.id===blockId);if(b){const item=blankItem();patchBlock(blockId,{items:[...b.items,item]});setSelectedItemId(item.id);}}
   function removeItem(blockId:string,itemId:string){const b=config.blocks.find(x=>x.id===blockId);if(b)patchBlock(blockId,{items:b.items.filter(i=>i.id!==itemId)});}
   function moveItem(blockId:string,itemId:string,dir:-1|1){
     const b=config.blocks.find(x=>x.id===blockId);if(!b)return;
@@ -264,7 +265,7 @@ export default function WebsiteHomepagePageClient(){
   }
 
   async function upload(blockId:string,item:HomepageItem,files:FileList|null){
-    if(!files?.length)return;
+    if(!canEdit||!canUpload||!files?.length)return;
     try{
       setSaving(true);setError("");
       const images:HomepageImage[]=[];
@@ -329,7 +330,7 @@ export default function WebsiteHomepagePageClient(){
 
   if(loading)return <div className="p-8 text-sm text-neutral-500">Đang tải...</div>;
 
-  return <div className="min-h-screen bg-neutral-100">
+  return <div className="homepage-editor min-h-screen bg-neutral-100">
     {notice?(
       <div className="fixed right-6 top-6 z-[100] w-[340px] max-w-[calc(100vw-32px)] rounded-2xl border border-neutral-200 bg-white p-4 shadow-[0_18px_55px_rgba(0,0,0,.16)]">
         <div className="flex items-start gap-3">
@@ -428,7 +429,7 @@ export default function WebsiteHomepagePageClient(){
     {error?<div className="m-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>:null}
 
     {detailSettingsOpen?<div className="p-6"><ProductDetailLayoutSettings value={config.productDetailConfig} disabled={!canEdit||saving||publishing} onChange={value=>setConfig(old=>({...old,productDetailConfig:value}))}/></div>:null}
-    <div hidden={detailSettingsOpen} className="grid min-h-[calc(100vh-78px)] grid-cols-[330px_minmax(0,1fr)]" style={detailSettingsOpen?{display:"none"}:undefined}>
+    <div hidden={detailSettingsOpen} className="grid min-h-[calc(100vh-78px)] grid-cols-[250px_minmax(0,1fr)]" style={detailSettingsOpen?{display:"none"}:undefined}>
       <aside className="border-r bg-white p-4">
         <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-400">Các block</div>
         <div className="space-y-2">
@@ -453,10 +454,10 @@ export default function WebsiteHomepagePageClient(){
         </div> : null}
       </aside>
 
-      <main className="p-6">
+      <main className="homepage-editor-main p-3">
         {!selected?<div className="rounded-2xl border border-dashed bg-white p-10 text-center text-sm text-neutral-500">Chọn một block để sửa.</div>:
-        <div className="space-y-5">
-          <section id={`homepage-block-${selected.id}`} className="scroll-mt-28 rounded-2xl border bg-white p-5">
+        <div key={selected.id} className="space-y-2">
+          <section id={`homepage-block-${selected.id}`} className="scroll-mt-28 rounded-xl border bg-white p-3"><fieldset disabled={!canEdit||saving||publishing} className="min-w-0">
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Tên block trong admin" value={selected.titleVi} onChange={v=>patchBlock(selected.id,{titleVi:v})}/>
               <label><div className="mb-1 text-xs font-semibold text-neutral-500">Loại block</div>
@@ -467,16 +468,13 @@ export default function WebsiteHomepagePageClient(){
             </div>
             <label className="mt-4 flex items-center justify-between rounded-xl bg-neutral-50 p-4">
               <div><div className="text-sm font-semibold">Hiển thị block</div><div className="text-xs text-neutral-500">Tắt là block biến mất sau khi xuất bản.</div></div>
-              <input disabled={!canEdit} type="checkbox" checked={selected.enabled} onChange={e=>patchBlock(selected.id,{enabled:e.target.checked})} className="h-5 w-5"/>
+              <input disabled={!canEdit} type="checkbox" checked={selected.enabled} onChange={e=>patchBlock(selected.id,{enabled:e.target.checked})} className="h-4 w-4"/>
             </label>
 
-            <div className="mt-4 rounded-xl border bg-neutral-50 p-4">
-              <div className="mb-4">
-                <div className="text-sm font-semibold">Style & khoảng cách của block</div>
-                <div className="mt-1 text-xs text-neutral-500">
-                  Điều chỉnh đủ 4 phía, bo góc, nền, viền, shadow và hiệu ứng mà không cần sửa CSS.
-                </div>
-              </div>
+            <BlockHeadingEditor settings={selected.settings||{}} disabled={!canEdit||saving||publishing} onChange={heading=>patchBlock(selected.id,{settings:{...selected.settings,heading}})}/>
+            <details className="mt-2 rounded-xl border bg-neutral-50 p-3">
+              <summary className="cursor-pointer font-semibold">Style & khoảng cách của block</summary>
+              <div className="mt-3">
 
               <div className="grid gap-4 md:grid-cols-4">
                 <Field label="Margin trên (px)" value={String(selected.settings?.marginTopPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,marginTopPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
@@ -531,11 +529,12 @@ export default function WebsiteHomepagePageClient(){
                   </select>
                 </label>
               </div>
-            </div>
+              </div>
+            </details>
 
-            {selected.type==="FULL_BLEED_HERO"?<div className="mt-4 rounded-xl border p-4">
-              <div className="mb-3 text-sm font-semibold">Cài đặt Hero tràn viền</div>
-              <div className="grid gap-4 md:grid-cols-3">
+            {selected.type==="FULL_BLEED_HERO"?<details className="mt-2 rounded-xl border p-3">
+              <summary className="cursor-pointer font-semibold">Cài đặt Hero tràn viền</summary>
+              <div className="mt-3 grid gap-4 md:grid-cols-3">
                 <Field
                   label="Chiều cao hero (vh)"
                   value={String(selected.settings?.heightVh ?? 82)}
@@ -569,36 +568,35 @@ export default function WebsiteHomepagePageClient(){
                   }})}
                 />
               </div>
-            </div>:null}
+            </details>:null}
 
-            {selected.type==="HERO_SPLIT"?<div className="mt-4 rounded-xl border p-4">
-              <div className="mb-3">
-                <div className="text-sm font-semibold">Bố cục Hero chia 2 cột</div>
-                <div className="mt-1 text-xs text-neutral-500">Chỉnh tỷ lệ cột và khoảng cách riêng của 4 thẻ bên phải.</div>
-              </div>
-              <div className="grid gap-4 md:grid-cols-4">
+            {selected.type==="HERO_SPLIT"?<details className="mt-2 rounded-xl border p-3">
+              <summary className="cursor-pointer font-semibold">Bố cục Hero chia 2 cột</summary>
+              <div className="mt-3 grid gap-4 md:grid-cols-4">
                 <Field label="Cột trái (%)" value={String(selected.settings?.leftColumnPct ?? 57)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,leftColumnPct:Math.max(35,Math.min(75,Number(v||57)))}})}/>
                 <Field label="Gap 2 cột (px)" value={String(selected.settings?.columnGapPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,columnGapPx:Math.max(0,Math.min(120,Number(v||0)))}})}/>
                 <Field label="Gap 4 thẻ (px)" value={String(selected.settings?.cardGapPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,cardGapPx:Math.max(0,Math.min(80,Number(v||0)))}})}/>
                 <Field label="Intro phải cao (%)" value={String(selected.settings?.introHeightPct ?? 22)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,introHeightPct:Math.max(10,Math.min(55,Number(v||22)))}})}/>
               </div>
-            </div>:null}
+            </details>:null}
 
             {selected.type==="PRODUCT_GRID"?<div className="mt-4 grid gap-4 md:grid-cols-2">
               <Field label="Số sản phẩm" value={String(selected.settings?.limit||8)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,limit:Number(v||8)}})}/>
               <label className="flex items-center gap-3 rounded-xl border p-3"><input disabled={!canEdit} type="checkbox" checked={selected.settings?.onlyFeatured===true} onChange={e=>patchBlock(selected.id,{settings:{...selected.settings,onlyFeatured:e.target.checked}})}/><span className="text-sm">Chỉ sản phẩm nổi bật</span></label>
             </div>:null}
-          </section>
+          </fieldset></section>
 
           {selected.type!=="PRODUCT_GRID"?<>
+            <div className="flex items-center justify-between px-1 pt-2"><strong>Danh sách thẻ · {selected.items.length}</strong><span className="text-neutral-500">Chọn một thẻ để chỉnh sửa</span></div>
             {selected.items.map((item,index)=><section
               id={`homepage-item-${item.id}`}
               key={item.id}
-              onClick={()=>setSelectedItemId(item.id)}
-              className={`scroll-mt-28 rounded-2xl border bg-white p-5 transition ${selectedItemId===item.id?"border-black ring-2 ring-black/10":"border-neutral-200"}`}
+              className={`scroll-mt-28 rounded-xl border bg-white p-2 transition ${selectedItemId===item.id?"border-black ring-2 ring-black/10":"border-neutral-200"}`}
             >
-              <div className="mb-4 flex items-center justify-between">
-                <div><div className="text-sm font-semibold">Thẻ {index+1}</div><div className="text-xs text-neutral-400">{item.images.length} ảnh{(selected.type==="HERO_SPLIT"||selected.type==="FULL_BLEED_HERO")&&item.images.length>1?` · ${slidePlaybackOf(item)==="AUTO"?"Tự động":slidePlaybackOf(item)==="MANUAL"?"Thủ công":"Tắt slide"}`:""}</div></div>
+              <div className="flex items-center justify-between gap-2">
+                <button type="button" aria-expanded={selectedItemId===item.id} onClick={()=>setSelectedItemId(old=>old===item.id?"":item.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                  {item.images?.[0]?.url?<img src={item.images[0].url} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover"/>:<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-100 text-neutral-400">{index+1}</span>}
+                  <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{index+1}. {item.titleVi||item.titleEn||item.subtitleVi|| (selected.type==="HERO_SPLIT"?(index===0?"Hero trái":index===1?"Intro phải":`Thẻ nhỏ ${index-1}`):"Thẻ chưa đặt tên")}</span><span className="block text-xs text-neutral-400">{item.images.length} ảnh{(selected.type==="HERO_SPLIT"||selected.type==="FULL_BLEED_HERO")&&item.images.length>1?` · ${slidePlaybackOf(item)==="AUTO"?"Tự động":slidePlaybackOf(item)==="MANUAL"?"Thủ công":"Tắt slide"}`:""}</span></span><span aria-hidden="true" className="text-neutral-500">{selectedItemId===item.id?"⌄":"›"}</span></button>
                 <div className="flex flex-wrap items-center gap-2">
                   {selected.type==="FULL_BLEED_HERO" && <>
                     <label className="flex items-center gap-2 rounded border px-2 py-1 text-xs"><input type="checkbox" checked={(item as HeroVideoItem).enabled!==false} disabled={!canEdit||saving||publishing} onChange={e=>setHeroCardEnabled(selected.id,item.id,e.target.checked)}/> Hiển thị thẻ</label>
@@ -609,18 +607,99 @@ export default function WebsiteHomepagePageClient(){
                   {canDelete ? <button onClick={()=>removeItem(selected.id,item.id)} className="rounded px-2 py-1 text-xs text-red-600">Xóa thẻ</button> : null}
                 </div>
               </div>
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="space-y-3">
+              {selectedItemId===item.id&&<fieldset disabled={!canEdit||saving||publishing} className="mt-3 grid min-w-0 gap-3 border-t pt-3 lg:grid-cols-2">
+                <div className="space-y-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
                   <Field label="Tiêu đề VI" value={cardFieldValue(item,"titleVi",selected.type==="HERO_SPLIT"&&index>=2&&index<=5)} onChange={v=>patchItem(selected.id,item.id,{titleVi:(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)&&cardStyle(item).pasteFontMode==="CMS"?plainCardText(v):v})} onPaste={(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)?e=>pasteCardText(e,selected.id,item,"titleVi"):undefined} disabled={!canEdit}/>
                   <Field label="Tiêu đề EN" value={cardFieldValue(item,"titleEn",selected.type==="HERO_SPLIT"&&index>=2&&index<=5)} onChange={v=>patchItem(selected.id,item.id,{titleEn:(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)&&cardStyle(item).pasteFontMode==="CMS"?plainCardText(v):v})} onPaste={(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)?e=>pasteCardText(e,selected.id,item,"titleEn"):undefined} disabled={!canEdit}/>
                   <Field label="Dòng nhỏ VI" value={cardFieldValue(item,"subtitleVi",selected.type==="HERO_SPLIT"&&index>=2&&index<=5)} onChange={v=>patchItem(selected.id,item.id,{subtitleVi:(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)&&cardStyle(item).pasteFontMode==="CMS"?plainCardText(v):v})} onPaste={(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)?e=>pasteCardText(e,selected.id,item,"subtitleVi"):undefined} disabled={!canEdit}/>
                   <Field label="Dòng nhỏ EN" value={cardFieldValue(item,"subtitleEn",selected.type==="HERO_SPLIT"&&index>=2&&index<=5)} onChange={v=>patchItem(selected.id,item.id,{subtitleEn:(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)&&cardStyle(item).pasteFontMode==="CMS"?plainCardText(v):v})} onPaste={(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)?e=>pasteCardText(e,selected.id,item,"subtitleEn"):undefined} disabled={!canEdit}/>
                   <Area label="Nội dung VI" value={item.bodyVi} onChange={v=>patchItem(selected.id,item.id,{bodyVi:v})}/>
                   <Area label="Nội dung EN" value={item.bodyEn} onChange={v=>patchItem(selected.id,item.id,{bodyEn:v})}/>
+                  </div>
                   <div className="grid gap-3 md:grid-cols-2"><Field label="Nút VI" value={item.ctaVi} onChange={v=>patchItem(selected.id,item.id,{ctaVi:v})}/><Field label="Nút EN" value={item.ctaEn} onChange={v=>patchItem(selected.id,item.id,{ctaEn:v})}/></div>
                   <Field label="Link khi bấm" value={item.link} onChange={v=>patchItem(selected.id,item.id,{link:v})} placeholder="/collections/all"/>
 
-                  <details className="rounded-xl border bg-neutral-50 p-3">
+
+
+                  {selected.type==="FULL_BLEED_HERO"?<>
+                    <label>
+                      <div className="mb-1 text-xs font-semibold text-neutral-500">Media chính</div>
+                      <select
+                        disabled={!canEdit}
+                        value={item.mediaType||"image"}
+                        onChange={e=>patchItem(selected.id,item.id,{mediaType:e.target.value as "image"|"video"})}
+                        className="h-11 w-full rounded-xl border px-3 text-sm"
+                      >
+                        <option value="image">Ảnh / slideshow</option>
+                        <option value="video">Video</option>
+                      </select>
+                    </label>
+                    {(item.mediaType||"image")==="video"?(
+                      <HeroVideoEditor item={item} disabled={!canEdit||saving||publishing} canUpload={canUpload}
+                        onChange={patch=>patchItem(selected.id,item.id,patch)}
+                        onUpload={(index,file)=>void uploadHeroVideo(selected.id,item.id,index,file)}/>
+                    ):null}
+                  </>:null}
+
+                  {(selected.type!=="FULL_BLEED_HERO" || (item.mediaType||"image")==="image")?(
+                    selected.type==="HERO_SPLIT" || selected.type==="FULL_BLEED_HERO" ? (
+                      <div className="rounded-xl border bg-neutral-50 p-3">
+                        <div className="mb-3 text-sm font-semibold">Chuyển ảnh slideshow</div>
+                        <div className="grid gap-3 md:grid-cols-2">
+                          <label>
+                            <div className="mb-1 text-xs font-semibold text-neutral-500">Chế độ chuyển ảnh</div>
+                            <select disabled={!canEdit} value={slidePlaybackOf(item)}
+                              onChange={e=>{
+                                const mode=e.target.value as SlidePlayback;
+                                const patch: Partial<SlideItem>={slidePlayback:mode,mediaMode:mode==="OFF"?"single":"slider"};
+                                patchItem(selected.id,item.id,patch);
+                              }} className="h-11 w-full rounded-xl border bg-white px-3 text-sm disabled:opacity-60">
+                              <option value="AUTO">Tự động + bấm thủ công</option>
+                              <option value="MANUAL">Chỉ bấm thủ công</option>
+                              <option value="OFF">Tắt slideshow — chỉ ảnh đầu</option>
+                            </select>
+                          </label>
+                          <SlideDelayField key={item.id} value={slideDelayMs(item.autoplayMs)}
+                            disabled={!canEdit||slidePlaybackOf(item)!=="AUTO"}
+                            onChange={ms=>patchItem(selected.id,item.id,{autoplayMs:ms})}/>
+                        </div>
+                        <div className="mt-2 text-xs leading-5 text-neutral-500">
+                          {slidePlaybackOf(item)==="AUTO"?"Ảnh tự chuyển theo thời gian; vẫn có thể bấm ảnh hoặc dấu chấm.":slidePlaybackOf(item)==="MANUAL"?"Không tự chuyển. Bấm ảnh hoặc dấu chấm để đổi ảnh.":"Chỉ hiện ảnh đầu tiên, không tự chuyển và không hiện dấu chấm. Các ảnh khác vẫn được lưu."}
+                          {item.images.length<2?" Thêm ít nhất 2 ảnh để chạy slideshow.":""}
+                        </div>
+                      </div>
+                    ) : <div className="grid gap-3 md:grid-cols-2">
+                    <label><div className="mb-1 text-xs font-semibold text-neutral-500">Kiểu ảnh</div>
+                      <select disabled={!canEdit} value={item.mediaMode} onChange={e=>patchItem(selected.id,item.id,{mediaMode:e.target.value as "single"|"slider"})} className="h-11 w-full rounded-xl border px-3 text-sm">
+                        <option value="single">1 ảnh</option><option value="slider">Slider nhiều ảnh</option>
+                      </select>
+                    </label>
+                    <Field label="Đổi ảnh mỗi (ms)" value={String(item.autoplayMs)} onChange={v=>patchItem(selected.id,item.id,{autoplayMs:Math.max(1500,Number(v||5000))})}/>
+                  </div>
+                  ):null}
+                </div>
+                <div>
+                  {selected.type==="FULL_BLEED_HERO" && (item.mediaType||"image")==="video" ? (
+                    <div className="rounded-xl border bg-neutral-50 p-5 text-sm text-neutral-600">
+                      Tải video trực tiếp hoặc nhập URL MP4/WebM ở cột bên trái. Video tự phát, tắt tiếng và lặp lại. Panel danh mục bên phải vẫn dùng cài đặt Hero hiện có.
+                    </div>
+                  ) : (
+                    <label className="flex cursor-pointer items-center justify-center rounded-xl border-2 border-dashed bg-neutral-50 px-4 py-7 text-center">
+                      <input type="file" accept="image/*" multiple disabled={!canUpload} className="hidden" onChange={e=>void upload(selected.id,item,e.target.files)}/>
+                      <div><div className="text-sm font-semibold">+ Upload ảnh</div><div className="mt-1 text-xs text-neutral-400">{selected.type==="HERO_SPLIT"||selected.type==="FULL_BLEED_HERO"?"Từ 2 ảnh: slideshow theo chế độ chuyển ảnh đã chọn.":"Có thể tải nhiều ảnh cho thẻ này."}</div></div>
+                    </label>
+                  )}
+                  <div className="mt-3 grid grid-cols-2 gap-3">{item.images.map((img,i)=><div key={img.id} className="overflow-hidden rounded-xl border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}<img src={img.url} alt="" className="aspect-[4/3] w-full object-cover"/>
+                    <div className="p-2"><div className="mb-2 text-[11px] text-neutral-400">Ảnh {i+1}</div><div className="grid grid-cols-3 gap-1">
+                      {canEdit ? <button onClick={()=>moveImage(selected.id,item,img.id,-1)} className="rounded border py-1 text-xs">←</button> : <span />}
+                      {canEdit ? <button onClick={()=>moveImage(selected.id,item,img.id,1)} className="rounded border py-1 text-xs">→</button> : <span />}
+                      {canDelete ? <button onClick={()=>removeImage(selected.id,item,img.id)} className="rounded py-1 text-xs text-red-600">Xóa</button> : <span />}
+                    </div></div>
+                  </div>)}</div>
+                </div>
+                  <details className="rounded-xl border bg-neutral-50 p-3 lg:col-span-2">
                     <summary className="cursor-pointer text-sm font-semibold">Style riêng của thẻ này</summary>
                     <div className="mt-4 grid gap-3 md:grid-cols-4">
                       <Field label="Margin trên" value={String((item as any).style?.marginTopPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginTopPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
@@ -736,7 +815,7 @@ export default function WebsiteHomepagePageClient(){
                             className="h-11 w-full rounded-xl border px-3 text-sm disabled:bg-neutral-100"
                           >
                             <option value="SANS">Sans</option>
-                            <option value="SERIF">Serif</option>
+                            <option value="SERIF">Georgia / Serif</option><option value="TIMES">Times New Roman</option><option value="BASKERVILLE">Baskerville</option><option value="SYSTEM">System / Apple</option><option value="VERDANA">Verdana</option>
                           </select>
                         </label>
                       </div>
@@ -751,7 +830,7 @@ export default function WebsiteHomepagePageClient(){
                             className="h-11 w-full rounded-xl border px-3 text-sm disabled:bg-neutral-100"
                           >
                             <option value="SANS">Sans</option>
-                            <option value="SERIF">Serif</option>
+                            <option value="SERIF">Georgia / Serif</option><option value="TIMES">Times New Roman</option><option value="BASKERVILLE">Baskerville</option><option value="SYSTEM">System / Apple</option><option value="VERDANA">Verdana</option>
                           </select>
                         </label>
 
@@ -764,7 +843,7 @@ export default function WebsiteHomepagePageClient(){
                             className="h-11 w-full rounded-xl border px-3 text-sm disabled:bg-neutral-100"
                           >
                             <option value="SANS">Sans</option>
-                            <option value="SERIF">Serif</option>
+                            <option value="SERIF">Georgia / Serif</option><option value="TIMES">Times New Roman</option><option value="BASKERVILLE">Baskerville</option><option value="SYSTEM">System / Apple</option><option value="VERDANA">Verdana</option>
                           </select>
                         </label>
 
@@ -784,88 +863,11 @@ export default function WebsiteHomepagePageClient(){
                         <Field label="Lề dọc chữ (px)" value={String((item as any).style?.textInsetYPx ?? 28)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),textInsetYPx:Math.max(0,Math.min(240,Number(v||28)))}} as any)}/>
                       </div>
                     </div>
+                    <div className="mt-3 border-t pt-2"><TextAppearanceEditor value={cardStyle(item)} onChange={patch=>patchItem(selected.id,item.id,{style:{...cardStyle(item),...patch}} as Partial<HomepageItem>)} /></div>
                   </details>
-
-                  {selected.type==="FULL_BLEED_HERO"?<>
-                    <label>
-                      <div className="mb-1 text-xs font-semibold text-neutral-500">Media chính</div>
-                      <select
-                        disabled={!canEdit}
-                        value={item.mediaType||"image"}
-                        onChange={e=>patchItem(selected.id,item.id,{mediaType:e.target.value as "image"|"video"})}
-                        className="h-11 w-full rounded-xl border px-3 text-sm"
-                      >
-                        <option value="image">Ảnh / slideshow</option>
-                        <option value="video">Video</option>
-                      </select>
-                    </label>
-                    {(item.mediaType||"image")==="video"?(
-                      <HeroVideoEditor item={item} disabled={!canEdit||saving||publishing} canUpload={canUpload}
-                        onChange={patch=>patchItem(selected.id,item.id,patch)}
-                        onUpload={(index,file)=>void uploadHeroVideo(selected.id,item.id,index,file)}/>
-                    ):null}
-                  </>:null}
-
-                  {(selected.type!=="FULL_BLEED_HERO" || (item.mediaType||"image")==="image")?(
-                    selected.type==="HERO_SPLIT" || selected.type==="FULL_BLEED_HERO" ? (
-                      <div className="rounded-xl border bg-neutral-50 p-3">
-                        <div className="mb-3 text-sm font-semibold">Chuyển ảnh slideshow</div>
-                        <div className="grid gap-3 md:grid-cols-2">
-                          <label>
-                            <div className="mb-1 text-xs font-semibold text-neutral-500">Chế độ chuyển ảnh</div>
-                            <select disabled={!canEdit} value={slidePlaybackOf(item)}
-                              onChange={e=>{
-                                const mode=e.target.value as SlidePlayback;
-                                const patch: Partial<SlideItem>={slidePlayback:mode,mediaMode:mode==="OFF"?"single":"slider"};
-                                patchItem(selected.id,item.id,patch);
-                              }} className="h-11 w-full rounded-xl border bg-white px-3 text-sm disabled:opacity-60">
-                              <option value="AUTO">Tự động + bấm thủ công</option>
-                              <option value="MANUAL">Chỉ bấm thủ công</option>
-                              <option value="OFF">Tắt slideshow — chỉ ảnh đầu</option>
-                            </select>
-                          </label>
-                          <SlideDelayField key={item.id} value={slideDelayMs(item.autoplayMs)}
-                            disabled={!canEdit||slidePlaybackOf(item)!=="AUTO"}
-                            onChange={ms=>patchItem(selected.id,item.id,{autoplayMs:ms})}/>
-                        </div>
-                        <div className="mt-2 text-xs leading-5 text-neutral-500">
-                          {slidePlaybackOf(item)==="AUTO"?"Ảnh tự chuyển theo thời gian; vẫn có thể bấm ảnh hoặc dấu chấm.":slidePlaybackOf(item)==="MANUAL"?"Không tự chuyển. Bấm ảnh hoặc dấu chấm để đổi ảnh.":"Chỉ hiện ảnh đầu tiên, không tự chuyển và không hiện dấu chấm. Các ảnh khác vẫn được lưu."}
-                          {item.images.length<2?" Thêm ít nhất 2 ảnh để chạy slideshow.":""}
-                        </div>
-                      </div>
-                    ) : <div className="grid gap-3 md:grid-cols-2">
-                    <label><div className="mb-1 text-xs font-semibold text-neutral-500">Kiểu ảnh</div>
-                      <select disabled={!canEdit} value={item.mediaMode} onChange={e=>patchItem(selected.id,item.id,{mediaMode:e.target.value as "single"|"slider"})} className="h-11 w-full rounded-xl border px-3 text-sm">
-                        <option value="single">1 ảnh</option><option value="slider">Slider nhiều ảnh</option>
-                      </select>
-                    </label>
-                    <Field label="Đổi ảnh mỗi (ms)" value={String(item.autoplayMs)} onChange={v=>patchItem(selected.id,item.id,{autoplayMs:Math.max(1500,Number(v||5000))})}/>
-                  </div>
-                  ):null}
-                </div>
-                <div>
-                  {selected.type==="FULL_BLEED_HERO" && (item.mediaType||"image")==="video" ? (
-                    <div className="rounded-xl border bg-neutral-50 p-5 text-sm text-neutral-600">
-                      Tải video trực tiếp hoặc nhập URL MP4/WebM ở cột bên trái. Video tự phát, tắt tiếng và lặp lại. Panel danh mục bên phải vẫn dùng cài đặt Hero hiện có.
-                    </div>
-                  ) : (
-                    <label className="flex cursor-pointer items-center justify-center rounded-xl border-2 border-dashed bg-neutral-50 px-4 py-7 text-center">
-                      <input type="file" accept="image/*" multiple className="hidden" onChange={e=>void upload(selected.id,item,e.target.files)}/>
-                      <div><div className="text-sm font-semibold">+ Upload ảnh</div><div className="mt-1 text-xs text-neutral-400">{selected.type==="HERO_SPLIT"||selected.type==="FULL_BLEED_HERO"?"Từ 2 ảnh: slideshow theo chế độ chuyển ảnh đã chọn.":"Có thể tải nhiều ảnh cho thẻ này."}</div></div>
-                    </label>
-                  )}
-                  <div className="mt-3 grid grid-cols-2 gap-3">{item.images.map((img,i)=><div key={img.id} className="overflow-hidden rounded-xl border">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}<img src={img.url} alt="" className="aspect-[4/3] w-full object-cover"/>
-                    <div className="p-2"><div className="mb-2 text-[11px] text-neutral-400">Ảnh {i+1}</div><div className="grid grid-cols-3 gap-1">
-                      {canEdit ? <button onClick={()=>moveImage(selected.id,item,img.id,-1)} className="rounded border py-1 text-xs">←</button> : <span />}
-                      {canEdit ? <button onClick={()=>moveImage(selected.id,item,img.id,1)} className="rounded border py-1 text-xs">→</button> : <span />}
-                      {canDelete ? <button onClick={()=>removeImage(selected.id,item,img.id)} className="rounded py-1 text-xs text-red-600">Xóa</button> : <span />}
-                    </div></div>
-                  </div>)}</div>
-                </div>
-              </div>
+              </fieldset>}
             </section>)}
-            {canEdit ? <button onClick={()=>addItem(selected.id)} className="w-full rounded-2xl border-2 border-dashed bg-white py-4 text-sm font-semibold text-neutral-600">+ Thêm thẻ vào block này</button> : null}
+            {canEdit ? <button onClick={()=>addItem(selected.id)} className="w-full rounded-lg border border-dashed bg-white py-2 text-xs font-semibold text-neutral-600">+ Thêm thẻ vào block này</button> : null}
           </>:null}
         </div>}
       </main>
@@ -955,4 +957,22 @@ function HeroVideoEditor({item,disabled,canUpload,onChange,onUpload}:{item:Homep
     </div>)}
     <p className="text-xs text-neutral-500">MP4/WebM tối đa 50 MB mỗi file; nên dùng MP4 H.264, 10–20 giây. Video đứng 9:16. Có thể dùng URL trực tiếp, không dùng link trang Pinterest. Video đã tải không bị xóa khi đổi bố cục.</p>
   </fieldset>;
+}
+
+
+const FONT_OPTIONS = [["SERIF","Georgia / Serif"],["SANS","Arial / Sans"],["TIMES","Times New Roman"],["BASKERVILLE","Baskerville"],["SYSTEM","System / Apple"],["VERDANA","Verdana"]] as const;
+function CompactSelect({label,value,options,onChange}:{label:string;value:string;options:readonly (readonly [string,string])[];onChange:(v:string)=>void}){
+  return <label><span className="mb-1 block text-xs text-neutral-500">{label}</span><select className="h-8 w-full rounded-md border bg-white px-2" value={value} onChange={e=>onChange(e.target.value)}>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>;
+}
+function ColorField({label,value,onChange}:{label:string;value:string;onChange:(v:string)=>void}){
+  return <label><span className="mb-1 block text-xs text-neutral-500">{label}</span><span className="flex items-center gap-1"><input aria-label={label+" bảng màu"} type="color" value={/^#[0-9a-f]{6}$/i.test(value)?value:"#111111"} onChange={e=>onChange(e.target.value)} className="h-7 w-7 shrink-0 cursor-pointer"/><input aria-label={label} value={value} onChange={e=>onChange(e.target.value)} placeholder="Mặc định" className="h-8 min-w-0 flex-1 rounded-md border px-2"/></span></label>;
+}
+const HOVER_OPTIONS = [["NONE","Không"],["COLOR","Đổi màu"],["UNDERLINE","Gạch chân"],["FADE","Mờ nhẹ"],["LIFT","Nhấc nhẹ"]] as const;
+function TextAppearanceEditor({value,onChange}:{value:Record<string,any>;onChange:(patch:Record<string,any>)=>void}){
+  return <div className="space-y-2"><div className="font-semibold">Màu chữ & hiệu ứng</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{([["titleColor","Tiêu đề"],["subtitleColor","Dòng nhỏ"],["bodyColor","Nội dung"],["ctaColor","Nút / link"],["textHoverColor","Màu hover"]] as const).map(([key,label])=><ColorField key={key} label={label} value={String(value[key]??"")} onChange={v=>onChange({[key]:v})}/>)}<CompactSelect label="Hover chữ" value={value.textHoverEffect||"NONE"} options={HOVER_OPTIONS} onChange={v=>onChange({textHoverEffect:v})}/><CompactSelect label="Font nút / link" value={value.ctaFont||"SANS"} options={FONT_OPTIONS} onChange={v=>onChange({ctaFont:v})}/><Field label="Cỡ nút (px)" value={String(value.ctaFontSizePx??13)} onChange={v=>onChange({ctaFontSizePx:Math.max(8,Math.min(40,Number(v)||13))})}/><Field label="Giãn chữ tiêu đề (px)" value={String(value.titleLetterSpacingPx??0)} onChange={v=>onChange({titleLetterSpacingPx:Math.max(-2,Math.min(12,Number(v)||0))})}/></div></div>;
+}
+function BlockHeadingEditor({settings,disabled,onChange}:{settings:Record<string,any>;disabled:boolean;onChange:(heading:Record<string,any>)=>void}){
+  const h=settings.heading||{}; const patch=(v:Record<string,any>)=>onChange({...h,...v});
+  const num=(key:string,fallback:number,min:number,max:number,label:string)=><Field label={label} value={String(h[key]??fallback)} onChange={v=>patch({[key]:Math.max(min,Math.min(max,Number(v)||0))})}/>;
+  return <details className="mt-2 rounded-xl border bg-white p-3"><summary className="cursor-pointer font-semibold">Tiêu đề đầu block <span className="ml-2 font-normal text-neutral-500">{h.enabled?"Bật":"Tắt"}{h.titleVi?` · ${h.titleVi}`:""}</span></summary><fieldset disabled={disabled} className="mt-3 min-w-0 space-y-2"><label className="flex items-center gap-2"><input type="checkbox" checked={h.enabled===true} onChange={e=>patch({enabled:e.target.checked})}/> Hiển thị tiêu đề phía trên block</label><div className="grid gap-2 md:grid-cols-2"><Field label="Tiêu đề VI" value={h.titleVi||""} onChange={v=>patch({titleVi:v})}/><Field label="Tiêu đề EN" value={h.titleEn||""} onChange={v=>patch({titleEn:v})}/><Field label="Dòng mô tả VI" value={h.subtitleVi||""} onChange={v=>patch({subtitleVi:v})}/><Field label="Dòng mô tả EN" value={h.subtitleEn||""} onChange={v=>patch({subtitleEn:v})}/><Field label="Link tiêu đề (không bắt buộc)" value={h.link||""} onChange={v=>patch({link:v})}/></div><div className="grid grid-cols-2 gap-2 md:grid-cols-4"><CompactSelect label="Font tiêu đề" value={h.titleFont||"SERIF"} options={FONT_OPTIONS} onChange={v=>patch({titleFont:v})}/><CompactSelect label="Font mô tả" value={h.subtitleFont||"SERIF"} options={FONT_OPTIONS} onChange={v=>patch({subtitleFont:v})}/>{num("titleFontSizePx",48,12,120,"Cỡ tiêu đề (px)")}{num("subtitleFontSizePx",20,8,60,"Cỡ mô tả (px)")}{num("titleMobileSizePx",30,12,80,"Tiêu đề mobile (px)")}{num("subtitleMobileSizePx",15,8,40,"Mô tả mobile (px)")}<ColorField label="Màu tiêu đề" value={h.titleColor||"#111111"} onChange={v=>patch({titleColor:v})}/><ColorField label="Màu mô tả" value={h.subtitleColor||"#111111"} onChange={v=>patch({subtitleColor:v})}/><CompactSelect label="Căn chữ" value={h.align||"LEFT"} options={[["LEFT","Trái"],["CENTER","Giữa"],["RIGHT","Phải"]]} onChange={v=>patch({align:v})}/>{num("titleFontWeight",400,100,900,"Độ đậm tiêu đề")}{num("titleLetterSpacingPx",0,-2,12,"Giãn chữ (px)")}{num("lineGapPx",6,0,80,"Gap 2 dòng (px)")}{num("paddingTopPx",24,0,240,"Lề trên (px)")}{num("paddingBottomPx",24,0,240,"Lề dưới (px)")}{num("paddingXPx",32,0,240,"Lề ngang (px)")}{num("maxWidthPx",0,0,2400,"Max width (0 = full)")}<CompactSelect label="Hover chữ" value={h.textHoverEffect||"NONE"} options={HOVER_OPTIONS} onChange={v=>patch({textHoverEffect:v})}/><ColorField label="Màu hover" value={h.textHoverColor||"#777777"} onChange={v=>patch({textHoverColor:v})}/></div></fieldset></details>;
 }

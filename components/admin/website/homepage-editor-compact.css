@@ -1,0 +1,18 @@
+/* Scoped to homepage editor; other admin screens are unchanged. */
+.homepage-editor {font-size:12px;color:#242424;background:#f5f5f7;}
+.homepage-editor-main {font-size:12px;}
+.homepage-editor-main :is(input:not([type=checkbox]):not([type=range]):not([type=file]):not([type=color]),select) {height:32px;min-height:0;border-radius:7px;border-color:#d5d5d9;padding:0 8px;font-size:12px;background:#fff;}
+.homepage-editor-main textarea {min-height:48px;max-height:180px;resize:vertical;border-radius:7px;border-color:#d5d5d9;font-size:12px;padding:6px 8px;}
+.homepage-editor-main :is(input,select,textarea):focus-visible {outline:2px solid #777;outline-offset:1px;}
+.homepage-editor-main :is(.gap-4,.gap-3) {gap:8px;}
+.homepage-editor-main :is(.p-5,.p-4,.p-3) {padding:10px;}
+.homepage-editor-main :is(.mt-4,.mt-3) {margin-top:10px;}
+.homepage-editor-main :is(.text-sm,.text-xs) {font-size:12px;line-height:1.4;}
+.homepage-editor-main :is(.rounded-2xl,.rounded-xl) {border-radius:9px;border-color:#dedee2;}
+.homepage-editor-main summary {padding:3px 0;}
+.homepage-editor-main fieldset {min-inline-size:0;}
+.homepage-editor aside {padding:10px;}
+.homepage-editor aside .rounded-2xl {padding:8px;border-radius:9px;}
+.homepage-editor aside .mt-3 {margin-top:6px;}
+.homepage-editor aside .text-sm {font-size:12px;line-height:1.4;}
+.homepage-editor-main textarea[rows="4"] {height:56px;}
