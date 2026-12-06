@@ -4,7 +4,7 @@ import { apiJson } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
 import MobileBottomNav from "@/components/mobile/MobileBottomNav";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
@@ -101,8 +101,24 @@ async function getJson<T>(path: string): Promise<T> {
   } as any);
 }
 
-function backendDatePreset(range: QuickDate) {
-  return range;
+function isPhoneSearchQuery(value: string) {
+  const query = value.trim();
+  const digits = query.replace(/\D/g, "");
+  // Mã đơn dài 13 số và các từ khóa chữ vẫn giữ bộ lọc ngày hiện tại.
+  return /^\+?[\d\s().-]+$/.test(query) && digits.length >= 7 && digits.length <= 12;
+}
+
+function buildOrderListParams(page: number, quickDate: QuickDate, quickStatus: QuickStatus, appliedQuery: string) {
+  const params = new URLSearchParams({
+    page: String(page),
+    pageSize: String(PAGE_SIZE),
+  });
+  const q = appliedQuery.trim();
+  // API không giới hạn ngày nếu không truyền datePreset/dateFrom/dateTo.
+  if (!isPhoneSearchQuery(q)) params.set("datePreset", quickDate);
+  if (q) params.set("q", q);
+  if (quickStatus !== "ALL") params.set("quickStatus", quickStatus);
+  return params;
 }
 
 function num(value: unknown) {
@@ -390,6 +406,8 @@ export default function MobileOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [viewMode, setViewMode] = useState<OrderViewMode>("compact");
+  const requestId = useRef(0);
+  const phoneSearch = isPhoneSearchQuery(appliedQuery);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -420,20 +438,14 @@ export default function MobileOrdersPage() {
   }, [rows]);
 
   const fetchOrders = useCallback(async () => {
+    const currentRequest = ++requestId.current;
     try {
       setLoading(true);
       setError("");
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: String(PAGE_SIZE),
-        datePreset: backendDatePreset(quickDate),
-      });
-
-      const q = appliedQuery.trim();
-      if (q) params.set("q", q);
-      if (quickStatus !== "ALL") params.set("quickStatus", quickStatus);
-
+      const params = buildOrderListParams(page, quickDate, quickStatus, appliedQuery);
       const raw = await getJson<OrdersResponse | OrderRow[]>(`/orders?${params.toString()}`);
+      // Không để phản hồi của từ khóa cũ ghi đè kết quả tìm kiếm mới.
+      if (currentRequest !== requestId.current) return;
       const nextRows = getRows(raw);
       const p = getPagination(raw, page);
 
@@ -441,18 +453,39 @@ export default function MobileOrdersPage() {
       setTotal(p.total || nextRows.length);
       setTotalPages(Math.max(1, p.totalPages || 1));
     } catch (err) {
+      if (currentRequest !== requestId.current) return;
       setRows([]);
       setTotal(0);
       setTotalPages(1);
       setError(err instanceof Error ? err.message : "Không tải được danh sách đơn hàng.");
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   }, [appliedQuery, page, quickDate, quickStatus]);
 
   useEffect(() => {
     void fetchOrders();
+    return () => {
+      requestId.current += 1;
+    };
   }, [fetchOrders]);
+
+  // Tự tìm SĐT khi người dùng ngừng gõ; nút Tìm và Enter vẫn hoạt động.
+  useEffect(() => {
+    const q = queryInput.trim();
+    if (q === appliedQuery) return;
+    if (!q) {
+      setPage(1);
+      setAppliedQuery("");
+      return;
+    }
+    if (!isPhoneSearchQuery(q)) return;
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setAppliedQuery(q);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [queryInput, appliedQuery]);
 
   const submitSearch = () => {
     setPage(1);
@@ -511,6 +544,7 @@ export default function MobileOrdersPage() {
               onKeyDown={(event) => {
                 if (event.key === "Enter") submitSearch();
               }}
+              enterKeyHint="search"
               placeholder="Mã đơn, SĐT, khách, mã vận đơn..."
               className="min-w-0 flex-1 bg-transparent text-sm font-medium outline-none placeholder:text-neutral-400"
             />
@@ -537,16 +571,23 @@ export default function MobileOrdersPage() {
           </button>
         </div>
 
+        {phoneSearch && (
+          <div className="mt-3 flex items-center gap-2 rounded-xl bg-neutral-100 px-3 py-2 text-xs font-semibold text-neutral-700">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <span>Đang tìm SĐT trên tất cả các ngày</span>
+          </div>
+        )}
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           {DATE_FILTERS.map((item) => (
             <button
               key={item.key}
               type="button"
+              disabled={phoneSearch}
               onClick={() => {
                 setQuickDate(item.key);
                 setPage(1);
               }}
-              className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold ${quickDate === item.key ? "bg-neutral-950 text-white" : "bg-neutral-100 text-neutral-700"}`}
+              className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold ${!phoneSearch && quickDate === item.key ? "bg-neutral-950 text-white" : "bg-neutral-100 text-neutral-700"} disabled:opacity-40`}
             >
               {item.label}
             </button>
@@ -623,7 +664,9 @@ export default function MobileOrdersPage() {
           <div className="rounded-[1.75rem] bg-white p-6 text-center shadow-sm">
             <PackageCheck className="mx-auto h-8 w-8 text-neutral-300" />
             <div className="mt-3 text-sm font-bold text-neutral-800">Không có đơn phù hợp</div>
-            <div className="mt-1 text-xs text-neutral-500">Thử đổi ngày, trạng thái hoặc từ khoá tìm kiếm.</div>
+            <div className="mt-1 text-xs text-neutral-500">
+              {phoneSearch ? "Không tìm thấy đơn theo SĐT này. Thử kiểm tra SĐT hoặc bộ lọc trạng thái." : "Thử đổi ngày, trạng thái hoặc từ khoá tìm kiếm."}
+            </div>
           </div>
         )}
       </section>

@@ -116,9 +116,6 @@ type CurrentUserPermissionProfile = {
   role?: string;
   roles?: string[];
   branchId?: string | null;
-  activeBranchId?: string | null;
-  workingBranchId?: string | null;
-  currentBranchId?: string | null;
   permissions?: string[];
   permissionKeys?: string[];
   branchPermissions?: Array<{
@@ -806,61 +803,174 @@ function getProductListAuthHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function storageTagsRequest(path: string, signal?: AbortSignal, body?: object) {
-  const headers = new Headers(getProductListAuthHeaders() as HeadersInit);
-  if (body) headers.set("Content-Type", "application/json");
-  const response = await fetch(`${API_BASE}/inventory/product-storage-tags${path}`, {
-    headers,
-    signal,
-    method: body ? "PATCH" : "GET",
-    body: body ? JSON.stringify(body) : undefined,
+type StorageLocation = { tags: string[]; photoVersion: string | null };
+type StorageLocationRow = StorageLocation & { productId: string };
+type StorageLocationScope = { branchId: string; canSelectBranch: boolean };
+
+const emptyStorageLocation: StorageLocation = { tags: [], photoVersion: null };
+
+function storageTagsFetch(path: string, options: RequestInit = {}) {
+  return fetch(`${API_BASE}/inventory/product-storage-tags${path}`, {
+    ...options,
+    headers: new Headers(getProductListAuthHeaders() as HeadersInit),
     cache: "no-store",
   });
+}
+
+async function storageTagsRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await storageTagsFetch(path, options);
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const message = Array.isArray(data?.message) ? data.message.join(" ") : data?.message;
     throw Object.assign(new Error(message || "Không thể cập nhật vị trí lưu kho."), {
-      currentTags: response.status === 409 ? data?.tags : undefined,
+      current: response.status === 409 ? data?.current : undefined,
     });
   }
-  return data;
+  return data as T;
+}
+
+async function prepareStoragePhoto(file: File) {
+  if (file.size > 25 * 1024 * 1024) throw new Error("Chọn ảnh dưới 25 MB.");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new window.Image();
+    img.src = url;
+    await img.decode().catch(() => {
+      throw new Error("Không mở được ảnh. Hãy chụp lại hoặc chọn ảnh JPG, PNG hay WebP.");
+    });
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Không xử lý được ảnh trên thiết bị này.");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const photo = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    if (!photo || photo.size > 2 * 1024 * 1024) throw new Error("Không thể nén ảnh dưới 2 MB. Hãy thử ảnh nhỏ hơn.");
+    return photo;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function ProductStoragePhoto({ path, alt }: { path: string; alt: string }) {
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let previewUrl = "";
+    storageTagsFetch(path, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("Không tải được ảnh vị trí.");
+        return response.blob();
+      })
+      .then((photo) => {
+        if (controller.signal.aborted) return;
+        previewUrl = URL.createObjectURL(photo);
+        setUrl(previewUrl);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
+      });
+    return () => {
+      controller.abort();
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [path]);
+
+  if (error) return <p role="alert" className="text-xs text-red-600">Không tải được ảnh vị trí.</p>;
+  if (!url) return <p role="status" className="text-xs text-neutral-500">Đang tải ảnh…</p>;
+  return <img src={url} alt={alt} className="max-h-64 w-full rounded-md border object-contain" />;
 }
 
 function ProductStorageTagsCell({
-  product, branchId, tags, canEdit, onSaved,
+  product, branchId, location, onSaved,
 }: {
   product: ProductItem;
   branchId: string;
-  tags: string[];
-  canEdit: boolean;
-  onSaved: (tags: string[]) => void;
+  location: StorageLocation;
+  onSaved: (location: StorageLocation) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const [previousTags, setPreviousTags] = useState<string[]>([]);
+  const [previous, setPrevious] = useState(location);
+  const [photo, setPhoto] = useState<Blob | null>(null);
+  const [preview, setPreview] = useState("");
+  const [removePhoto, setRemovePhoto] = useState(false);
+  const [showPhoto, setShowPhoto] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
 
-  async function save() {
-    if (draft === null || saving) return;
-    setSaving(true);
+  const productPath = `/${encodeURIComponent(product.id)}`;
+  const photoPath = `${productPath}/photo?branchId=${encodeURIComponent(branchId)}`;
+  const isEditing = draft !== null;
+  const busy = preparing || saving;
+  const canEdit = product.variants.length > 0;
+  const hasPhoto = isEditing ? Boolean(previous.photoVersion && !removePhoto) : Boolean(location.photoVersion);
+
+  useEffect(() => {
+    if (!photo) {
+      setPreview("");
+      return;
+    }
+    const url = URL.createObjectURL(photo);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  function closeEditor() {
+    setDraft(null);
+    setPhoto(null);
+    setRemovePhoto(false);
+    setShowPhoto(false);
+  }
+
+  async function choosePhoto(file?: File) {
+    if (!file || busy) return;
+    setPreparing(true);
     setMessage("");
     setFailed(false);
     try {
-      const result = await storageTagsRequest(`/${encodeURIComponent(product.id)}`, undefined, {
-        branchId,
-        previousTags,
-        tags: draft.split(",").map((tag) => tag.trim()).filter(Boolean),
-      });
-      onSaved(result.tags);
-      setDraft(null);
+      setPhoto(await prepareStoragePhoto(file));
+      setRemovePhoto(false);
+      setShowPhoto(false);
+    } catch (error) {
+      setFailed(true);
+      setMessage(error instanceof Error ? error.message : "Không xử lý được ảnh.");
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  async function save() {
+    if (draft === null || busy) return;
+    setSaving(true);
+    setMessage("");
+    setFailed(false);
+    const body = new FormData();
+    body.append("update", JSON.stringify({
+      branchId,
+      previousTags: previous.tags,
+      previousPhotoVersion: previous.photoVersion,
+      removePhoto,
+      tags: draft.split(",").map((tag) => tag.trim()).filter(Boolean),
+    }));
+    if (photo) body.append("photo", photo, "vi-tri.jpg");
+    try {
+      const result = await storageTagsRequest<StorageLocationRow>(productPath, { method: "PATCH", body });
+      onSaved(result);
+      closeEditor();
       setMessage("Đã lưu vị trí");
     } catch (error) {
       setFailed(true);
-      const currentTags = (error as { currentTags?: string[] }).currentTags;
-      if (Array.isArray(currentTags)) {
-        onSaved(currentTags);
-        setDraft(null);
+      const latest = (error as { current?: StorageLocation }).current;
+      if (latest) {
+        onSaved(latest);
+        closeEditor();
       }
       setMessage(error instanceof Error ? error.message : "Không lưu được vị trí.");
     } finally {
@@ -868,28 +978,38 @@ function ProductStorageTagsCell({
     }
   }
 
+  const photoViewer = hasPhoto && !photo ? (
+    <div className="space-y-1.5">
+      <button type="button" className="text-xs font-medium text-blue-700 underline" onClick={() => setShowPhoto(!showPhoto)}>
+        {showPhoto ? "Ẩn ảnh vị trí" : "Xem ảnh vị trí"}
+      </button>
+      {showPhoto ? <ProductStoragePhoto key={location.photoVersion} path={photoPath} alt={`Vị trí lưu kho của ${product.name}`} /> : null}
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-1.5">
       {draft === null ? (
         <>
           <div className="flex flex-wrap items-center gap-1.5">
-            {tags.map((tag) => <Badge key={tag} tone="blue">{tag}</Badge>)}
+            {location.tags.map((tag) => <Badge key={tag} tone="blue">{tag}</Badge>)}
             {canEdit ? (
               <button
                 type="button"
                 className="rounded-md border px-2 py-1 text-xs font-medium hover:bg-neutral-100"
                 aria-label={`Sửa vị trí lưu kho của ${product.name}`}
                 onClick={() => {
-                  setPreviousTags(tags);
-                  setDraft(tags.join(", "));
+                  setPrevious(location);
+                  setDraft(location.tags.join(", "));
                   setMessage("");
                   setFailed(false);
                 }}
               >
-                {tags.length ? "Sửa" : "+ Gắn vị trí"}
+                {location.tags.length || location.photoVersion ? "Sửa" : "+ Gắn vị trí"}
               </button>
-            ) : !tags.length ? <span className="text-xs text-neutral-400">—</span> : null}
+            ) : !location.tags.length && !location.photoVersion ? <span className="text-xs text-neutral-400">—</span> : null}
           </div>
+          {photoViewer}
         </>
       ) : (
         <form
@@ -899,9 +1019,9 @@ function ProductStorageTagsCell({
             void save();
           }}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && !saving) {
+            if (event.key === "Escape" && !busy) {
               event.preventDefault();
-              setDraft(null);
+              closeEditor();
               setMessage("");
             }
           }}
@@ -913,15 +1033,44 @@ function ProductStorageTagsCell({
             placeholder="Tầng 2, Kho trong"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            disabled={saving}
+            disabled={busy}
           />
           <p className="text-xs text-neutral-500">Phân tách các thẻ bằng dấu phẩy.</p>
+          {photo && preview ? <img src={preview} alt="Ảnh vị trí sẽ lưu" className="max-h-40 w-full rounded-md border object-contain" /> : photoViewer}
+          <div className="flex flex-wrap gap-1.5">
+            {["Chụp ảnh", "Tải ảnh lên"].map((label, index) => (
+              <label key={label} className={`relative rounded-md border px-2 py-1 text-xs focus-within:ring-2 ${busy ? "opacity-50" : "cursor-pointer hover:bg-neutral-50"}`}>
+                {label}
+                <input
+                  className="sr-only"
+                  type="file"
+                  accept="image/*"
+                  capture={index === 0 ? "environment" : undefined}
+                  disabled={busy}
+                  onChange={(event) => {
+                    void choosePhoto(event.currentTarget.files?.[0]);
+                    event.currentTarget.value = "";
+                  }}
+                />
+              </label>
+            ))}
+            {photo || hasPhoto ? (
+              <button type="button" disabled={busy} className="text-xs text-red-700 underline" onClick={() => {
+                if (photo) setPhoto(null);
+                else setRemovePhoto(true);
+                setShowPhoto(false);
+              }}>
+                {photo ? "Bỏ ảnh mới" : "Gỡ ảnh"}
+              </button>
+            ) : null}
+          </div>
+          {removePhoto ? <p className="text-xs text-neutral-600">Ảnh sẽ được gỡ khi lưu.</p> : null}
           <div className="flex gap-2">
-            <button type="submit" disabled={saving} className="rounded-md bg-neutral-900 px-2 py-1 text-xs text-white disabled:opacity-50">
-              {saving ? "Đang lưu…" : "Lưu"}
+            <button type="submit" disabled={busy} className="rounded-md bg-neutral-900 px-2 py-1 text-xs text-white disabled:opacity-50">
+              {preparing ? "Đang xử lý ảnh…" : saving ? "Đang lưu…" : "Lưu"}
             </button>
-            <button type="button" disabled={saving} className="rounded-md border px-2 py-1 text-xs" onClick={() => {
-              setDraft(null);
+            <button type="button" disabled={busy} className="rounded-md border px-2 py-1 text-xs" onClick={() => {
+              closeEditor();
               setMessage("");
             }}>
               Hủy
@@ -2567,37 +2716,55 @@ export default function ProductsPageClient() {
     "inventory.view",
   );
 
+  const canViewProduct = hasProductInventoryPermission(
+    currentUser,
+    role,
+    "products.view",
+  );
   const [selectedStorageBranch, setSelectedStorageBranch] = useState("");
-  const workingStorageBranch = currentUser?.activeBranchId || currentUser?.workingBranchId
-    || currentUser?.currentBranchId || currentBranchId || "";
-  const storageBranchId = isOwner ? selectedStorageBranch || workingStorageBranch : workingStorageBranch;
+  const [storageScope, setStorageScope] = useState<StorageLocationScope | null>(null);
+  const canSelectStorageBranch = Boolean(storageScope?.canSelectBranch);
+  const storageBranchId = (canSelectStorageBranch && selectedStorageBranch) || storageScope?.branchId || "";
   const [storageTagsData, setStorageTagsData] = useState<{
     branchId: string;
-    tagsByProduct: Record<string, string[]>;
+    locations: Record<string, StorageLocation>;
   } | null>(null);
+  const [storageScopeError, setStorageScopeError] = useState("");
   const [storageTagsError, setStorageTagsError] = useState("");
   const [storageTagsReload, setStorageTagsReload] = useState(0);
-  const canEditStorageTags =
-    hasProductInventoryPermission(currentUser, role, "inventory.adjust");
 
   useEffect(() => {
-    if (!canViewInventory || !storageBranchId) return;
+    if (!canViewProduct || storageScope) return;
+    const controller = new AbortController();
+    setStorageScopeError("");
+    storageTagsRequest<StorageLocationScope>("/scope", { signal: controller.signal })
+      .then((scope) => {
+        if (!controller.signal.aborted) setStorageScope(scope);
+      })
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) setStorageScopeError(error.message);
+      });
+    return () => controller.abort();
+  }, [canViewProduct, storageScope, storageTagsReload]);
+
+  useEffect(() => {
+    if (!canViewProduct || !storageBranchId) return;
     const controller = new AbortController();
     setStorageTagsError("");
     setStorageTagsData(null);
-    storageTagsRequest(`?branchId=${encodeURIComponent(storageBranchId)}`, controller.signal)
-      .then((rows: Array<{ productId: string; tags: string[] }>) => {
+    storageTagsRequest<StorageLocationRow[]>(`?branchId=${encodeURIComponent(storageBranchId)}`, { signal: controller.signal })
+      .then((rows) => {
         if (controller.signal.aborted) return;
         setStorageTagsData({
           branchId: storageBranchId,
-          tagsByProduct: Object.fromEntries(rows.map(({ productId, tags }) => [productId, tags])),
+          locations: Object.fromEntries(rows.map((row) => [row.productId, row])),
         });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setStorageTagsError("Không tải được vị trí lưu kho.");
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) setStorageTagsError(error.message);
       });
     return () => controller.abort();
-  }, [canViewInventory, storageBranchId, storageTagsReload]);
+  }, [canViewProduct, storageBranchId, storageTagsReload]);
 
   function renderStorageTags(product: ProductItem) {
     if (!storageBranchId || storageTagsError) return "—";
@@ -2607,11 +2774,10 @@ export default function ProductsPageClient() {
         key={storageBranchId}
         product={product}
         branchId={storageBranchId}
-        tags={storageTagsData.tagsByProduct[product.id] || []}
-        canEdit={canEditStorageTags && product.variants.length > 0}
-        onSaved={(tags) => setStorageTagsData((current) => {
+        location={storageTagsData.locations[product.id] || emptyStorageLocation}
+        onSaved={(location) => setStorageTagsData((current) => {
           if (!current || current.branchId !== storageBranchId) return current;
-          return { ...current, tagsByProduct: { ...current.tagsByProduct, [product.id]: tags } };
+          return { ...current, locations: { ...current.locations, [product.id]: location } };
         })}
       />
     );
@@ -2677,11 +2843,6 @@ export default function ProductsPageClient() {
   // - products.price.edit: được sửa giá bán.
   // - products.excel.export/import: được xuất/nhập Excel.
   // Không hardcode role tại đây để tránh lệch với file authz.
-  const canViewProduct = hasProductInventoryPermission(
-    currentUser,
-    role,
-    "products.view",
-  );
   const canCreateProduct = hasProductInventoryPermission(
     currentUser,
     role,
@@ -5377,10 +5538,10 @@ export default function ProductsPageClient() {
         );
       })() : null}
 
-      {canViewInventory ? (
+      {canViewProduct ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label className="font-medium" htmlFor={isOwner ? "product-storage-branch" : undefined}>Chi nhánh lưu kho</label>
-          {isOwner ? (
+          <label className="font-medium" htmlFor={canSelectStorageBranch ? "product-storage-branch" : undefined}>Chi nhánh lưu kho</label>
+          {canSelectStorageBranch ? (
             <select
               id="product-storage-branch"
               className="rounded-md border bg-white px-2 py-1.5"
@@ -5394,11 +5555,11 @@ export default function ProductsPageClient() {
               {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
           ) : (
-            <span>{branches.find((branch) => branch.id === storageBranchId)?.name || storageBranchId || "Chưa có chi nhánh"}</span>
+            <span>{branches.find((branch) => branch.id === storageBranchId)?.name || storageBranchId || (storageScope ? "Chưa có chi nhánh" : "—")}</span>
           )}
-          {storageTagsError ? (
+          {storageScopeError || storageTagsError ? (
             <>
-              <span role="alert" className="text-red-600">{storageTagsError}</span>
+              <span role="alert" className="text-red-600">{storageScopeError || storageTagsError}</span>
               <button type="button" className="underline" onClick={() => setStorageTagsReload((value) => value + 1)}>Thử lại</button>
             </>
           ) : null}
@@ -5490,7 +5651,7 @@ export default function ProductsPageClient() {
                         </div>
                       </div>
                     </button>
-                    {canViewInventory ? (
+                    {canViewProduct ? (
                       <div className="px-3 pb-3">
                         <p className="mb-1 text-xs text-neutral-500">Vị trí lưu kho</p>
                         {renderStorageTags(product)}
@@ -5566,7 +5727,7 @@ export default function ProductsPageClient() {
                         onClick={() => handleSort("name")}
                       />
                     </th>
-                    {canViewInventory ? (
+                    {canViewProduct ? (
                       <th scope="col" className="border-b border-neutral-200 px-3 py-3 text-left">
                         Vị trí lưu kho
                       </th>
@@ -5771,7 +5932,7 @@ export default function ProductsPageClient() {
                           </div>
                         </td>
 
-                        {canViewInventory ? (
+                        {canViewProduct ? (
                           <td className="min-w-[215px] border-b border-neutral-100 px-3 py-3">
                             {renderStorageTags(product)}
                           </td>

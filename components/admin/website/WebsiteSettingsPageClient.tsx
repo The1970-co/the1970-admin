@@ -13,10 +13,19 @@ import {
   publishWebsiteNavigation,
   saveWebsiteNavigation,
   type WebsiteNavigationConfig,
-  type WebsiteNavigationSettings,
+  type WebsiteNavigationSettings as BaseNavigationSettings,
 } from "@/lib/website-navigation-api";
 import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
+
+type WebsiteNavigationSettings = BaseNavigationSettings & {
+  headerLayout?: "INLINE" | "STACKED";
+  headerBrandHeight?: number;
+  headerMenuHeight?: number;
+  headerRowGap?: number;
+  headerMaxWidth?: number;
+  headerMobileHeight?: number;
+};
 
 const DEFAULT_NAV_SETTINGS: WebsiteNavigationSettings = {
   menuFontFamily: "SERIF",
@@ -32,6 +41,12 @@ const DEFAULT_NAV_SETTINGS: WebsiteNavigationSettings = {
   headerLogoUrl: "",
   headerLogoWidth: 118,
   headerLogoAlign: "LEFT",
+  headerLayout: "INLINE",
+  headerBrandHeight: 100,
+  headerMenuHeight: 48,
+  headerRowGap: 8,
+  headerMaxWidth: 1540,
+  headerMobileHeight: 62,
 };
 
 const DEFAULT_SETTINGS: WebsiteSettings = {
@@ -330,12 +345,66 @@ export default function WebsiteSettingsPageClient() {
 
         <section className="rounded-2xl border border-neutral-200 bg-white p-5">
           <div className="mb-4">
-            <h2 className="text-lg font-semibold">Logo thanh menu</h2>
+            <h2 className="text-base font-semibold">Bố cục header &amp; tên thương hiệu</h2>
             <p className="mt-1 text-sm text-neutral-500">
               Logo chung cho tất cả menu và trang. Chọn ảnh, kích thước, căn lề rồi bấm Lưu cài đặt.
             </p>
           </div>
 
+          <div className="mb-4 grid grid-cols-2 gap-2">
+            {(["INLINE", "STACKED"] as const).map((mode) => (
+              <button key={mode} type="button" disabled={!canEdit || saving}
+                aria-pressed={(navSettings.headerLayout || "INLINE") === mode}
+                className={`rounded-lg border p-3 text-left text-xs ${(navSettings.headerLayout || "INLINE") === mode ? "border-neutral-900 bg-neutral-50" : "border-neutral-200"}`}
+                onClick={() => patchSettings({headerLayout: mode})}>
+                <div className="mb-2 flex h-14 flex-col justify-center gap-1 rounded border bg-white px-2" aria-hidden="true">
+                  <div className={`flex items-center gap-2 ${mode === "STACKED" ? "justify-center" : "justify-start"}`}>
+                    <span className="font-serif text-[9px] font-semibold tracking-widest">THE 1970</span>
+                    {mode === "INLINE" && <span className="text-[7px] text-neutral-500">MENU · MENU · MENU</span>}
+                  </div>
+                  {mode === "STACKED" && <div className="text-center text-[7px] text-neutral-500">MENU · MENU · MENU</div>}
+                </div>
+                <strong>{mode === "INLINE" ? "Một hàng (hiện tại)" : "Hai tầng · thương hiệu ở giữa"}</strong>
+              </button>
+            ))}
+          </div>
+          {navSettings.headerLayout === "STACKED" && (
+            <div className="mb-4 rounded-lg border border-neutral-200 p-3">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <b className="text-xs">Khoảng cách &amp; kích thước header</b>
+                <button type="button" disabled={!canEdit || saving} className="text-xs underline" onClick={() => patchSettings({headerBrandHeight:100,headerMenuHeight:48,headerRowGap:8,headerMaxWidth:1540,headerMobileHeight:62})}>Đặt lại</button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+                {([
+                  ["headerBrandHeight", "Chiều cao tầng logo", 64, 200, 100],
+                  ["headerMenuHeight", "Chiều cao tầng menu", 32, 100, 48],
+                  ["headerRowGap", "Khoảng cách 2 tầng", 0, 48, 8],
+                  ["headerMaxWidth", "Chiều rộng tối đa", 900, 2400, 1540],
+                  ["headerMobileHeight", "Chiều cao mobile", 54, 100, 62],
+                ] as const).map(([key,label,min,max,fallback]) => (
+                  <label key={key} className="min-w-0 text-xs">
+                    <span className="mb-1 block text-neutral-600">{label} (px)</span>
+                    <input type="number" min={min} max={max} step={1} disabled={!canEdit || saving}
+                      className="h-8 w-full rounded-md border border-neutral-300 px-2 text-xs"
+                      value={navSettings[key] ?? fallback}
+                      onChange={(e) => patchSettings({[key]: e.target.value === "" ? fallback : Number(e.target.value)})}
+                      onBlur={() => patchSettings({[key]: clamp(navSettings[key] ?? fallback,min,max)})}/>
+                  </label>
+                ))}
+              </div>
+              <div className="mt-3 overflow-hidden rounded-md border" style={{background:themeColor,color:themeText}}>
+                <div className="flex items-center justify-center px-2" style={{minHeight:clamp(navSettings.headerBrandHeight ?? 100,64,200),position:"relative"}}>
+                  <span className="absolute left-3 text-[10px]">⌕</span>
+                  {navSettings.headerLogoUrl ? <img src={navSettings.headerLogoUrl} alt="THE 1970" style={{width:navSettings.headerLogoWidth ?? 118,maxWidth:"60%",maxHeight:64,objectFit:"contain"}} /> : <span style={{fontFamily:'Georgia, "Times New Roman", serif',fontSize:19,fontWeight:600,letterSpacing:".12em"}}>THE 1970</span>}
+                  <span className="absolute right-3 text-[9px]">ENG · BAG</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-center px-2 text-[9px]" style={{minHeight:clamp(navSettings.headerMenuHeight ?? 48,32,100),marginTop:clamp(navSettings.headerRowGap ?? 8,0,48),columnGap:clamp(navSettings.menuGap,12,60),fontFamily:navSettings.menuFontFamily === "SANS" ? "Arial,sans-serif" : "Georgia,serif"}}>
+                  {(navigation?.items || []).filter(item => item.enabled !== false).map(item => <span key={item.id}>{item.labelVi.toUpperCase()}</span>)}
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] text-neutral-500">Xem trước bố cục desktop. Logo giữ nguyên hình ảnh và kích thước đang dùng. Mobile vẫn dùng menu xổ.</p>
+            </div>
+          )}
           <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
             <div className="flex min-h-[120px] items-center justify-center rounded-xl border bg-neutral-50 p-4">
               {navSettings.headerLogoUrl ? (
@@ -422,10 +491,10 @@ export default function WebsiteSettingsPageClient() {
 
               <label className="block text-sm">
                 <span className="mb-1 block font-medium">
-                  Căn logo trong vùng bên trái
+                  Căn logo (kiểu một hàng)
                 </span>
                 <select
-                  disabled={!canEdit || saving || uploadingLogo}
+                  disabled={!canEdit || saving || uploadingLogo || navSettings.headerLayout === "STACKED"}
                   value={navSettings.headerLogoAlign || "LEFT"}
                   onChange={(e) =>
                     patchSettings({
