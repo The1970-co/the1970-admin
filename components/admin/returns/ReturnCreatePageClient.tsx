@@ -1061,85 +1061,126 @@ export default function ReturnCreatePageClient({
 
     if (keyword.length < 2) {
       setExchangeResults([]);
+      setSearchingExchange(false);
       return;
     }
 
     const controller = new AbortController();
+    setSearchingExchange(true);
+    setExchangeResults([]);
+
+    // SKU dạng AL892-XA-M: tìm thêm theo mã chính để lấy đủ màu/size.
+    const mainSku = /^[a-z]+\d[a-z0-9]*(?:-[a-z0-9]+)+$/i.test(keyword)
+      ? keyword.split("-")[0]
+      : "";
+    const normalizedKeyword = normalizeText(keyword);
+    const mainSkuPrefix = mainSku ? `${normalizeText(mainSku)}-` : "";
 
     const run = async () => {
       try {
-        setSearchingExchange(true);
-
         const token = getToken();
-
-        const res = await fetch(
-          `${API_BASE}/products?q=${encodeURIComponent(keyword)}`,
-          {
-            headers: {
-              Accept: "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        const fetchProducts = async (query: string) => {
+          const res = await fetch(
+            `${API_BASE}/products?q=${encodeURIComponent(query)}`,
+            {
+              headers: {
+                Accept: "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              signal: controller.signal,
             },
-            signal: controller.signal,
-          },
-        );
+          );
+          if (!res.ok) throw new Error("Không tìm được sản phẩm.");
+          return normalizeRows(await res.json());
+        };
 
-        const json = await res.json().catch(() => null);
+        const [exactResult, mainResult] = await Promise.allSettled([
+          fetchProducts(keyword),
+          mainSku ? fetchProducts(mainSku) : Promise.resolve([]),
+        ]);
+        if (controller.signal.aborted) return;
+        const productRows = exactResult.status === "fulfilled" ? exactResult.value : [];
+        const mainRows = mainResult.status === "fulfilled" ? mainResult.value : [];
 
-        if (!res.ok) {
-          setExchangeResults([]);
-          return;
-        }
-
-        const productRows = normalizeRows(json);
         const variants: ExchangeLine[] = [];
 
-        productRows.forEach((product: any) => {
-          const productName = String(
-            product.name || product.productName || "Sản phẩm",
-          );
+        const collectVariants = (rows: any[], fromMainSearch = false) => {
+          const startIndex = variants.length;
+          rows.forEach((product: any) => {
+            const productName = String(
+              product.name || product.productName || "Sản phẩm",
+            );
 
-          const productVariants = Array.isArray(product.variants)
-            ? product.variants
-            : Array.isArray(product.productVariants)
-              ? product.productVariants
-              : [];
+            const productVariants = Array.isArray(product.variants)
+              ? product.variants
+              : Array.isArray(product.productVariants)
+                ? product.productVariants
+                : [];
 
-          if (productVariants.length) {
-            productVariants.forEach((variant: any) => {
+            if (productVariants.length) {
+              productVariants.forEach((variant: any) => {
+                variants.push({
+                  id: String(variant.id || ""),
+                  sku: String(variant.sku || ""),
+                  productName: String(variant.productName || productName),
+                  color: variant.color || variant.colorName || "",
+                  size: variant.size || variant.sizeName || "",
+                  price: Number(
+                    variant.priceVnd || variant.price || product.price || 0,
+                  ),
+                  stock: Number(variant.stock || variant.availableQty || 0),
+                  qty: 1,
+                });
+              });
+            } else if (product.id) {
               variants.push({
-                id: String(variant.id || ""),
-                sku: String(variant.sku || ""),
-                productName: String(variant.productName || productName),
-                color: variant.color || variant.colorName || "",
-                size: variant.size || variant.sizeName || "",
-                price: Number(
-                  variant.priceVnd || variant.price || product.price || 0,
-                ),
-                stock: Number(variant.stock || variant.availableQty || 0),
+                id: String(product.variantId || product.id),
+                sku: String(product.sku || ""),
+                productName,
+                color: product.color || "",
+                size: product.size || "",
+                price: Number(product.priceVnd || product.price || 0),
+                stock: Number(product.stock || product.availableQty || 0),
                 qty: 1,
               });
-            });
-          } else if (product.id) {
-            variants.push({
-              id: String(product.variantId || product.id),
-              sku: String(product.sku || ""),
-              productName,
-              color: product.color || "",
-              size: product.size || "",
-              price: Number(product.priceVnd || product.price || 0),
-              stock: Number(product.stock || product.availableQty || 0),
-              qty: 1,
-            });
-          }
-        });
+            }
+          });
 
-        setExchangeResults(variants.filter((item) => item.id).slice(0, 20));
+          if (fromMainSearch) {
+            const matching = variants.splice(startIndex).filter((item) => {
+              const sku = normalizeText(item.sku);
+              return sku === normalizeText(mainSku) || sku.startsWith(mainSkuPrefix);
+            });
+            variants.push(...matching);
+          }
+        };
+
+        collectVariants(productRows);
+        if (mainSku) collectVariants(mainRows, true);
+
+        // Không cắt 20 biến thể; loại trùng khi hai truy vấn trả cùng SKU.
+        const unique = new Map<string, ExchangeLine>();
+        for (const item of variants) {
+          if (item.id && !unique.has(item.id)) unique.set(item.id, item);
+        }
+
+        const rank = (item: ExchangeLine) => {
+          const sku = normalizeText(item.sku);
+          if (sku === normalizedKeyword) return 0;
+          if (sku.startsWith(`${normalizedKeyword}-`)) return 1;
+          if (sku.startsWith(normalizedKeyword)) return 2;
+          if (mainSkuPrefix && sku.startsWith(mainSkuPrefix)) return 3;
+          return 4;
+        };
+
+        const results = Array.from(unique.values()).sort((a, b) => rank(a) - rank(b));
+        if (!controller.signal.aborted) setExchangeResults(results);
       } catch (err: any) {
-        if (err?.name !== "AbortError") {
+        if (!controller.signal.aborted && err?.name !== "AbortError") {
           setExchangeResults([]);
         }
       } finally {
-        setSearchingExchange(false);
+        if (!controller.signal.aborted) setSearchingExchange(false);
       }
     };
 
