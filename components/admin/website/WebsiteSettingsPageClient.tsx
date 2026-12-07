@@ -1,4 +1,5 @@
 "use client";
+import NumberStepper from "./NumberStepper";
 
 import HeroPanelEditor from "./HeroPanelEditor";
 import { normalizeHeroPanel } from "@/lib/hero-panel";
@@ -21,6 +22,8 @@ import { useAuth } from "@/components/admin/auth/AuthProvider";
 type WebsiteNavigationSettings = BaseNavigationSettings & {
   headerLayout?: "INLINE" | "STACKED";
   headerBrandHeight?: number;
+  headerBrandTop?: number;
+  headerBrandMobileTop?: number;
   headerMenuHeight?: number;
   headerRowGap?: number;
   headerMaxWidth?: number;
@@ -43,6 +46,8 @@ const DEFAULT_NAV_SETTINGS: WebsiteNavigationSettings = {
   headerLogoAlign: "LEFT",
   headerLayout: "INLINE",
   headerBrandHeight: 100,
+  headerBrandTop: 0,
+  headerBrandMobileTop: 0,
   headerMenuHeight: 48,
   headerRowGap: 8,
   headerMaxWidth: 1540,
@@ -373,11 +378,13 @@ export default function WebsiteSettingsPageClient() {
             <div className="mb-4 rounded-lg border border-neutral-200 p-3">
               <div className="flex items-center justify-between gap-2 mb-2">
                 <b className="text-xs">Khoảng cách &amp; kích thước header</b>
-                <button type="button" disabled={!canEdit || saving} className="text-xs underline" onClick={() => patchSettings({headerBrandHeight:100,headerMenuHeight:48,headerRowGap:8,headerMaxWidth:1540,headerMobileHeight:62})}>Đặt lại</button>
+                <button type="button" disabled={!canEdit || saving} className="text-xs underline" onClick={() => patchSettings({headerBrandHeight:100,headerBrandTop:0,headerBrandMobileTop:0,headerMenuHeight:48,headerRowGap:8,headerMaxWidth:1540,headerMobileHeight:62})}>Đặt lại</button>
               </div>
               <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
                 {([
                   ["headerBrandHeight", "Chiều cao tầng logo", 64, 200, 100],
+                  ["headerBrandTop", "Cách phía trên logo desktop", 0, 150, 0],
+                  ["headerBrandMobileTop", "Cách phía trên logo mobile", 0, 100, 0],
                   ["headerMenuHeight", "Chiều cao tầng menu", 32, 100, 48],
                   ["headerRowGap", "Khoảng cách 2 tầng", 0, 48, 8],
                   ["headerMaxWidth", "Chiều rộng tối đa", 900, 2400, 1540],
@@ -385,16 +392,12 @@ export default function WebsiteSettingsPageClient() {
                 ] as const).map(([key,label,min,max,fallback]) => (
                   <label key={key} className="min-w-0 text-xs">
                     <span className="mb-1 block text-neutral-600">{label} (px)</span>
-                    <input type="number" min={min} max={max} step={1} disabled={!canEdit || saving}
-                      className="h-8 w-full rounded-md border border-neutral-300 px-2 text-xs"
-                      value={navSettings[key] ?? fallback}
-                      onChange={(e) => patchSettings({[key]: e.target.value === "" ? fallback : Number(e.target.value)})}
-                      onBlur={() => patchSettings({[key]: clamp(navSettings[key] ?? fallback,min,max)})}/>
+                    <NumberStepper min={min} max={max} disabled={!canEdit||saving} value={navSettings[key]??fallback} onChange={v=>patchSettings({[key]:v})}/>
                   </label>
                 ))}
               </div>
               <div className="mt-3 overflow-hidden rounded-md border" style={{background:themeColor,color:themeText}}>
-                <div className="flex items-center justify-center px-2" style={{minHeight:clamp(navSettings.headerBrandHeight ?? 100,64,200),position:"relative"}}>
+                <div className="flex items-center justify-center px-2" style={{minHeight:clamp(navSettings.headerBrandHeight ?? 100,64,200),marginTop:navSettings.headerBrandTop??0,position:"relative"}}>
                   <span className="absolute left-3 text-[10px]">⌕</span>
                   {navSettings.headerLogoUrl ? <img src={navSettings.headerLogoUrl} alt="THE 1970" style={{width:navSettings.headerLogoWidth ?? 118,maxWidth:"60%",maxHeight:64,objectFit:"contain"}} /> : <span style={{fontFamily:'Georgia, "Times New Roman", serif',fontSize:19,fontWeight:600,letterSpacing:".12em"}}>THE 1970</span>}
                   <span className="absolute right-3 text-[9px]">ENG · BAG</span>

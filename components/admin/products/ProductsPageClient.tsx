@@ -1,7 +1,7 @@
 "use client";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import { API_BASE } from "@/lib/api-base";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import CategoryNormalizer from "@/components/admin/products/CategoryNormalizer";
@@ -803,11 +803,11 @@ function getProductListAuthHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-type StorageLocation = { tags: string[]; photoVersion: string | null };
+type StorageLocation = { tags: string[]; photoIds: string[] };
 type StorageLocationRow = StorageLocation & { productId: string };
 type StorageLocationScope = { branchId: string; canSelectBranch: boolean };
 
-const emptyStorageLocation: StorageLocation = { tags: [], photoVersion: null };
+const emptyStorageLocation: StorageLocation = { tags: [], photoIds: [] };
 
 function storageTagsFetch(path: string, options: RequestInit = {}) {
   return fetch(`${API_BASE}/inventory/product-storage-tags${path}`, {
@@ -855,11 +855,30 @@ async function prepareStoragePhoto(file: File) {
   }
 }
 
-function ProductStoragePhoto({ path, alt }: { path: string; alt: string }) {
+function ProductStoragePhoto({ path, alt, thumbnail = false }: { path: string; alt: string; thumbnail?: boolean }) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(!thumbnail);
   const [url, setUrl] = useState("");
   const [error, setError] = useState(false);
 
   useEffect(() => {
+    if (visible || !element.current) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(element.current);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
     const controller = new AbortController();
     let previewUrl = "";
     storageTagsFetch(path, { signal: controller.signal })
@@ -879,11 +898,25 @@ function ProductStoragePhoto({ path, alt }: { path: string; alt: string }) {
       controller.abort();
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
-  }, [path]);
+  }, [path, visible]);
 
-  if (error) return <p role="alert" className="text-xs text-red-600">Không tải được ảnh vị trí.</p>;
-  if (!url) return <p role="status" className="text-xs text-neutral-500">Đang tải ảnh…</p>;
-  return <img src={url} alt={alt} className="max-h-64 w-full rounded-md border object-contain" />;
+  return (
+    <span ref={element} className={thumbnail ? "flex h-10 w-10 items-center justify-center overflow-hidden rounded-md bg-neutral-100" : "block"}>
+      {url ? <img src={url} alt={alt} className={thumbnail ? "h-full w-full object-cover" : "max-h-72 w-full rounded-md border object-contain"} />
+        : error ? <span title="Không tải được ảnh vị trí" className="text-xs text-neutral-500">{thumbnail ? "—" : "Không tải được ảnh vị trí."}</span>
+        : thumbnail ? null : <span role="status" className="text-xs text-neutral-500">Đang tải ảnh…</span>}
+    </span>
+  );
+}
+
+function PendingStoragePhoto({ photo }: { photo: Blob }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const nextUrl = URL.createObjectURL(photo);
+    setUrl(nextUrl);
+    return () => URL.revokeObjectURL(nextUrl);
+  }, [photo]);
+  return url ? <img src={url} alt="Ảnh vị trí mới" className="h-10 w-10 rounded-md object-cover" /> : null;
 }
 
 function ProductStorageTagsCell({
@@ -896,48 +929,43 @@ function ProductStorageTagsCell({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [previous, setPrevious] = useState(location);
-  const [photo, setPhoto] = useState<Blob | null>(null);
-  const [preview, setPreview] = useState("");
-  const [removePhoto, setRemovePhoto] = useState(false);
-  const [showPhoto, setShowPhoto] = useState(false);
+  const [pending, setPending] = useState<Blob[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const [activePhoto, setActivePhoto] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
 
   const productPath = `/${encodeURIComponent(product.id)}`;
-  const photoPath = `${productPath}/photo?branchId=${encodeURIComponent(branchId)}`;
-  const isEditing = draft !== null;
+  const photoPath = (id: string) => `${productPath}/photo?${new URLSearchParams({ branchId, photoId: id })}`;
   const busy = preparing || saving;
   const canEdit = product.variants.length > 0;
-  const hasPhoto = isEditing ? Boolean(previous.photoVersion && !removePhoto) : Boolean(location.photoVersion);
-
-  useEffect(() => {
-    if (!photo) {
-      setPreview("");
-      return;
-    }
-    const url = URL.createObjectURL(photo);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
+  const keptPhotos = previous.photoIds.filter((id) => !removed.includes(id));
+  const availableSlots = 10 - keptPhotos.length - pending.length;
 
   function closeEditor() {
     setDraft(null);
-    setPhoto(null);
-    setRemovePhoto(false);
-    setShowPhoto(false);
+    setPending([]);
+    setRemoved([]);
+    setActivePhoto(null);
   }
 
-  async function choosePhoto(file?: File) {
-    if (!file || busy) return;
-    setPreparing(true);
+  async function choosePhotos(files: File[]) {
+    if (!files.length || busy) return;
     setMessage("");
     setFailed(false);
+    if (files.length > availableSlots) {
+      setFailed(true);
+      setMessage(`Tối đa 10 ảnh. Có thể thêm ${availableSlots} ảnh.`);
+      return;
+    }
+    setPreparing(true);
     try {
-      setPhoto(await prepareStoragePhoto(file));
-      setRemovePhoto(false);
-      setShowPhoto(false);
+      const prepared: Blob[] = [];
+      for (const file of files) prepared.push(await prepareStoragePhoto(file));
+      setPending((current) => [...current, ...prepared]);
     } catch (error) {
       setFailed(true);
       setMessage(error instanceof Error ? error.message : "Không xử lý được ảnh.");
@@ -955,11 +983,11 @@ function ProductStorageTagsCell({
     body.append("update", JSON.stringify({
       branchId,
       previousTags: previous.tags,
-      previousPhotoVersion: previous.photoVersion,
-      removePhoto,
+      previousPhotoIds: previous.photoIds,
+      removePhotoIds: removed,
       tags: draft.split(",").map((tag) => tag.trim()).filter(Boolean),
     }));
-    if (photo) body.append("photo", photo, "vi-tri.jpg");
+    pending.forEach((photo, index) => body.append("photo", photo, `vi-tri-${index + 1}.jpg`));
     try {
       const result = await storageTagsRequest<StorageLocationRow>(productPath, { method: "PATCH", body });
       onSaved(result);
@@ -978,14 +1006,35 @@ function ProductStorageTagsCell({
     }
   }
 
-  const photoViewer = hasPhoto && !photo ? (
-    <div className="space-y-1.5">
-      <button type="button" className="text-xs font-medium text-blue-700 underline" onClick={() => setShowPhoto(!showPhoto)}>
-        {showPhoto ? "Ẩn ảnh vị trí" : "Xem ảnh vị trí"}
-      </button>
-      {showPhoto ? <ProductStoragePhoto key={location.photoVersion} path={photoPath} alt={`Vị trí lưu kho của ${product.name}`} /> : null}
-    </div>
-  ) : null;
+  const visiblePhotoIds = expanded ? location.photoIds : location.photoIds.slice(0, 3);
+  const gallery = (
+    <>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {visiblePhotoIds.map((id, index) => (
+          <button
+            key={id}
+            type="button"
+            aria-label={`Xem ảnh vị trí ${index + 1} của ${product.name}`}
+            className="rounded-md border hover:border-neutral-700"
+            onClick={() => setActivePhoto(activePhoto === id ? null : id)}
+          >
+            <ProductStoragePhoto path={photoPath(id)} alt="" thumbnail />
+          </button>
+        ))}
+        {location.photoIds.length > 3 ? (
+          <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => {
+            setExpanded(!expanded);
+            if (expanded && activePhoto && !location.photoIds.slice(0, 3).includes(activePhoto)) setActivePhoto(null);
+          }}>
+            {expanded ? "Thu gọn" : `Xem thêm +${location.photoIds.length - 3}`}
+          </button>
+        ) : null}
+      </div>
+      {activePhoto && location.photoIds.includes(activePhoto) ? (
+        <ProductStoragePhoto key={activePhoto} path={photoPath(activePhoto)} alt={`Vị trí lưu kho của ${product.name}`} />
+      ) : null}
+    </>
+  );
 
   return (
     <div className="space-y-1.5">
@@ -1000,16 +1049,17 @@ function ProductStorageTagsCell({
                 aria-label={`Sửa vị trí lưu kho của ${product.name}`}
                 onClick={() => {
                   setPrevious(location);
+                  setActivePhoto(null);
                   setDraft(location.tags.join(", "));
                   setMessage("");
                   setFailed(false);
                 }}
               >
-                {location.tags.length || location.photoVersion ? "Sửa" : "+ Gắn vị trí"}
+                {location.tags.length || location.photoIds.length ? "Sửa" : "+ Gắn vị trí"}
               </button>
-            ) : !location.tags.length && !location.photoVersion ? <span className="text-xs text-neutral-400">—</span> : null}
+            ) : !location.tags.length && !location.photoIds.length ? <span className="text-xs text-neutral-400">—</span> : null}
           </div>
-          {photoViewer}
+          {location.photoIds.length ? gallery : null}
         </>
       ) : (
         <form
@@ -1036,35 +1086,40 @@ function ProductStorageTagsCell({
             disabled={busy}
           />
           <p className="text-xs text-neutral-500">Phân tách các thẻ bằng dấu phẩy.</p>
-          {photo && preview ? <img src={preview} alt="Ảnh vị trí sẽ lưu" className="max-h-40 w-full rounded-md border object-contain" /> : photoViewer}
-          <div className="flex flex-wrap gap-1.5">
-            {["Chụp ảnh", "Tải ảnh lên"].map((label, index) => (
-              <label key={label} className={`relative rounded-md border px-2 py-1 text-xs focus-within:ring-2 ${busy ? "opacity-50" : "cursor-pointer hover:bg-neutral-50"}`}>
+          <div className="flex flex-wrap gap-2">
+            {keptPhotos.map((id, index) => (
+              <div key={id}>
+                <ProductStoragePhoto path={photoPath(id)} alt={`Ảnh vị trí ${index + 1}`} thumbnail />
+                <button type="button" disabled={busy} aria-label={`Gỡ ảnh vị trí ${index + 1}`} className="text-xs text-red-700 underline" onClick={() => setRemoved((current) => [...current, id])}>Gỡ</button>
+              </div>
+            ))}
+            {pending.map((photo, index) => (
+              <div key={index}>
+                <PendingStoragePhoto photo={photo} />
+                <button type="button" disabled={busy} aria-label={`Bỏ ảnh mới ${index + 1}`} className="text-xs text-red-700 underline" onClick={() => setPending((current) => current.filter((_, position) => position !== index))}>Bỏ</button>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[{ label: "Chụp ảnh", camera: true }, { label: "Tải ảnh lên", camera: false }].map(({ label, camera }) => (
+              <label key={label} className={`relative rounded-md border px-2 py-1 text-xs focus-within:ring-2 ${busy || !availableSlots ? "opacity-50" : "cursor-pointer hover:bg-neutral-50"}`}>
                 {label}
                 <input
                   className="sr-only"
                   type="file"
                   accept="image/*"
-                  capture={index === 0 ? "environment" : undefined}
-                  disabled={busy}
+                  capture={camera ? "environment" : undefined}
+                  multiple={!camera}
+                  disabled={busy || !availableSlots}
                   onChange={(event) => {
-                    void choosePhoto(event.currentTarget.files?.[0]);
+                    void choosePhotos(Array.from(event.currentTarget.files ?? []));
                     event.currentTarget.value = "";
                   }}
                 />
               </label>
             ))}
-            {photo || hasPhoto ? (
-              <button type="button" disabled={busy} className="text-xs text-red-700 underline" onClick={() => {
-                if (photo) setPhoto(null);
-                else setRemovePhoto(true);
-                setShowPhoto(false);
-              }}>
-                {photo ? "Bỏ ảnh mới" : "Gỡ ảnh"}
-              </button>
-            ) : null}
+            <span className="text-xs text-neutral-500">{10 - availableSlots}/10 ảnh</span>
           </div>
-          {removePhoto ? <p className="text-xs text-neutral-600">Ảnh sẽ được gỡ khi lưu.</p> : null}
           <div className="flex gap-2">
             <button type="submit" disabled={busy} className="rounded-md bg-neutral-900 px-2 py-1 text-xs text-white disabled:opacity-50">
               {preparing ? "Đang xử lý ảnh…" : saving ? "Đang lưu…" : "Lưu"}
