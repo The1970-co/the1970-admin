@@ -1,4 +1,6 @@
 "use client";
+import {fontOptions,fontFamily} from "@/lib/font-library";
+import FontLoader from "@/lib/FontLoader";
 
 import { useState } from "react";
 import { uploadHomepageVideo } from "@/lib/website-homepage-api";
@@ -59,7 +61,7 @@ export default function CollectionLayoutEditor({
 
   return (
     <details className="rounded-2xl border border-neutral-200 bg-white p-5">
-      <summary className="cursor-pointer text-lg font-semibold">Giao diện trang danh mục</summary>
+      <summary className="cursor-pointer text-lg font-semibold">Giao diện trang danh mục</summary><FontLoader/>
       <p className="mt-2 text-sm text-neutral-600">Chọn danh mục để chỉnh banner đầu trang và kích thước ảnh sản phẩm. Bấm Xuất bản để đưa thay đổi lên website.</p>
       <label className="mt-4 block text-sm">Danh mục
         <select className={inputClass} value={slug} onChange={event => { setSelected(event.target.value); setError(""); }}>
@@ -74,8 +76,8 @@ export default function CollectionLayoutEditor({
             <output>{layout[key]}</output>
           </label>
         ))}
-        <label className="text-sm">Font tên sản phẩm<select className={inputClass} value={layout.cardFont} onChange={e=>change({cardFont:e.target.value==="sans"?"sans":"serif"})}><option value="serif">Serif</option><option value="sans">Sans</option></select></label>
-        <label className="text-sm">Font chữ nút thao tác<select className={inputClass} value={layout.actionFont} onChange={e=>change({actionFont:e.target.value==="serif"?"serif":"sans"})}><option value="sans">Sans</option><option value="serif">Serif</option></select></label>
+        <label className="text-sm">Font tên sản phẩm<select className={inputClass} value={layout.cardFont} onChange={e=>change({cardFont:e.target.value})}>{[["serif","Georgia / Serif"],["sans","Arial / Sans"],...fontOptions.filter(([id])=>id!=="SERIF"&&id!=="SANS")].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+        <label className="text-sm">Font chữ nút thao tác<select className={inputClass} value={layout.actionFont} onChange={e=>change({actionFont:e.target.value})}>{[["serif","Georgia / Serif"],["sans","Arial / Sans"],...fontOptions.filter(([id])=>id!=="SERIF"&&id!=="SANS")].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
         {([['cardAction','Nút giỏ hàng'],['quickAction','Nút xem nhanh']] as const).map(([key,label])=><label key={key} className="text-sm">{label}<select className={inputClass} value={layout[key]} onChange={e=>change({[key]:e.target.value as "icon"|"text"|"off"})}><option value="icon">Biểu tượng</option><option value="text">Chữ</option><option value="off">Tắt</option></select></label>)}
         {([['showSwatches','Chấm màu'],['showWishlist','Yêu thích'],['showFilters','Bộ lọc']] as const).map(([key,label])=><label key={key} className="text-sm"><input type="checkbox" checked={layout[key]} onChange={e=>change({[key]:e.target.checked})}/> {label}</label>)}
         <label className="text-sm">Tỷ lệ khung ảnh sản phẩm
@@ -130,7 +132,7 @@ export default function CollectionLayoutEditor({
         </div>
         <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} aria-label="Khung ảnh sản phẩm minh họa">
           {Array.from({ length: columns }, (_, index) => (
-            <div key={index} className="min-w-0"><div className="relative rounded bg-neutral-200" style={{ aspectRatio: layout.ratio.replace(":", "/") }}><div className="absolute bottom-2 left-2 flex gap-1" style={{fontFamily:layout.actionFont==="serif"?"Georgia, serif":"Arial, sans-serif",fontSize:layout.actionSize}}>{layout.cardAction!=="off"&&<span className="rounded-full bg-white px-2 py-1">{layout.cardAction==="icon"?"▢+":"Chọn size"}</span>}{layout.quickAction!=="off"&&<span className="rounded-full bg-white px-2 py-1">{layout.quickAction==="icon"?"◉":"Xem nhanh"}</span>}</div></div><div className="mt-2 flex justify-between gap-1" style={{fontFamily:layout.cardFont==="serif"?"Georgia, serif":"Arial, sans-serif",fontSize:mobile?layout.cardMobileTitleSize:layout.cardTitleSize}}>Tên sản phẩm {layout.showWishlist&&<span>♡</span>}</div>{layout.showSwatches&&<div className="my-2 flex gap-1">{["#343b42","#b3a28a","#777b62"].map(c=><span key={c} className="h-4 w-4 rounded-full border" style={{background:c}}/>)}</div>}<div style={{fontSize:layout.cardPriceSize}}>590.000đ</div></div>
+            <div key={index} className="min-w-0"><div className="relative rounded bg-neutral-200" style={{ aspectRatio: layout.ratio.replace(":", "/") }}><div className="absolute bottom-2 left-2 flex gap-1" style={{fontFamily:fontFamily(layout.actionFont),fontSize:layout.actionSize}}>{layout.cardAction!=="off"&&<span className="rounded-full bg-white px-2 py-1">{layout.cardAction==="icon"?"▢+":"Chọn size"}</span>}{layout.quickAction!=="off"&&<span className="rounded-full bg-white px-2 py-1">{layout.quickAction==="icon"?"◉":"Xem nhanh"}</span>}</div></div><div className="mt-2 flex justify-between gap-1" style={{fontFamily:fontFamily(layout.cardFont),fontSize:mobile?layout.cardMobileTitleSize:layout.cardTitleSize}}>Tên sản phẩm {layout.showWishlist&&<span>♡</span>}</div>{layout.showSwatches&&<div className="my-2 flex gap-1">{["#343b42","#b3a28a","#777b62"].map(c=><span key={c} className="h-4 w-4 rounded-full border" style={{background:c}}/>)}</div>}<div style={{fontSize:layout.cardPriceSize}}>590.000đ</div></div>
           ))}
         </div>
       </div>

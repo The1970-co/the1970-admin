@@ -96,6 +96,7 @@ export default function WebsiteSettingsPageClient() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [themePreviewUrl, setThemePreviewUrl] = useState("");
+  const [mobilePreview,setMobilePreview]=useState(false);
   const previewRef = useRef<HTMLIFrameElement>(null);
   const colorInput = navSettings.siteBackgroundColor ?? DEFAULT_SITE_BACKGROUND;
   const themeColor = validBackground(colorInput) ? colorInput : DEFAULT_SITE_BACKGROUND;
@@ -341,7 +342,7 @@ export default function WebsiteSettingsPageClient() {
           navigation={navigation} disabled={!canEdit || saving} canUpload={canUpload}
           onChange={(heroPanel) => patchSettings({heroPanel})} onBusy={setUploadingHero}
           onPreview={openThemePreview} />
-        {themePreviewUrl && <section className="rounded-xl border bg-white p-3"><div className="mb-2 flex justify-between items-center"><b className="text-sm">Xem trước trực tiếp Hero &amp; màu nền website</b><button type="button" className="text-sm underline" onClick={()=>setThemePreviewUrl("")}>Đóng</button></div><iframe ref={previewRef} onLoad={sendThemePreview} src={themePreviewUrl} title="Xem trước Hero website" className="h-[650px] w-full rounded-xl border bg-white" /></section>}
+        {themePreviewUrl && <section className="rounded-xl border bg-white p-3"><div className="mb-2 flex justify-between items-center"><b className="text-sm">Xem trước trực tiếp Hero &amp; màu nền website</b><button type="button" className="text-sm underline" onClick={()=>setThemePreviewUrl("")}>Đóng</button></div><div className="mb-2 flex gap-2"><button type="button" onClick={()=>setMobilePreview(false)}>Desktop</button><button type="button" onClick={()=>setMobilePreview(true)}>Mobile · 390px</button></div><iframe style={{width:mobilePreview?390:"100%",maxWidth:"100%",display:"block",marginInline:"auto"}} ref={previewRef} onLoad={sendThemePreview} src={themePreviewUrl} title="Xem trước Hero website" className="h-[650px] w-full rounded-xl border bg-white" /></section>}
 
         <section className="rounded-2xl border border-neutral-200 bg-white p-5">
           <div className="mb-4">
