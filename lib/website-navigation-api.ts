@@ -125,3 +125,7 @@ export function publishWebsiteNavigation(market = "VN") {
     },
   );
 }
+
+export function saveNavigationScope(scope:"menu"|"collections"|"settings",config:unknown,publish=false,market="VN"){
+ return request(`/website/navigation/scope/${scope}${publish?"/publish":""}?market=${encodeURIComponent(market)}`,{method:publish?"POST":"PATCH",body:JSON.stringify({config})});
+}

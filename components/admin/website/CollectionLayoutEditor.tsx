@@ -60,7 +60,7 @@ export default function CollectionLayoutEditor({
   ] as const;
 
   return (
-    <details className="rounded-2xl border border-neutral-200 bg-white p-5">
+    <details open className="rounded-2xl border border-neutral-200 bg-white p-5">
       <summary className="cursor-pointer text-lg font-semibold">Giao diện trang danh mục</summary><FontLoader/>
       <p className="mt-2 text-sm text-neutral-600">Chọn danh mục để chỉnh banner đầu trang và kích thước ảnh sản phẩm. Bấm Xuất bản để đưa thay đổi lên website.</p>
       <label className="mt-4 block text-sm">Danh mục

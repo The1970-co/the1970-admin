@@ -1,10 +1,10 @@
 "use client";
+import WebsiteWorkspaceNav from "./WebsiteWorkspaceNav";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getWebsiteNavigation,
-  publishWebsiteNavigation,
-  saveWebsiteNavigation,
+  saveNavigationScope,
   type WebsiteNavColumn,
   type WebsiteNavItem,
   type WebsiteNavLink,
@@ -157,11 +157,11 @@ function normalizeConfig(row: any): WebsiteNavigationConfig {
   };
 }
 
-export default function WebsiteNavigationPageClient() {
+export default function WebsiteNavigationPageClient({collectionsOnly=false}:{collectionsOnly?:boolean}={}) {
   const { can } = useAuth();
   const canEdit = can("website.edit");
   const canDelete = can("website.delete");
-  const canPublish = can("website.publish");
+  const canPublish = canEdit && can("website.publish");
   const canUpload = can("website.image.upload");
 
   const [config, setConfig] = useState<WebsiteNavigationConfig>({
@@ -397,30 +397,11 @@ export default function WebsiteNavigationPageClient() {
     finally{setUploadingPromoId("");}
   }
 
-  async function menuConfigForSave(): Promise<WebsiteNavigationConfig> {
-    const row = await getWebsiteNavigation("VN");
-    const latest = row?.draftConfig || row?.publishedConfig;
-    const latestSettings = latest?.settings as CollectionSettings | undefined;
-    const settings: CollectionSettings = {
-      ...config.settings,
-      ...latestSettings,
-      collectionLayouts: { ...savedLayouts, ...latestSettings?.collectionLayouts, ...collectionChanges },
-    };
-    return {
-      ...config,
-      version: Math.max(2, Number(config.version || 2)),
-      settings,
-    };
-  }
-
   async function save() {
     try {
       setSaving(true);
       setError("");
-      await saveWebsiteNavigation(
-        await menuConfigForSave(),
-        "VN",
-      );
+      await saveNavigationScope(collectionsOnly?"collections":"menu",collectionsOnly?{settings:{collectionLayouts:collectionChanges}}:{items:config.items},false);
       autoLinkIds.current.clear();
       manualLinkIds.current.clear();
     } catch (e) {
@@ -436,14 +417,11 @@ export default function WebsiteNavigationPageClient() {
     try {
       setPublishing(true);
       setError("");
-      await saveWebsiteNavigation(
-        await menuConfigForSave(),
-        "VN",
-      );
+      await saveNavigationScope(collectionsOnly?"collections":"menu",collectionsOnly?{settings:{collectionLayouts:layouts}}:{items:config.items},true);
       autoLinkIds.current.clear();
       manualLinkIds.current.clear();
-      await publishWebsiteNavigation("VN");
-      alert("Đã xuất bản menu website.");
+
+      alert(collectionsOnly?"Đã xuất bản giao diện danh mục.":"Đã xuất bản menu website.");
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Không xuất bản được menu website.",
@@ -462,17 +440,17 @@ export default function WebsiteNavigationPageClient() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-neutral-100">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-neutral-100"><WebsiteWorkspaceNav/>
       <div className="z-30 flex shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-6 py-4">
         <div>
           <div className="text-xs font-semibold uppercase tracking-[.18em] text-neutral-400">
-            Website / Menu
+            Website / {collectionsOnly?"Danh mục":"Menu"}
           </div>
           <h1 className="mt-1 text-xl font-semibold">
-            Menu website
+            {collectionsOnly?"Giao diện trang danh mục":"Menu website"}
           </h1>
           <p className="mt-1 text-sm text-neutral-500">
-            Menu global trên toàn website. Mega menu hỗ trợ nhiều promo ảnh, GIF và video.
+            {collectionsOnly?"Banner, lưới sản phẩm và thao tác mua nhanh.":"Menu global trên toàn website. Mega menu hỗ trợ nhiều promo ảnh, GIF và video."}
           </p>
         </div>
 
@@ -518,7 +496,22 @@ export default function WebsiteNavigationPageClient() {
         </div>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)] gap-0 overflow-hidden">
+      {collectionsOnly?<main className="flex-1 overflow-auto p-4">          <div className="mx-auto mb-6 max-w-6xl">
+              <CollectionLayoutEditor
+                options={Array.from(collectionOptions, ([slug, label]) => ({ slug, label }))}
+                layouts={layouts}
+                onChange={(slug, patch) => setCollectionChanges(old => ({
+                  ...old,
+                  [slug]: normalizeCollectionLayout({ ...(old[slug] || savedLayouts[slug]), ...patch }),
+                }))}
+                canEdit={canEdit}
+                canUpload={canUpload}
+                busy={saving || publishing || uploadingCollection || Boolean(uploadingPromoId)}
+                onUploading={setUploadingCollection}
+              />
+
+          </div>
+</main>:<div className="grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)] gap-0 overflow-hidden">
         <aside className="min-h-0 overflow-y-auto border-r border-neutral-200 bg-white p-4">
           <div className="mb-3 flex items-center justify-between">
             <div className="text-sm font-semibold">Menu trên cùng</div>
@@ -565,21 +558,6 @@ export default function WebsiteNavigationPageClient() {
         </aside>
 
         <main className="min-h-0 overflow-y-auto p-6">
-          <div className="mx-auto mb-6 max-w-6xl">
-              <CollectionLayoutEditor
-                options={Array.from(collectionOptions, ([slug, label]) => ({ slug, label }))}
-                layouts={layouts}
-                onChange={(slug, patch) => setCollectionChanges(old => ({
-                  ...old,
-                  [slug]: normalizeCollectionLayout({ ...(old[slug] || savedLayouts[slug]), ...patch }),
-                }))}
-                canEdit={canEdit}
-                canUpload={canUpload}
-                busy={saving || publishing || uploadingCollection || Boolean(uploadingPromoId)}
-                onUploading={setUploadingCollection}
-              />
-
-          </div>
           {!selected ? (
             <div className="rounded-2xl border border-dashed border-neutral-300 bg-white p-10 text-center text-sm text-neutral-500">
               Chọn một menu bên trái hoặc tạo menu mới.
@@ -852,7 +830,7 @@ export default function WebsiteNavigationPageClient() {
             </div>
           )}
         </main>
-      </div>
+      </div>}
     </div>
   );
 }

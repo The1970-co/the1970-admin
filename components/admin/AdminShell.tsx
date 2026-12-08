@@ -36,13 +36,23 @@ const MENU: MenuItem[] = [
     permission: PERMISSIONS.MENU_PRODUCTS,
     children: [
       { href: "/products", label: "Danh sách", permission: PERMISSIONS.MENU_PRODUCTS },
-      { href: "/website/products", label: "Sản phẩm website", permission: PERMISSIONS.MENU_WEBSITE_PRODUCTS },
-      { href: "/website/homepage", label: "Trang chủ website", permission: PERMISSIONS.MENU_WEBSITE_HOMEPAGE },
-      { href: "/website/navigation", label: "Menu website", permission: PERMISSIONS.MENU_WEBSITE_NAVIGATION },
-      { href: "/website/settings", label: "Cài đặt website", permission: PERMISSIONS.MENU_WEBSITE_SETTINGS },
       { href: "/promotions", label: "Khuyến mại", permission: PERMISSIONS.MENU_PROMOTIONS },
       { href: "/control/product-categories", label: "Danh mục", permission: PERMISSIONS.MENU_PRODUCT_CATEGORIES },
       { href: "/control/suppliers", label: "Nhà cung cấp", permission: PERMISSIONS.MENU_SUPPLIERS },
+    ],
+  },
+  {
+    label: "Website",
+    permission: PERMISSIONS.MENU_WEBSITE,
+    children: [
+      { href: "/website/homepage", label: "Trang chủ", permission: PERMISSIONS.MENU_WEBSITE_HOMEPAGE },
+      { href: "/website/navigation", label: "Menu website", permission: PERMISSIONS.MENU_WEBSITE_NAVIGATION },
+      { href: "/website/collections", label: "Trang danh mục", permission: PERMISSIONS.MENU_WEBSITE_NAVIGATION },
+      { href: "/website/product-detail", label: "Chi tiết sản phẩm", permission: PERMISSIONS.MENU_WEBSITE_HOMEPAGE },
+      { href: "/website/landing", label: "Landing Page", permission: PERMISSIONS.MENU_WEBSITE_HOMEPAGE },
+      { href: "/website/fonts", label: "Thư viện font", permission: PERMISSIONS.MENU_WEBSITE_SETTINGS },
+      { href: "/website/settings", label: "Cài đặt website", permission: PERMISSIONS.MENU_WEBSITE_SETTINGS },
+      { href: "/website/products", label: "Sản phẩm website", permission: PERMISSIONS.MENU_WEBSITE_PRODUCTS },
     ],
   },
   {
@@ -178,10 +188,14 @@ function getHeaderStaffName(user: any) {
 }
 
 const WEBSITE_MENU_ROUTES: ReadonlyArray<readonly [string, string]> = [
-  ["/website/products", PERMISSIONS.MENU_WEBSITE_PRODUCTS],
   ["/website/homepage", PERMISSIONS.MENU_WEBSITE_HOMEPAGE],
   ["/website/navigation", PERMISSIONS.MENU_WEBSITE_NAVIGATION],
+  ["/website/collections", PERMISSIONS.MENU_WEBSITE_NAVIGATION],
+  ["/website/product-detail", PERMISSIONS.MENU_WEBSITE_HOMEPAGE],
+  ["/website/landing", PERMISSIONS.MENU_WEBSITE_HOMEPAGE],
+  ["/website/fonts", PERMISSIONS.MENU_WEBSITE_SETTINGS],
   ["/website/settings", PERMISSIONS.MENU_WEBSITE_SETTINGS],
+  ["/website/products", PERMISSIONS.MENU_WEBSITE_PRODUCTS],
 ];
 
 function getWebsiteMenuPermission(pathname: string) {

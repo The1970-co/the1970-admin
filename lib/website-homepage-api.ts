@@ -127,7 +127,7 @@ export function publishHomepage(
 }
 
 export async function uploadHomepageVideo(file: File): Promise<string> {
-  if (file.size > 50 * 1024 * 1024) throw new Error("Video hoặc GIF tối đa 50 MB.");
+  if (file.size > 50 * 1024 * 1024) throw new Error("Video tối đa 50 MB.");
   if (!["video/mp4", "video/webm", "image/gif"].includes(file.type)) throw new Error("Chọn file MP4, WebM hoặc GIF.");
   const form = new FormData();
   form.append("file", file);
@@ -136,6 +136,13 @@ export async function uploadHomepageVideo(file: File): Promise<string> {
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new Error(Array.isArray(json?.message) ? json.message.join(", ") : json?.message || `Upload video thất bại (${res.status})`);
   const url = json?.data?.url || json?.url;
-  if (typeof url !== "string" || !url.startsWith("https://")) throw new Error("Backend không trả URL media hợp lệ.");
+  if (typeof url !== "string" || !url.startsWith("https://")) throw new Error("Backend không trả URL video hợp lệ.");
   return url;
 }
+
+export const listLandingPages=()=>request("/website/homepage/landing");
+export const createLandingPage=(slug:string,title:string)=>request("/website/homepage/landing",{method:"POST",body:JSON.stringify({slug,title})});
+export const getLandingPage=(slug:string)=>request(`/website/homepage/landing/${encodeURIComponent(slug)}`);
+export const saveLandingPage=(slug:string,config:HomepageConfig)=>request(`/website/homepage/landing/${encodeURIComponent(slug)}`,{method:"PATCH",body:JSON.stringify({config})});
+export const publishLandingPage=(slug:string)=>request(`/website/homepage/landing/${encodeURIComponent(slug)}/publish`,{method:"POST"});
+export const saveProductDetailSettings=(config:unknown,publish=false)=>request(`/website/homepage/detail${publish?"/publish":""}?market=VN`,{method:publish?"POST":"PATCH",body:JSON.stringify({config})});

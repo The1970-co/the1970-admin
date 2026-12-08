@@ -1,4 +1,5 @@
 "use client";
+import WebsiteWorkspaceNav from "./WebsiteWorkspaceNav";
 import NumberStepper from "./NumberStepper";
 
 import HeroPanelEditor from "./HeroPanelEditor";
@@ -11,8 +12,8 @@ import {
 } from "@/lib/website-settings-api";
 import {
   getWebsiteNavigation,
-  publishWebsiteNavigation,
-  saveWebsiteNavigation,
+  saveNavigationScope,
+
   type WebsiteNavigationConfig,
   type WebsiteNavigationSettings as BaseNavigationSettings,
 } from "@/lib/website-navigation-api";
@@ -275,12 +276,7 @@ export default function WebsiteSettingsPageClient() {
         },
       };
 
-      await saveWebsiteNavigation(nextNavigation, "VN");
-
-      // Các setting header là phần giao diện live nên xuất bản luôn.
-      if (canPublish) {
-        await publishWebsiteNavigation("VN");
-      }
+      await saveNavigationScope("settings",{settings:nextNavigation.settings},canPublish);
 
       setNavigation(nextNavigation);
       setNavSettings(nextNavigation.settings);
@@ -305,7 +301,7 @@ export default function WebsiteSettingsPageClient() {
   }
 
   return (
-    <div className="min-h-full bg-neutral-100 p-6">
+    <div className="min-h-full bg-neutral-100 p-6"><WebsiteWorkspaceNav/>
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex items-start justify-between">
           <div>

@@ -1,0 +1,6 @@
+"use client";
+import {useState} from "react";
+import WebsiteWorkspaceNav from "./WebsiteWorkspaceNav";
+import FontLoader from "@/lib/FontLoader";
+import {fontOptions,fontFamily} from "@/lib/font-library";
+export default function WebsiteFontsClient(){const [q,setQ]=useState(""),[sample,setSample]=useState("THE 1970 — Phong cách vượt thời gian"),[font,setFont]=useState("SERIF");return <div className="bg-neutral-100 min-h-screen"><WebsiteWorkspaceNav/><FontLoader/><div className="mx-auto max-w-4xl space-y-3 p-5"><h1 className="text-xl font-semibold">Thư viện font chung</h1><p className="text-sm text-neutral-500">Chọn font để xem mẫu; font Google được tải khi dùng. Không thay đổi cấu hình website tại đây.</p><input className="w-full rounded border p-2" placeholder="Tìm font" value={q} onChange={e=>setQ(e.target.value)}/><input className="w-full rounded border p-2" value={sample} onChange={e=>setSample(e.target.value)}/><div className="rounded-xl border bg-white p-8 text-3xl" style={{fontFamily:fontFamily(font)}}>{sample}</div><div className="grid gap-2 sm:grid-cols-3">{fontOptions.filter(([,name])=>name.toLowerCase().includes(q.toLowerCase())).map(([id,name])=><button key={id} onClick={()=>setFont(id)} className={`rounded border bg-white p-3 text-left text-sm ${id===font?"border-black":""}`}>{name}</button>)}</div></div></div>}

@@ -1,4 +1,7 @@
 "use client";
+import WebsiteWorkspaceNav from "./WebsiteWorkspaceNav";
+import CampaignSettings from "./CampaignSettings";
+import {getLandingPage,saveLandingPage,publishLandingPage,saveProductDetailSettings} from "@/lib/website-homepage-api";
 import NumberStepper from "./NumberStepper";
 import {fontOptions,fontFamily} from "@/lib/font-library";
 import FontLoader from "@/lib/FontLoader";
@@ -13,7 +16,7 @@ import { uploadWebsiteImage } from "@/lib/website-products-api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import "./homepage-editor-compact.css";
 import ProductDetailLayoutSettings from "./ProductDetailLayoutSettings";
-import type { ProductDetailConfig } from "@/lib/product-detail-presets";
+import {normalizeDetailConfig, type ProductDetailConfig} from "@/lib/product-detail-presets";
 type HeroVideoFields = { enabled?: boolean;  videoLayout?: "wide" | "portrait1" | "portrait2" | "portrait3"; videoUrls?: string[]; videoMobile?: "first" | "all"; videoGap?: number; videoFit?: "cover" | "contain"; videoGroupWidth?: number; videoAlign?: "left" | "center" | "right"; videoSizing?: "natural" | "equal"; videoBackground?: "theme" | "transparent" | "custom"; videoBackgroundColor?: string; videoSoundDefault?: boolean; videoSoundControl?: boolean; videoAudioIndex?: number; videoVolume?: number; videoShowMute?: boolean; videoShowPause?: boolean; videoSoundOnce?: boolean; videoPauseOffscreen?: boolean; videoClickReplay?: boolean };
 type HeroVideoItem = HomepageItem & HeroVideoFields;
 function heroVideoConfig(item: HomepageItem) {
@@ -33,7 +36,7 @@ function heroVideoConfig(item: HomepageItem) {
     volume: typeof v.videoVolume === "number" && Number.isFinite(v.videoVolume) ? Math.max(1,Math.min(100,v.videoVolume)) : 100};
 }
 
-type HomepageWithDetail = HomepageConfig & { productDetailConfig?: ProductDetailConfig };
+type HomepageWithDetail = HomepageConfig & { productDetailConfig?: ProductDetailConfig; pageTitle?:string; campaign?:Record<string,any> };
 
 
 // Decorative Unicode letters are characters, not CSS fonts.
@@ -126,15 +129,22 @@ function blankBlock(type:HomepageBlockType):HomepageBlock{
   };
 }
 
-export default function WebsiteHomepagePageClient(){
+export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}:{landingSlug?:string;detailOnly?:boolean}={}){
   const { can } = useAuth();
   const canEdit = can("website.edit");
   const canDelete = can("website.delete");
-  const canPublish = can("website.publish");
+  const canPublish = canEdit && can("website.publish");
   const canUpload = can("website.image.upload");
   const [config,setConfig]=useState<HomepageWithDetail>({version:1,blocks:[]});
   const [selectedId,setSelectedId]=useState("");
-  const [detailSettingsOpen,setDetailSettingsOpen]=useState(false);
+  const revealBlockRef=useRef<string | null>(null);
+  useEffect(()=>{
+    if(revealBlockRef.current!==selectedId)return;
+    revealBlockRef.current=null;
+    document.getElementById(`homepage-block-${selectedId}`)?.scrollIntoView({block:"start",behavior:"auto"});
+  },[selectedId]);
+  const detailSettingsOpen=detailOnly;
+  const pageLabel=landingSlug?"Landing Page":detailOnly?"Chi tiết sản phẩm":"Trang chủ";
   const [loading,setLoading]=useState(true);
   const [saving,setSaving]=useState(false);
   const [publishing,setPublishing]=useState(false);
@@ -149,15 +159,16 @@ export default function WebsiteHomepagePageClient(){
   const previewUrl=useMemo(()=>{
     if(typeof window==="undefined")return "";
     const configured=(process.env.NEXT_PUBLIC_STOREFRONT_URL||"").trim().replace(/\/$/,"");
-    if(configured)return `${configured}/?cmsPreview=1`;
+    const path=landingSlug?`/pages/${encodeURIComponent(landingSlug)}`:"/";
+    if(configured)return `${configured}${path}?cmsPreview=1`;
     const host=window.location.hostname;
-    if(host==="localhost"||host==="127.0.0.1")return "http://localhost:3002/?cmsPreview=1";
-    return "https://web.the1970.co/?cmsPreview=1";
-  },[]);
+    if(host==="localhost"||host==="127.0.0.1")return `http://localhost:3002${path}?cmsPreview=1`;
+    return `https://web.the1970.co${path}?cmsPreview=1`;
+  },[landingSlug]);
 
   useEffect(()=>{
     function onMessage(event:MessageEvent){
-      if(event.source!==previewFrameRef.current?.contentWindow)return;
+      if(event.source!==previewFrameRef.current?.contentWindow || event.origin!==new URL(previewUrl).origin)return;
       const data=event.data;
       if(!data||typeof data!=="object")return;
 
@@ -184,7 +195,7 @@ export default function WebsiteHomepagePageClient(){
 
     window.addEventListener("message",onMessage);
     return()=>window.removeEventListener("message",onMessage);
-  },[]);
+  },[previewUrl]);
 
   useEffect(()=>{
     if(!previewOpen||!previewReady)return;
@@ -193,14 +204,14 @@ export default function WebsiteHomepagePageClient(){
       config,
       selectedBlockId:selectedId,
       selectedItemId,
-    },"*");
+    },new URL(previewUrl).origin);
   },[config,previewOpen,previewReady,selectedId,selectedItemId]);
 
   useEffect(()=>{ void load(); },[]);
   async function load(){
     try{
       setLoading(true);setError("");
-      const row=await getHomepageAdmin("VN");
+      const row=landingSlug?await getLandingPage(landingSlug):await getHomepageAdmin("VN");
       const next=(row?.draftConfig||row?.publishedConfig||{version:1,blocks:[]}) as HomepageWithDetail;
       setConfig(next);setSelectedId(next.blocks?.[0]?.id||"");
     }catch(e){setError(e instanceof Error?e.message:"Không tải được homepage.");}
@@ -214,6 +225,12 @@ export default function WebsiteHomepagePageClient(){
     ...old,blocks:old.blocks.map(b=>b.id===blockId?{...b,items:b.items.map(i=>i.id===itemId?{...i,...patch}:i)}:b)
   }));
 
+  function patchItemStyle(blockId:string,itemId:string,patch:Record<string,any>){
+    setConfig(old=>({...old,blocks:old.blocks.map(b=>b.id!==blockId?b:{...b,items:b.items.map(i=>i.id!==itemId?i:{...i,style:{...cardStyle(i),...patch}})})}));
+  }
+  function patchBlockSettings(blockId:string,patch:Record<string,any>){
+    setConfig(old=>({...old,blocks:old.blocks.map(b=>b.id!==blockId?b:{...b,settings:{...b.settings,...patch}})}));
+  }
   function setHeroCardEnabled(blockId:string,itemId:string,enabled:boolean,exclusive=false){
     if(!canEdit||saving||publishing)return;
     setConfig(old=>({...old,blocks:old.blocks.map(block=>block.id!==blockId?block:{...block,items:block.items.map(item=>item.id===itemId?{...item,enabled}:exclusive?{...item,enabled:false}:item)})}));
@@ -250,16 +267,31 @@ export default function WebsiteHomepagePageClient(){
     const i=config.blocks.findIndex(b=>b.id===id),to=i+dir;if(i<0||to<0||to>=config.blocks.length)return;
     const next=[...config.blocks];[next[i],next[to]]=[next[to],next[i]];setBlocks(next);
   }
-  function addFlexible(){const b=blankBlock("CARD_ROW");b.titleVi="Block linh hoạt";b.items=[blankItem()];b.settings={flexLayout:true,flexColumns:2,flexMobileColumns:1,flexGap:12,flexMobileGap:8};setBlocks([...config.blocks,b]);setSelectedId(b.id);setSelectedItemId(b.items[0].id);}
-  function addBlock(type:HomepageBlockType){const b=blankBlock(type);setBlocks([...config.blocks,b]);setSelectedId(b.id);}
+  function addFlexible(){
+    if(!canEdit||saving||publishing)return;
+    const b=blankBlock("CARD_ROW");
+    b.titleVi="Block linh hoạt mới";
+    b.items=[blankItem()];
+    b.settings={flexLayout:true,flexColumns:1,flexMobileColumns:1,flexGap:12,flexMobileGap:8};
+    // Append with a functional update; never replace the selected block.
+    setConfig(old=>({...old,blocks:[...old.blocks,b]}));
+    revealBlockRef.current=b.id;
+    setSelectedId(b.id);setSelectedItemId(b.items[0].id);setError("");
+    showNotice("Đã thêm block mới vào cuối danh sách (chưa lưu)");
+  }
+  function addBlock(type:HomepageBlockType){if(!canEdit||saving||publishing)return;const b=blankBlock(type);setConfig(old=>({...old,blocks:[...old.blocks,b]}));revealBlockRef.current=b.id;setSelectedId(b.id);setSelectedItemId(b.items[0]?.id||"");showNotice("Đã thêm block mới (chưa lưu)");}
   function duplicateBlock(b:HomepageBlock){
     const copy:HomepageBlock={...structuredClone(b),id:uid("block"),titleVi:`${b.titleVi} — bản sao`,
       items:b.items.map(i=>({...i,id:uid("item"),images:i.images.map(img=>({...img,id:uid("image")}))}))};
     setBlocks([...config.blocks,copy]);setSelectedId(copy.id);
   }
   function deleteBlock(id:string){
-    if(!confirm("Xóa block này?"))return;
-    const next=config.blocks.filter(b=>b.id!==id);setBlocks(next);if(selectedId===id)setSelectedId(next[0]?.id||"");
+    if(!canDelete||saving||publishing)return;
+    const index=config.blocks.findIndex(b=>b.id===id);
+    if(index<0||!confirm(`Xóa block “${config.blocks[index].titleVi||config.blocks[index].type}”? Các block khác giữ nguyên. Thay đổi chưa xuất bản.`))return;
+    const next=config.blocks.filter(b=>b.id!==id);
+    setConfig(old=>({...old,blocks:old.blocks.filter(b=>b.id!==id)}));
+    if(selectedId===id){const nextId=next[Math.min(index,next.length-1)]?.id||"";revealBlockRef.current=nextId||null;setSelectedId(nextId);setSelectedItemId("");}
   }
   function addItem(blockId:string){const b=config.blocks.find(x=>x.id===blockId);if(b){if(!b.settings?.flexLayout&&((b.type==="STORY_WIDE"&&b.items.length>=1)||(b.type==="STORY_SPLIT"&&b.items.length>=2)||(b.type==="HERO_SPLIT"&&b.items.length>=6))){setError("Mẫu cố định đã đủ vị trí. Bật Block linh hoạt để thêm thẻ hiển thị.");return;}const item=blankItem();patchBlock(blockId,{items:[...b.items,item]});setSelectedItemId(item.id);}}
   function removeItem(blockId:string,itemId:string){const b=config.blocks.find(x=>x.id===blockId);if(b)patchBlock(blockId,{items:b.items.filter(i=>i.id!==itemId)});}
@@ -315,8 +347,8 @@ export default function WebsiteHomepagePageClient(){
     try{
       setSaving(true);
       setError("");
-      await saveHomepageDraft(config,"VN");
-      showNotice("Đã lưu nháp homepage");
+      if(detailOnly)await saveProductDetailSettings(normalizeDetailConfig(config.productDetailConfig),false);else if(landingSlug)await saveLandingPage(landingSlug,config);else await saveHomepageDraft(config,"VN");
+      showNotice("Đã lưu nháp "+pageLabel);
     }
     catch(e){setError(e instanceof Error?e.message:"Không lưu được.");}
     finally{setSaving(false);}
@@ -326,16 +358,15 @@ export default function WebsiteHomepagePageClient(){
     try{
       setPublishing(true);
       setError("");
-      await saveHomepageDraft(config,"VN");
-      await publishHomepage("VN");
-      showNotice("Đã xuất bản homepage");
+      if(detailOnly)await saveProductDetailSettings(normalizeDetailConfig(config.productDetailConfig),true);else if(landingSlug){await saveLandingPage(landingSlug,config);await publishLandingPage(landingSlug);}else{await saveHomepageDraft(config,"VN");await publishHomepage("VN");}
+      showNotice("Đã xuất bản "+pageLabel);
     }catch(e){setError(e instanceof Error?e.message:"Không xuất bản được.");}
     finally{setPublishing(false);}
   }
 
   if(loading)return <div className="p-8 text-sm text-neutral-500">Đang tải...</div>;
 
-  return <div className="homepage-editor min-h-screen bg-neutral-100">
+  return <div className="homepage-editor min-h-screen bg-neutral-100"><WebsiteWorkspaceNav/>
     {notice?(
       <div className="fixed right-6 top-6 z-[100] w-[340px] max-w-[calc(100vw-32px)] rounded-2xl border border-neutral-200 bg-white p-4 shadow-[0_18px_55px_rgba(0,0,0,.16)]">
         <div className="flex items-start gap-3">
@@ -345,7 +376,7 @@ export default function WebsiteHomepagePageClient(){
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-neutral-900">{notice}</div>
             <div className="mt-1 text-xs leading-5 text-neutral-500">
-              Thay đổi đã được ghi nhận trên hệ thống.
+              {notice.includes("chưa lưu")?"Block cũ vẫn giữ nguyên. Bấm Lưu nháp hoặc Xuất bản khi chỉnh xong.":"Thay đổi đã được ghi nhận trên hệ thống."}
             </div>
           </div>
           <button
@@ -406,7 +437,7 @@ export default function WebsiteHomepagePageClient(){
                     config,
                     selectedBlockId:selectedId,
                     selectedItemId,
-                  },"*");
+                  },new URL(previewUrl).origin);
                 },50);
               }}
             />
@@ -416,17 +447,16 @@ export default function WebsiteHomepagePageClient(){
     ):null}
 
     <div className="sticky top-0 z-30 flex items-center justify-between border-b bg-white px-6 py-4">
-      <div><div className="text-xs font-semibold uppercase tracking-[.18em] text-neutral-400">Website / Trang chủ</div><h1 className="mt-1 text-xl font-semibold">Bố cục homepage</h1></div>
+      <div><div className="text-xs font-semibold uppercase tracking-[.18em] text-neutral-400">Website / {pageLabel}</div><h1 className="mt-1 text-xl font-semibold">{landingSlug?config.pageTitle||landingSlug:detailOnly?"Giao diện chi tiết sản phẩm":"Bố cục homepage"}</h1></div>
       <div className="flex gap-2">
-        <button type="button" onClick={()=>setDetailSettingsOpen(v=>!v)} className="rounded-xl border px-4 py-2.5 text-sm font-semibold">{detailSettingsOpen?"Quay lại homepage":"Chi tiết sản phẩm"}</button>
-        <button
+        {!detailOnly&&<button
           type="button"
           onClick={()=>{setPreviewReady(false);setPreviewOpen(true);}}
           className="rounded-xl border border-black bg-white px-4 py-2.5 text-sm font-semibold text-black"
         >
           Xem trước trực tiếp
-        </button>
-        {canEdit ? <button onClick={()=>void save()} disabled={saving} className="rounded-xl border px-4 py-2.5 text-sm font-semibold">{saving?"Đang lưu...":"Lưu nháp"}</button> : null}
+        </button>}
+        {canEdit ? <button onClick={()=>void save()} disabled={saving||publishing} className="rounded-xl border px-4 py-2.5 text-sm font-semibold">{saving?"Đang lưu...":"Lưu nháp"}</button> : null}
         {canPublish ? <button onClick={()=>void publish()} disabled={saving||publishing} className="rounded-xl bg-black px-4 py-2.5 text-sm font-semibold text-white">{publishing?"Đang xuất bản...":"Xuất bản"}</button> : null}
       </div>
     </div>
@@ -434,14 +464,15 @@ export default function WebsiteHomepagePageClient(){
     {error?<div className="m-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>:null}
 
     {detailSettingsOpen?<div className="p-6"><ProductDetailLayoutSettings value={config.productDetailConfig} disabled={!canEdit||saving||publishing} onChange={value=>setConfig(old=>({...old,productDetailConfig:value}))}/></div>:null}
+    {!detailOnly&&<CampaignSettings title={config.pageTitle||""} value={config.campaign||{}} landing={!!landingSlug} canUpload={canUpload} onUploadBusy={setSaving} disabled={!canEdit||saving||publishing} onChange={(campaign,pageTitle)=>setConfig(old=>({...old,campaign,pageTitle:landingSlug?pageTitle:old.pageTitle}))}/>}
     <div hidden={detailSettingsOpen} className="grid min-h-[calc(100vh-78px)] grid-cols-[250px_minmax(0,1fr)]" style={detailSettingsOpen?{display:"none"}:undefined}>
       <aside className="border-r bg-white p-4">
-        <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-400">Các block</div>
+        <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-neutral-400">Các block · {config.blocks.length}</div>
         <div className="space-y-2">
           {config.blocks.map((b,index)=><div key={b.id} className={`rounded-2xl border p-3 ${selectedId===b.id?"border-black bg-neutral-50":"border-neutral-200"}`}>
             <button className="w-full text-left" onClick={()=>{setSelectedId(b.id);setSelectedItemId("");}}>
               <div className="flex items-center justify-between gap-2">
-                <div><div className="text-sm font-semibold">{index+1}. {b.titleVi||b.type}</div><div className="mt-1 text-xs text-neutral-400">{b.type}</div></div>
+                <div><div className="text-sm font-semibold">{index+1}. {b.titleVi||b.type}</div><div className="mt-1 text-xs text-neutral-400">{b.settings?.flexLayout===true?"LINH HOẠT":b.type}</div></div>
                 <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${b.enabled?"bg-emerald-50 text-emerald-700":"bg-neutral-100 text-neutral-500"}`}>{b.enabled?"BẬT":"TẮT"}</span>
               </div>
             </button>
@@ -455,47 +486,32 @@ export default function WebsiteHomepagePageClient(){
         </div>
         {canEdit ? <div className="mt-5 border-t pt-4">
           <div className="mb-2 text-xs font-semibold text-neutral-500">Thêm block</div>
-          <div className="grid gap-2"><button type="button" onClick={addFlexible} className="rounded-lg bg-black px-3 py-2 text-left text-white">+ Block linh hoạt (ảnh / video)</button>{TYPES.map(t=><button key={t.value} onClick={()=>addBlock(t.value)} className="rounded-xl border px-3 py-2 text-left text-sm">+ {t.label}</button>)}</div>
+          <div className="grid gap-2"><button type="button" onClick={addFlexible} disabled={saving||publishing} className="rounded-lg bg-black px-3 py-2 text-left text-white disabled:opacity-50">+ Thêm block linh hoạt mới</button>{TYPES.map(t=><button key={t.value} type="button" disabled={saving||publishing} onClick={()=>addBlock(t.value)} className="rounded-xl border px-3 py-2 text-left text-sm">+ {t.label}</button>)}</div>
         </div> : null}
       </aside>
 
       <main className="homepage-editor-main p-3">
         {!selected?<div className="rounded-2xl border border-dashed bg-white p-10 text-center text-sm text-neutral-500">Chọn một block để sửa.</div>:
         <div key={selected.id} className="space-y-2">
-          <section id={`homepage-block-${selected.id}`} className="scroll-mt-28 rounded-xl border bg-white p-3"><fieldset disabled={!canEdit||saving||publishing} className="min-w-0">
+          <section key={selected.id} id={`homepage-block-${selected.id}`} className="scroll-mt-28 rounded-xl border bg-white p-3"><fieldset disabled={!canEdit||saving||publishing} className="min-w-0">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2"><div className="text-sm font-semibold">Block {config.blocks.findIndex(b=>b.id===selected.id)+1} / {config.blocks.length} · {selected.settings?.flexLayout===true?"Linh hoạt":"Mẫu cố định"}</div>{canDelete&&<button type="button" disabled={saving||publishing} onClick={()=>deleteBlock(selected.id)} className="rounded border border-red-200 px-3 py-1.5 text-xs text-red-700 hover:bg-red-50">Xóa block đang chọn</button>}</div>
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="Tên block trong admin" value={selected.titleVi} onChange={v=>patchBlock(selected.id,{titleVi:v})}/>
-              <label><div className="mb-1 text-xs font-semibold text-neutral-500">Loại block</div>
-                <select disabled={!canEdit} value={selected.type} onChange={e=>patchBlock(selected.id,{type:e.target.value as HomepageBlockType})} className="h-11 w-full rounded-xl border px-3 text-sm disabled:bg-neutral-100">
-                  {TYPES.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}
-                </select>
-              </label>
+              <div><div className="mb-1 text-xs font-semibold text-neutral-500">Loại block (đã chọn khi tạo)</div><div className="rounded-xl border bg-neutral-50 px-3 py-2 text-sm">{selected.settings?.flexLayout===true?"Block linh hoạt":TYPES.find(t=>t.value===selected.type)?.label||selected.type}</div><p className="mt-1 text-xs text-neutral-500">Muốn dùng mẫu khác, thêm block mới ở danh sách bên trái.</p></div>
             </div>
             <label className="mt-4 flex items-center justify-between rounded-xl bg-neutral-50 p-4">
               <div><div className="text-sm font-semibold">Hiển thị block</div><div className="text-xs text-neutral-500">Tắt là block biến mất sau khi xuất bản.</div></div>
               <input disabled={!canEdit} type="checkbox" checked={selected.enabled} onChange={e=>patchBlock(selected.id,{enabled:e.target.checked})} className="h-4 w-4"/>
             </label>
 
-            {selected.type!=="PRODUCT_GRID"&&<FlexibleLayoutEditor block={selected} disabled={!canEdit} onChange={patch=>patchBlock(selected.id,{settings:{...selected.settings,...patch}})} onAdd={addFlexible}/>}
-            <BlockHeadingEditor block={selected} settings={selected.settings||{}} disabled={!canEdit||saving||publishing} onChange={heading=>patchBlock(selected.id,{settings:{...selected.settings,heading}})}/>
-            <BlockDimensionsEditor key={selected.id} block={selected} type={selected.type} settings={selected.settings||{}} onChange={patch=>patchBlock(selected.id,{settings:{...selected.settings,...patch}})}/>
+            {selected.settings?.textOnly===true&&<div className="editor-mode-notice"><span>Block này đang ẩn ảnh theo cấu hình cũ.</span><button type="button" onClick={()=>patchBlock(selected.id,{settings:{...selected.settings,textOnly:false}})}>Khôi phục ảnh / video</button></div>}
+            {selected.type!=="PRODUCT_GRID"&&!selected.settings?.textOnly&&<FlexibleLayoutEditor key={`layout-${selected.id}`} block={selected} disabled={!canEdit||saving||publishing} onChange={patch=>patchBlockSettings(selected.id,patch)} selectedItemId={selectedItemId} onSelectItem={setSelectedItemId} onAddItem={()=>addItem(selected.id)} onItemChange={(item,v)=>patchItemStyle(selected.id,item.id,v)}/>}
+            <BlockHeadingEditor key={`heading-${selected.id}`} block={selected} settings={selected.settings||{}} disabled={!canEdit||saving||publishing} onChange={heading=>patchBlockSettings(selected.id,{heading})}/>
+            <BlockDimensionsEditor key={`dimensions-${selected.id}`} block={selected} type={selected.type} settings={selected.settings||{}} onChange={patch=>patchBlockSettings(selected.id,patch)}/>
+            <CampaignSettings block={selected} value={selected.settings||{}} canUpload={canUpload} onUploadBusy={setSaving} disabled={!canEdit||saving||publishing} onChange={settings=>patchBlock(selected.id,{settings})}/>
             <details className="mt-2 rounded-xl border bg-neutral-50 p-3">
-              <summary className="cursor-pointer font-semibold">Style & khoảng cách của block</summary>
+              <summary className="cursor-pointer font-semibold">Hiệu ứng & trang trí nâng cao <span className="editor-section-hint">Viền, độ mờ, bóng và hiệu ứng cuộn</span></summary>
               <div className="mt-3">
-
-              <div className="grid gap-4 md:grid-cols-4">
-                <Field numeric label="Margin trên (px)" value={String(selected.settings?.marginTopPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,marginTopPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-                <Field numeric label="Margin phải (px)" value={String(selected.settings?.marginRightPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,marginRightPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-                <Field numeric label="Margin dưới (px)" value={String(selected.settings?.marginBottomPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,marginBottomPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-                <Field numeric label="Margin trái (px)" value={String(selected.settings?.marginLeftPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,marginLeftPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-              </div>
-
-              <div className="mt-4 grid gap-4 md:grid-cols-4">
-                <Field numeric label="Padding trên (px)" value={String(selected.settings?.paddingTopPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,paddingTopPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-                <Field numeric label="Padding phải (px)" value={String(selected.settings?.paddingRightPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,paddingRightPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-                <Field numeric label="Padding dưới (px)" value={String(selected.settings?.paddingBottomPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,paddingBottomPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-                <Field numeric label="Padding trái (px)" value={String(selected.settings?.paddingLeftPx ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,paddingLeftPx:Math.max(0,Math.min(240,Number(v||0)))}})}/>
-              </div>
 
               <div className="mt-4 grid gap-4 md:grid-cols-4">
                 <Field numeric label="Bo góc (%)" value={String(selected.settings?.radiusPct ?? 0)} onChange={v=>patchBlock(selected.id,{settings:{...selected.settings,radiusPct:Math.max(0,Math.min(50,Number(v||0)))}})}/>
@@ -612,7 +628,7 @@ export default function WebsiteHomepagePageClient(){
               </div>
               {selectedItemId===item.id&&<fieldset disabled={!canEdit||saving||publishing} className="mt-3 grid min-w-0 gap-3 border-t pt-3 lg:grid-cols-2">
                 <div className="space-y-2">
-                  {selected.settings?.flexLayout===true&&<FlexibleItemEditor item={item} settings={selected.settings} onChange={v=>patchItem(selected.id,item.id,{style:{...cardStyle(item),...v}})}/>}
+                  {selected.settings?.flexLayout===true&&<FlexibleItemEditor item={item} onChange={v=>patchItem(selected.id,item.id,{style:{...cardStyle(item),...v}})}/>}
                   <div className="grid gap-2 sm:grid-cols-2">
                   <Field label="Tiêu đề VI" value={cardFieldValue(item,"titleVi",selected.type==="HERO_SPLIT"&&index>=2&&index<=5)} onChange={v=>patchItem(selected.id,item.id,{titleVi:(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)&&cardStyle(item).pasteFontMode==="CMS"?plainCardText(v):v})} onPaste={(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)?e=>pasteCardText(e,selected.id,item,"titleVi"):undefined} disabled={!canEdit}/>
                   <Field label="Tiêu đề EN" value={cardFieldValue(item,"titleEn",selected.type==="HERO_SPLIT"&&index>=2&&index<=5)} onChange={v=>patchItem(selected.id,item.id,{titleEn:(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)&&cardStyle(item).pasteFontMode==="CMS"?plainCardText(v):v})} onPaste={(selected.type==="HERO_SPLIT"&&index>=2&&index<=5)?e=>pasteCardText(e,selected.id,item,"titleEn"):undefined} disabled={!canEdit}/>
@@ -706,16 +722,16 @@ export default function WebsiteHomepagePageClient(){
                   <details className="rounded-xl border bg-neutral-50 p-3 lg:col-span-2">
                     <summary className="cursor-pointer text-sm font-semibold">Style riêng của thẻ này</summary>
                     <div className="mt-4 grid gap-3 md:grid-cols-4">
-                      <Field numeric label="Margin trên" value={String((item as any).style?.marginTopPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginTopPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
-                      <Field numeric label="Margin phải" value={String((item as any).style?.marginRightPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginRightPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
-                      <Field numeric label="Margin dưới" value={String((item as any).style?.marginBottomPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginBottomPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
-                      <Field numeric label="Margin trái" value={String((item as any).style?.marginLeftPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginLeftPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề ngoài trên" value={String((item as any).style?.marginTopPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginTopPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề ngoài phải" value={String((item as any).style?.marginRightPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginRightPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề ngoài dưới" value={String((item as any).style?.marginBottomPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginBottomPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề ngoài trái" value={String((item as any).style?.marginLeftPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),marginLeftPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
                     </div>
                     <div className="mt-3 grid gap-3 md:grid-cols-4">
-                      <Field numeric label="Padding trên" value={String((item as any).style?.paddingTopPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingTopPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
-                      <Field numeric label="Padding phải" value={String((item as any).style?.paddingRightPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingRightPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
-                      <Field numeric label="Padding dưới" value={String((item as any).style?.paddingBottomPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingBottomPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
-                      <Field numeric label="Padding trái" value={String((item as any).style?.paddingLeftPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingLeftPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề trong trên" value={String((item as any).style?.paddingTopPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingTopPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề trong phải" value={String((item as any).style?.paddingRightPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingRightPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề trong dưới" value={String((item as any).style?.paddingBottomPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingBottomPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
+                      <Field numeric label="Lề trong trái" value={String((item as any).style?.paddingLeftPx ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),paddingLeftPx:Math.max(0,Math.min(160,Number(v||0)))}} as any)}/>
                     </div>
                     <div className="mt-3 grid gap-3 md:grid-cols-4">
                       <Field numeric label="Bo góc (%)" value={String((item as any).style?.radiusPct ?? 0)} onChange={v=>patchItem(selected.id,item.id,{style:{...((item as any).style||{}),radiusPct:Math.max(0,Math.min(50,Number(v||0)))}} as any)}/>
@@ -877,61 +893,41 @@ export default function WebsiteHomepagePageClient(){
 }
 
 function Field({label,value,onChange,placeholder="",onPaste,disabled=false,numeric=false}:{label:string;value:string;onChange:(v:string)=>void;placeholder?:string;onPaste?:(event:ClipboardEvent<HTMLInputElement>)=>void;disabled?:boolean;numeric?:boolean}){
-  return <label><div className="mb-1 text-xs font-semibold text-neutral-500">{label}</div>{numeric?<NumberStepper value={Number(value)||0} min={-240} max={60000} step={label.toLowerCase().includes("line-height")?.05:label.includes("Độ đậm")?100:1} disabled={disabled} onChange={v=>onChange(String(v))}/>:<input value={value} placeholder={placeholder} disabled={disabled} onPaste={onPaste} onChange={e=>onChange(e.target.value)} className="h-11 w-full rounded-xl border px-3 text-sm disabled:opacity-60"/>}</label>
+  return <label><div className="mb-1 text-xs font-semibold text-neutral-500">{label}</div>{numeric?<NumberStepper value={Number(value)||0} min={numericBounds(label)[0]} max={numericBounds(label)[1]} step={numericBounds(label)[2]} disabled={disabled} onChange={v=>onChange(String(v))}/>:<input value={value} placeholder={placeholder} disabled={disabled} onPaste={onPaste} onChange={e=>onChange(e.target.value)} className="h-11 w-full rounded-xl border px-3 text-sm disabled:opacity-60"/>}</label>
 }
 function BlockDimensionField({label,value,min,max,onChange}:{label:string;value:number;min:number;max:number;onChange:(n:number)=>void}) {return <label className="min-w-0"><span className="mb-1 block text-xs text-neutral-500">{label}</span><NumberStepper value={value} min={min} max={max} autoHeight={min===0&&label.startsWith("Cao")} onChange={onChange}/></label>;}
 function BlockDimensionsEditor({block,type,settings,onChange}:{block:HomepageBlock;type:HomepageBlockType;settings:Record<string,any>;onChange:(patch:Record<string,any>)=>void}) {
-  const n=(key:string,fallback:number,min:number,max:number,label:string)=><BlockDimensionField key={key} label={label} value={Number.isFinite(Number(settings[key]))&&settings[key]!=null&&settings[key]!==""?Number(settings[key]):fallback} min={min} max={max} onChange={v=>onChange({[key]:v})}/>;
+  const n=(key:string,fallback:number,min:number,max:number,label:string)=><BlockDimensionField key={key} label={label} value={Number.isFinite(Number(settings[key]))&&settings[key]!=null&&settings[key]!==""?Math.max(min,Math.min(max,Number(settings[key]))):fallback} min={min} max={max} onChange={v=>onChange({[key]:v})}/>;
   const mode=settings.blockBackgroundMode==="SITE"?"SITE":settings.blockBackgroundMode==="CUSTOM"||/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(settings.backgroundColor||""))?"CUSTOM":"SITE";
   const grid=type==="CARD_ROW"||type==="PRODUCT_GRID"||settings.flexLayout===true;
-  const heightLabel=grid?"Cao mỗi ảnh":"Cao vùng ảnh / hero";
-  return <details open className="mt-2 rounded-xl border bg-neutral-50 p-3"><summary className="cursor-pointer font-semibold">Kích thước & nền block</summary>
+  const heightLabel=settings.flexLayout===true?"Cao mặc định mỗi ảnh":grid?"Cao mỗi ảnh":"Cao vùng ảnh / hero";
+  return <details className="mt-2 rounded-xl border bg-neutral-50 p-3"><summary className="cursor-pointer font-semibold">Kích thước & vị trí block <span className="editor-section-hint">Chiều rộng toàn block, nền và khoảng cách trên dưới</span></summary>
     <div className="mt-2 grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"><div className="xl:order-2"><BlockSettingsPreview block={block} kind="dimensions"/></div><div className="min-w-0 xl:order-1">
     <div className="grid grid-cols-2 gap-2">
       {n("blockWidthPct",100,20,100,"Rộng desktop (%)")}
       {n("blockHeightPx",0,0,1600,`${heightLabel} desktop (px)`)}
       {n("blockMobileWidthPct",100,20,100,"Rộng mobile (%)")}
       {n("blockMobileHeightPx",0,0,1200,`${heightLabel} mobile (px)`)}
-      <Field numeric label="Rộng tối đa (px, 0 = không giới hạn)" value={String(settings.maxWidthPx??0)} onChange={v=>onChange({maxWidthPx:Math.max(0,Math.min(2400,Number(v)||0))})}/>
-      <CompactSelect label="Căn block" value={settings.containerAlign||"CENTER"} options={[["LEFT","Trái"],["CENTER","Giữa"],["RIGHT","Phải"]]} onChange={v=>onChange({containerAlign:v})}/>
+      {n("maxWidthPx",0,0,2400,"Rộng tối đa (px, 0 = không giới hạn)")}
+      <PositionPicker label="Căn block" value={settings.containerAlign||"CENTER"} onChange={v=>onChange({containerAlign:v})}/>
       <CompactSelect label="Nền block" value={mode} options={[["SITE","Theo nền website"],["CUSTOM","Màu riêng"]]} onChange={v=>onChange(v==="SITE"?{blockBackgroundMode:"SITE"}:{blockBackgroundMode:"CUSTOM",backgroundColor:settings.backgroundColor||"#ffffff"})}/>
       {mode==="CUSTOM"&&<ColorField label="Màu nền riêng" value={String(settings.backgroundColor||"")} onChange={v=>onChange({backgroundColor:v,blockBackgroundMode:"CUSTOM"})}/>}
     </div>
-    <p className="mt-2 text-xs leading-relaxed text-neutral-500">100% = toàn bộ chiều ngang khả dụng. Cao 0 = bố cục tự động như cũ; nhập 120px trở lên để thay đổi vùng ảnh, không thu phóng chữ. {grid?"Chiều cao áp dụng mỗi ảnh, phần chữ và số hàng tự giãn.":type==="HERO_SPLIT"?"Desktop chỉnh hai cột; mobile chỉnh ảnh Hero chính, các thẻ phụ tự giãn.":type==="FULL_BLEED_HERO"?"Giá trị desktop khác 0 ưu tiên hơn chiều cao Hero (vh); mobile giữ phần danh mục tự giãn.":"Trên mobile, nội dung dài có thể làm thẻ cao hơn giá trị đã chọn."} Tiêu đề, padding và margin tính riêng.</p>
+    <div className="mt-3 border-t pt-3 space-y-2"><div className="text-xs font-semibold">Khoảng cách với các block khác</div><div className="grid grid-cols-2 gap-2">{n("marginTopPx",0,0,240,"Cách block phía trên (px)")}{n("marginBottomPx",0,0,240,"Cách block phía dưới (px)")}</div><p className="text-xs text-neutral-500">Khoảng trống bên ngoài nền block. Nếu muốn chỉnh khoảng cách từ tiêu đề đến ảnh, mở Tiêu đề đầu block.</p><details className="rounded border bg-white p-2"><summary className="cursor-pointer text-xs font-medium">Lề ngang & khoảng trống bên trong nền (nâng cao)</summary><div className="mt-2 grid grid-cols-2 gap-2">{n("marginLeftPx",0,0,240,"Lề ngoài trái")}{n("marginRightPx",0,0,240,"Lề ngoài phải")}{n("paddingTopPx",0,0,240,"Lề trong trên")}{n("paddingBottomPx",0,0,240,"Lề trong dưới")}{n("paddingLeftPx",0,0,240,"Lề trong trái")}{n("paddingRightPx",0,0,240,"Lề trong phải")}</div><p className="mt-2 text-xs text-neutral-500">Lề trong giữ màu nền của block; lề ngoài nằm bên ngoài nền.</p><SpacingDiagram settings={settings}/></details></div>
+    <p className="mt-2 text-xs leading-relaxed text-neutral-500">100% = toàn bộ chiều ngang khả dụng. Cao 0 = bố cục tự động như cũ; nhập 120px trở lên để thay đổi vùng ảnh, không thu phóng chữ. {grid?"Chiều cao áp dụng mỗi ảnh, phần chữ và số hàng tự giãn.":type==="HERO_SPLIT"?"Desktop chỉnh hai cột; mobile chỉnh ảnh Hero chính, các thẻ phụ tự giãn.":type==="FULL_BLEED_HERO"?"Giá trị desktop khác 0 ưu tiên hơn chiều cao Hero (vh); mobile giữ phần danh mục tự giãn.":"Trên mobile, nội dung dài có thể làm thẻ cao hơn giá trị đã chọn."} Khoảng cách tiêu đề đến ảnh chỉnh ở mục Tiêu đề đầu block.</p>
     <button type="button" className="mt-2 rounded-md border bg-white px-2 py-1 text-xs" onClick={()=>onChange({blockWidthPct:100,blockMobileWidthPct:100,blockHeightPx:0,blockMobileHeightPx:0,maxWidthPx:0,containerAlign:"CENTER"})}>Đặt lại kích thước</button>
     </div></div>
   </details>;
 }
 function CaptionHeightField({value,disabled,onChange}:{value:number;disabled:boolean;onChange:(value:number)=>void}) {
-  const [draft,setDraft]=useState(String(value));
-  useEffect(()=>setDraft(String(value)),[value]);
-  return <label className="block"><div className="mb-1 text-xs font-semibold text-neutral-500">Chiều cao nền chữ (px)</div>
-    <input type="number" min={48} max={200} step={1} value={draft} disabled={disabled} className="h-11 w-full rounded-xl border px-3 text-sm disabled:opacity-50"
-      onChange={e=>{const v=e.target.value;setDraft(v);const n=Number(v);if(v.trim()&&Number.isFinite(n)&&n>=48&&n<=200)onChange(cardCaptionHeight(n));}}
-      onBlur={()=>{const next=draft.trim()?cardCaptionHeight(draft):value;setDraft(String(next));onChange(next);}}/>
-  </label>;
+  return <label className="block"><div className="mb-1 text-xs font-semibold text-neutral-500">Chiều cao nền chữ (px)</div><NumberStepper value={value} min={48} max={200} disabled={disabled} onChange={v=>onChange(cardCaptionHeight(v))}/></label>;
 }
 function Area({label,value,onChange}:{label:string;value:string;onChange:(v:string)=>void}){
   return <label><div className="mb-1 text-xs font-semibold text-neutral-500">{label}</div><textarea value={value} onChange={e=>onChange(e.target.value)} rows={4} className="w-full rounded-xl border px-3 py-2 text-sm"/></label>
 }
 
 function SlideDelayField({value,disabled,onChange}:{value:number;disabled:boolean;onChange:(ms:number)=>void}) {
-  const [draft,setDraft]=useState(String(value/1000));
-  useEffect(()=>{setDraft(String(value/1000));},[value]);
-  return <label>
-    <div className="mb-1 text-xs font-semibold text-neutral-500">Đổi ảnh mỗi (giây)</div>
-    <input type="number" min={1.5} max={60} step="any" value={draft} disabled={disabled}
-      onChange={e=>{
-        const v=e.target.value;setDraft(v);
-        const seconds=Number(v);
-        if(v.trim()&&Number.isFinite(seconds)&&seconds>=1.5&&seconds<=60)onChange(slideDelayMs(seconds*1000));
-      }}
-      onBlur={()=>{
-        const ms=draft.trim()?slideDelayMs(Number(draft)*1000):value;
-        setDraft(String(ms/1000));if(ms!==value)onChange(ms);
-      }} className="h-11 w-full rounded-xl border bg-white px-3 text-sm disabled:bg-neutral-100 disabled:opacity-60"/>
-    <div className="mt-1 text-[11px] text-neutral-500">1,5–60 giây</div>
-  </label>;
+  return <label><div className="mb-1 text-xs font-semibold text-neutral-500">Đổi ảnh mỗi (giây)</div><NumberStepper value={value/1000} min={1.5} max={60} step={.5} disabled={disabled} onChange={v=>onChange(slideDelayMs(v*1000))}/></label>;
 }
 
 function HeroVideoEditor({item,disabled,canUpload,onChange,onUpload}:{item:HomepageItem;disabled:boolean;canUpload:boolean;onChange:(p:Partial<HeroVideoItem>)=>void;onUpload:(index:number,file:File)=>void}) {
@@ -1056,8 +1052,8 @@ function BlockSettingsPreview({block,kind}:{block:HomepageBlock;kind:"heading"|"
               {title&&subtitle&&guides&&kind==="heading"&&lineGap>0&&<div aria-hidden="true" style={{height:lineGap*scale,background:"#fbbf2433"}}/>}
               {subtitle&&<div onMouseEnter={()=>setHoverPart("subtitle")} onMouseLeave={()=>setHoverPart(null)} style={{fontFamily:fontFamily(h.subtitleFont),fontSize:subtitleSize*scale,lineHeight:1.35,fontWeight:400,marginTop:title&&!(guides&&kind==="heading")?lineGap*scale:0,color:previewColor(h.subtitleColor,"#111111"),overflowWrap:"anywhere",transition:"color .2s, opacity .2s, transform .2s",...Object.fromEntries(Object.entries(hoverStyle("subtitle")).filter(([,v])=>v!==undefined))}}>{subtitle}</div>}
             </div>:kind==="heading"?<div className="border-b border-dashed p-2 text-center text-[10px] text-neutral-500">{h.enabled===true?"Nhập tiêu đề hoặc mô tả để xem trước":"Tiêu đề đang tắt – chỉ hiển thị ảnh"}</div>:null}
-            {(s.flexLayout===true||block.type==="HERO_SPLIT")?<FlexibleDiagram block={block} mobile={mobile} scale={scale}/>:<div style={{display:"grid",gridTemplateColumns:`repeat(${count},minmax(0,1fr))`,gap:count>1?Math.max(1,8*scale):0,position:"relative"}}>
-              {Array.from({length:count},(_,i)=>{const item=block.type==="PRODUCT_GRID"?undefined:items[i];const src=item?.images?.find(image=>image.url)?.url;const itemStyle=item?cardStyle(item):{};const position=itemStyle.imagePosition;return <div key={i} style={{height:effectiveHeight,position:"relative",overflow:"hidden",background:"#e0e0e0"}}>{src?<img src={src} alt="" loading="lazy" style={{display:"block",width:"100%",height:"100%",objectFit:itemStyle.imageFit==="CONTAIN"?"contain":"cover",objectPosition:position==="TOP"?"top":position==="BOTTOM"?"bottom":position==="LEFT"?"left":position==="RIGHT"?"right":"center"}}/>:<div className="flex h-full items-center justify-center text-[10px] text-neutral-500">{item?.mediaType==="video"?"Video":block.type==="PRODUCT_GRID"?"Ảnh SP":"Ảnh"}</div>}</div>;})}
+            {s.textOnly&&block.type!=="PRODUCT_GRID"?<div className="p-4 text-center" style={{fontFamily:fontFamily(s.textFont),color:previewColor(s.textColor,"#111111")}}><div style={{fontSize:n(mobile?s.textMobileSize:s.textSize,mobile?32:48,12,120)*scale}}>{s.textVi||s.textEn||"Block chữ"}</div><div>{s.bodyVi||s.bodyEn}</div><span className="underline">{s.ctaVi||s.ctaEn}</span></div>:(s.flexLayout===true||block.type==="HERO_SPLIT")?<FlexibleDiagram block={block} mobile={mobile} scale={scale}/>:<div style={{display:"grid",gridTemplateColumns:`repeat(${count},minmax(0,1fr))`,gap:count>1?Math.max(1,8*scale):0,position:"relative"}}>
+              {Array.from({length:count},(_,i)=>{const item=block.type==="PRODUCT_GRID"?undefined:items[i];const src=item?.images?.find(image=>image.url)?.url;const itemStyle=item?cardStyle(item):{};const position=itemStyle.imagePosition;return <div key={i} style={{height:effectiveHeight,position:"relative",overflow:"hidden",background:"#e0e0e0"}}>{item?.mediaType==="video"?<EditorVideoPreview item={item} mobile={mobile} scale={scale}/>:src?<img src={src} alt="" loading="lazy" style={{display:"block",width:"100%",height:"100%",objectFit:itemStyle.imageFit==="CONTAIN"?"contain":"cover",objectPosition:position==="TOP"?"top":position==="BOTTOM"?"bottom":position==="LEFT"?"left":position==="RIGHT"?"right":"center"}}/>:<div className="flex h-full items-center justify-center text-[10px] text-neutral-500">{block.type==="PRODUCT_GRID"?"Ảnh SP":"Ảnh"}</div>}</div>;})}
               {guides&&kind==="dimensions"&&<div aria-hidden="true" style={{position:"absolute",top:0,bottom:0,right:2,borderRight:"1px solid #fff",display:"flex",alignItems:"center",pointerEvents:"none"}}><span className="rounded bg-black/65 px-1 text-[10px] text-white">{height?`${Math.max(120,height)}px`:"Auto"}</span></div>}
             </div>}
           </div>
@@ -1073,22 +1069,39 @@ function BlockSettingsPreview({block,kind}:{block:HomepageBlock;kind:"heading"|"
 function BlockHeadingEditor({block,settings,disabled,onChange}:{block:HomepageBlock;settings:Record<string,any>;disabled:boolean;onChange:(heading:Record<string,any>)=>void}){
   const h=settings.heading||{}; const patch=(v:Record<string,any>)=>onChange({...h,...v});
   const num=(key:string,fallback:number,min:number,max:number,label:string)=><label key={key}><div className="mb-1 text-xs text-neutral-500">{label}</div><NumberStepper value={Number(h[key]??fallback)} min={min} max={max} step={key==="titleFontWeight"?100:1} onChange={v=>patch({[key]:v})}/></label>;
-  return <details className="mt-2 rounded-xl border bg-white p-3"><FontLoader/><summary className="cursor-pointer font-semibold">Tiêu đề đầu block <span className="ml-2 font-normal text-neutral-500">{h.enabled?"Bật":"Tắt"}{h.titleVi?` · ${h.titleVi}`:""}</span></summary><div className="mt-2 grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"><div className="min-w-0 xl:order-2"><BlockSettingsPreview block={block} kind="heading"/></div><fieldset disabled={disabled} className="min-w-0 space-y-2 xl:order-1"><label className="flex items-center gap-2"><input type="checkbox" checked={h.enabled===true} onChange={e=>patch({enabled:e.target.checked})}/> Hiển thị tiêu đề phía trên block</label><div className="grid gap-2 md:grid-cols-2"><Field label="Tiêu đề VI" value={h.titleVi||""} onChange={v=>patch({titleVi:v})}/><Field label="Tiêu đề EN" value={h.titleEn||""} onChange={v=>patch({titleEn:v})}/><Field label="Dòng mô tả VI" value={h.subtitleVi||""} onChange={v=>patch({subtitleVi:v})}/><Field label="Dòng mô tả EN" value={h.subtitleEn||""} onChange={v=>patch({subtitleEn:v})}/><Field label="Link tiêu đề (không bắt buộc)" value={h.link||""} onChange={v=>patch({link:v})}/></div><div className="grid grid-cols-2 gap-2"><CompactSelect label="Font tiêu đề" value={h.titleFont||"SERIF"} options={FONT_OPTIONS} onChange={v=>patch({titleFont:v})}/><CompactSelect label="Font mô tả" value={h.subtitleFont||"SERIF"} options={FONT_OPTIONS} onChange={v=>patch({subtitleFont:v})}/>{num("titleFontSizePx",48,12,120,"Cỡ tiêu đề (px)")}{num("subtitleFontSizePx",20,8,60,"Cỡ mô tả (px)")}{num("titleMobileSizePx",30,12,80,"Tiêu đề mobile (px)")}{num("subtitleMobileSizePx",15,8,40,"Mô tả mobile (px)")}<ColorField label="Màu tiêu đề" value={h.titleColor||"#111111"} onChange={v=>patch({titleColor:v})}/><ColorField label="Màu mô tả" value={h.subtitleColor||"#111111"} onChange={v=>patch({subtitleColor:v})}/><CompactSelect label="Căn chữ" value={h.align||"LEFT"} options={[["LEFT","Trái"],["CENTER","Giữa"],["RIGHT","Phải"]]} onChange={v=>patch({align:v})}/>{num("titleFontWeight",400,100,900,"Độ đậm tiêu đề")}{num("titleLetterSpacingPx",0,-2,12,"Giãn chữ (px)")}{num("lineGapPx",6,0,80,"Gap 2 dòng (px)")}{num("paddingTopPx",24,0,240,"Lề trên (px)")}{num("paddingBottomPx",24,0,240,"Lề dưới (px)")}{num("paddingXPx",32,0,240,"Lề ngang (px)")}{num("maxWidthPx",0,0,2400,"Max width (0 = full)")}<CompactSelect label="Hover chữ" value={h.textHoverEffect||"NONE"} options={HOVER_OPTIONS} onChange={v=>patch({textHoverEffect:v})}/><ColorField label="Màu hover" value={h.textHoverColor||"#777777"} onChange={v=>patch({textHoverColor:v})}/></div></fieldset></div></details>;
+  return <details className="mt-2 rounded-xl border bg-white p-3"><FontLoader/><summary className="cursor-pointer font-semibold">Tiêu đề đầu block <span className="editor-section-hint">Chữ, font, màu và khoảng cách với ảnh · {h.enabled?"Bật":"Tắt"}{h.titleVi?` · ${h.titleVi}`:""}</span></summary><div className="mt-2 grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"><div className="min-w-0 xl:order-2"><BlockSettingsPreview block={block} kind="heading"/></div><fieldset disabled={disabled} className="min-w-0 space-y-2 xl:order-1"><label className="flex items-center gap-2"><input type="checkbox" checked={h.enabled===true} onChange={e=>patch({enabled:e.target.checked})}/> Hiển thị tiêu đề phía trên block</label><div className="grid gap-2 md:grid-cols-2"><Field label="Tiêu đề VI" value={h.titleVi||""} onChange={v=>patch({titleVi:v})}/><Field label="Tiêu đề EN" value={h.titleEn||""} onChange={v=>patch({titleEn:v})}/><Field label="Dòng mô tả VI" value={h.subtitleVi||""} onChange={v=>patch({subtitleVi:v})}/><Field label="Dòng mô tả EN" value={h.subtitleEn||""} onChange={v=>patch({subtitleEn:v})}/><Field label="Link tiêu đề (không bắt buộc)" value={h.link||""} onChange={v=>patch({link:v})}/></div><div className="grid grid-cols-2 gap-2"><CompactSelect label="Font tiêu đề" value={h.titleFont||"SERIF"} options={FONT_OPTIONS} onChange={v=>patch({titleFont:v})}/><CompactSelect label="Font mô tả" value={h.subtitleFont||"SERIF"} options={FONT_OPTIONS} onChange={v=>patch({subtitleFont:v})}/>{num("titleFontSizePx",48,12,120,"Cỡ tiêu đề (px)")}{num("subtitleFontSizePx",20,8,60,"Cỡ mô tả (px)")}{num("titleMobileSizePx",30,12,80,"Tiêu đề mobile (px)")}{num("subtitleMobileSizePx",15,8,40,"Mô tả mobile (px)")}<ColorField label="Màu tiêu đề" value={h.titleColor||"#111111"} onChange={v=>patch({titleColor:v})}/><ColorField label="Màu mô tả" value={h.subtitleColor||"#111111"} onChange={v=>patch({subtitleColor:v})}/><PositionPicker label="Căn chữ" value={h.align||"LEFT"} onChange={v=>patch({align:v})}/>{num("titleFontWeight",400,100,900,"Độ đậm tiêu đề")}{num("titleLetterSpacingPx",0,-2,12,"Giãn chữ (px)")}{num("lineGapPx",6,0,80,"Cách tiêu đề đến mô tả (px)")}{num("paddingTopPx",24,0,240,"Khoảng trống trước tiêu đề (px)")}{num("paddingBottomPx",24,0,240,"Cách tiêu đề đến ảnh (px)")}{num("paddingXPx",32,0,240,"Lề ngang (px)")}{num("maxWidthPx",0,0,2400,"Max width (0 = full)")}<CompactSelect label="Hover chữ" value={h.textHoverEffect||"NONE"} options={HOVER_OPTIONS} onChange={v=>patch({textHoverEffect:v})}/><ColorField label="Màu hover" value={h.textHoverColor||"#777777"} onChange={v=>patch({textHoverColor:v})}/></div></fieldset></div></details>;
 }
 
-function FlexibleLayoutEditor({block,disabled,onChange,onAdd}:{block:HomepageBlock;disabled:boolean;onChange:(p:Record<string,any>)=>void;onAdd:()=>void}){
- const s=block.settings||{};const flex=s.flexLayout===true;const [mobile,setMobile]=useState(false);
+function FlexibleLayoutEditor({block,disabled,onChange,onAddItem,onItemChange,selectedItemId,onSelectItem}:{block:HomepageBlock;disabled:boolean;onChange:(p:Record<string,any>)=>void;onAddItem:()=>void;selectedItemId:string;onSelectItem:(id:string)=>void;onItemChange:(item:HomepageItem,v:Record<string,any>)=>void}){
+ const s=block.settings||{},flex=s.flexLayout===true;const [mobile,setMobile]=useState(false);const setItemId=onSelectItem;
+ const items=block.items.filter(i=>(i as HeroVideoItem).enabled!==false),item=items.find(i=>i.id===selectedItemId)||items[0];
  const n=(k:string,f:number,min:number,max:number,label:string)=><label key={k} className="text-xs">{label}<NumberStepper value={Number(s[k]??f)} min={min} max={max} onChange={v=>onChange({[k]:v})}/></label>;
- const notes:Record<string,string>={FULL_BLEED_HERO:"Một thẻ được ưu tiên hiển thị; các ảnh trong thẻ là slideshow, các thẻ còn lại là phương án thay thế.",HERO_SPLIT:"6 vị trí cố định: Hero trái, intro phải và 4 thẻ nhỏ. Nhân bản giữ nguyên bố cục.",CARD_ROW:"Các thẻ ảnh được xếp theo hàng mặc định.",STORY_WIDE:"Một thẻ lớn; thêm ảnh trong cùng thẻ không tạo cột mới ở mẫu cũ.",STORY_SPLIT:"Hai vị trí ảnh song song; mobile theo bố cục cũ."};
- return <details open className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">Bố cục · {flex?"Linh hoạt":"Mẫu cố định"}</summary><div className="mt-2 grid gap-3 lg:grid-cols-2"><fieldset disabled={disabled} className="space-y-2 min-w-0"><p className="text-xs text-neutral-600">{flex?"Mỗi thẻ là một ô ảnh/video. Thêm ảnh vào cùng thẻ để tạo slideshow; thêm thẻ để tạo ô độc lập.":notes[block.type]}</p><label className="flex gap-2 items-center"><input type="checkbox" checked={flex} onChange={e=>onChange({flexLayout:e.target.checked})}/> Dùng lưới linh hoạt cho block này</label>{flex&&<><div className="flex flex-wrap gap-1">{[[1,"Một cột"],[2,"Hai cột / 2×2"],[3,"Ba cột"],[4,"Bốn cột"]].map(([v,label])=><button key={v} type="button" className="rounded border px-2 py-1 text-xs" onClick={()=>onChange({flexColumns:v})}>{label}</button>)}</div><div className="grid grid-cols-2 gap-2">{n("flexColumns",2,1,6,"Cột desktop")}{n("flexMobileColumns",1,1,4,"Cột mobile")}{n("flexGap",12,0,200,"Khoảng cách ngang desktop")}{n("flexRowGap",12,0,200,"Khoảng cách dọc desktop")}{n("flexMobileGap",8,0,200,"Khoảng cách ngang mobile")}{n("flexMobileRowGap",8,0,200,"Khoảng cách dọc mobile")}</div></>}<button type="button" className="text-xs underline" onClick={onAdd}>+ Tạo block linh hoạt riêng</button></fieldset><div className="min-w-0"><div className="flex gap-1 mb-2"><button type="button" className="rounded border px-2 py-1" onClick={()=>setMobile(false)}>Desktop</button><button type="button" className="rounded border px-2 py-1" onClick={()=>setMobile(true)}>Mobile</button></div><div className="rounded border bg-neutral-50 p-2" style={{maxWidth:mobile?390:undefined,margin:"auto"}}><FlexibleDiagram block={block} mobile={mobile} scale={.65}/></div><p className="text-xs text-neutral-500 mt-1">Sơ đồ vị trí thẻ. Xem trước trực tiếp để kiểm tra giao diện thật.</p></div></div></details>;
+ const notes:Record<string,string>={FULL_BLEED_HERO:"Một Hero lớn; các ảnh trong thẻ tạo slideshow.",HERO_SPLIT:"Hero trái, intro phải và 4 thẻ nhỏ theo mẫu cố định.",CARD_ROW:"Các thẻ xếp theo hàng.",STORY_WIDE:"Một ảnh lớn.",STORY_SPLIT:"Hai ảnh song song."};
+ return <details className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">Bố cục & kích thước từng ảnh <span className="editor-section-hint">Số cột, vị trí, tỷ lệ và khoảng cách ảnh · {flex?"Linh hoạt":"Mẫu cố định"}</span></summary><div className="mt-2 grid items-start gap-3 xl:grid-cols-2"><fieldset disabled={disabled} className="space-y-3 min-w-0"><div className="rounded-lg border bg-neutral-50 p-3 space-y-2"><div className="font-semibold">{flex?"Đang dùng bố cục linh hoạt":"Đang dùng mẫu cố định"}</div>{flex?<><p className="text-xs text-neutral-600">Chọn ảnh bên dưới hoặc bấm ảnh trong minh họa để chỉnh riêng. Các thay đổi chỉ áp dụng block đang chọn.</p><button type="button" className="rounded border bg-white px-2 py-1 text-xs" onClick={()=>{if(confirm("Quay về mẫu cố định? Các thẻ vượt số vị trí của mẫu sẽ không hiển thị, nhưng vẫn giữ dữ liệu."))onChange({flexLayout:false});}}>Quay về mẫu cố định</button></>:<><p className="text-xs text-neutral-600">Mẫu cố định có tỷ lệ riêng. Muốn chỉnh rộng/cao từng ảnh tùy ý, bật bố cục linh hoạt cho chính block này. Ảnh và nội dung vẫn được giữ, nhưng cách xếp ảnh sẽ thay đổi.</p><button type="button" className="rounded bg-neutral-900 px-3 py-2 text-xs text-white" onClick={()=>{if(confirm("Chuyển block đang chọn sang bố cục linh hoạt? Không xóa ảnh, nhưng bố cục sẽ thay đổi. Có thể quay về mẫu cố định."))onChange({flexLayout:true,flexColumns:s.flexColumns??(block.type==="HERO_SPLIT"?2:block.type==="STORY_SPLIT"?2:block.type==="CARD_ROW"?3:1),flexMobileColumns:s.flexMobileColumns??1});}}>Bật chỉnh kích thước từng ảnh</button></>}</div><p className="text-xs text-neutral-500">{flex?"Thêm thẻ = thêm ô ảnh/video. Thêm ảnh vào cùng thẻ = slideshow.":notes[block.type]}</p>{flex&&<><div className="grid grid-cols-4 gap-1">{[1,2,3,4].map(v=><button key={v} type="button" aria-pressed={Number(s[mobile?"flexMobileColumns":"flexColumns"]??(mobile?1:2))===v} className={`rounded border p-2 ${Number(s[mobile?"flexMobileColumns":"flexColumns"]??(mobile?1:2))===v?"border-neutral-900 bg-neutral-100":""}`} onClick={()=>onChange({[mobile?"flexMobileColumns":"flexColumns"]:v,mediaCarousel:false})}><span className="grid gap-0.5 mb-1" style={{gridTemplateColumns:`repeat(${v},1fr)`}}>{Array.from({length:v*2},(_,i)=><span key={i} className="h-3 rounded-sm bg-neutral-300"/>)}</span>{v} cột</button>)}</div>{!s.mediaCarousel?<div className="grid grid-cols-2 gap-2">{n(mobile?"flexMobileColumns":"flexColumns",mobile?1:2,1,mobile?4:6,"Số cột")}{n(mobile?"flexMobileGap":"flexGap",mobile?8:12,0,200,"Cách ngang (px)")}{n(mobile?"flexMobileRowGap":"flexRowGap",mobile?8:12,0,200,"Cách dọc (px)")}</div>:<p className="text-xs">Đang dùng dãy vuốt ngang. Chỉnh rộng từng thẻ bên dưới.</p>}{item&&<div className="rounded-lg border p-2 space-y-2"><div className="flex flex-wrap items-center justify-between gap-1"><div className="font-semibold">Kích thước từng ảnh / video</div><span className="rounded bg-neutral-100 px-2 py-1 text-xs">{mobile?"Mobile":"Desktop"}</span></div><div className="flex flex-wrap gap-1">{items.map((it,i)=><button type="button" key={it.id} onClick={()=>setItemId(it.id)} aria-pressed={it.id===item.id} className={`rounded border px-2 py-1 ${it.id===item.id?"bg-neutral-900 text-white":"bg-white"}`}>{i+1} · {it.mediaType==="video"?"Video":"Ảnh"}</button>)}</div>{!s.mediaCarousel&&<div className="editor-row-placement"><PositionPicker label="Đặt ảnh riêng một hàng" value={cardStyle(item)[mobile?"flexMobileNewRow":"flexNewRow"]===true&&Number(cardStyle(item)[mobile?"flexMobileSpan":"flexSpan"]??1)===flexNumber(s[mobile?"flexMobileColumns":"flexColumns"],mobile?1:2,1,mobile?4:6)?cardStyle(item)[mobile?"flexMobileAlign":"flexAlign"]||"CENTER":""} onChange={v=>onItemChange(item,{[mobile?"flexMobileSpan":"flexSpan"]:flexNumber(s[mobile?"flexMobileColumns":"flexColumns"],mobile?1:2,1,mobile?4:6),[mobile?"flexMobileAlign":"flexAlign"]:v,[mobile?"flexMobileNewRow":"flexNewRow"]:true})}/><p className="text-xs text-neutral-500">Chọn vị trí để ảnh chiếm riêng một hàng. Rộng ảnh bên dưới quyết định kích thước.</p></div>}<FlexibleSizeFields key={item.id+String(mobile)} item={item} settings={s} mobile={mobile} onChange={v=>onItemChange(item,v)}/></div>}<button type="button" className="rounded border px-3 py-2 text-xs" onClick={onAddItem}>+ Thêm ảnh / video vào block này</button></>}</fieldset><div className="min-w-0 self-start"><div className="flex gap-1 mb-2">{[false,true].map(m=><button key={String(m)} type="button" aria-pressed={m===mobile} className={`rounded border px-3 py-1 ${m===mobile?"bg-neutral-900 text-white":"bg-white"}`} onClick={()=>setMobile(m)}>{m?"Mobile":"Desktop"}</button>)}</div><div className="rounded border bg-neutral-50 p-2" style={{maxWidth:mobile?390:undefined,margin:"auto"}}><FlexibleDiagram block={block} mobile={mobile} selectedId={flex?item?.id:undefined} onSelect={flex?setItemId:undefined}/></div><p className="text-xs text-neutral-500 mt-1">{flex?"Bấm ảnh để chọn thẻ cần chỉnh kích thước.":"Minh họa mẫu cố định. Bật chỉnh kích thước từng ảnh để chọn và sửa ảnh tại đây."} Dùng xem trước trực tiếp để kiểm tra giao diện thật.</p></div></div></details>;
 }
-function FlexibleDiagram({block,mobile,scale}:{block:HomepageBlock;mobile:boolean;scale:number}){
- const s=block.settings||{},flex=s.flexLayout===true;const cols=flex?Math.round(Math.max(1,Math.min(6,Number(mobile?s.flexMobileColumns??1:s.flexColumns??2)))):block.type==="HERO_SPLIT"?(mobile?2:4):block.type==="STORY_SPLIT"?(mobile?1:2):block.type==="CARD_ROW"?(mobile?2:3):1;
- const items=block.items.filter(i=>(i as HeroVideoItem).enabled!==false);const visible=flex?items:block.type==="HERO_SPLIT"?items.slice(0,6):block.type==="STORY_WIDE"||block.type==="FULL_BLEED_HERO"?items.slice(0,1):block.type==="STORY_SPLIT"?items.slice(0,2):items;
- return <div style={{display:"grid",gridTemplateColumns:`repeat(${cols},minmax(0,1fr))`,columnGap:Math.max(0,Number(mobile?s.flexMobileGap??8:s.flexGap??12))*scale,rowGap:Math.max(0,Number(mobile?s.flexMobileRowGap??8:s.flexRowGap??12))*scale}}>{visible.map((item,i)=>{const st=cardStyle(item);const span=flex?Math.max(1,Math.min(cols,Number(mobile?st.flexMobileSpan??1:st.flexSpan??1))):block.type==="HERO_SPLIT"?(i===0?(mobile?2:2):i===1?(mobile?2:2):1):1;const src=item.images?.[0]?.url;return <div key={item.id} style={{gridColumn:flex&&(mobile?st.flexMobileNewRow:st.flexNewRow)?`1 / span ${span}`:`span ${span}`,gridRow:!flex&&block.type==="HERO_SPLIT"&&!mobile&&i===0?"span 3":undefined,minWidth:0,padding:flex?Math.max(0,Number(st.flexInset??0))*scale:0}}><div style={{position:"relative",height:flex&&Number(mobile?st.flexMobileHeight:st.flexHeight)>0?Number(mobile?st.flexMobileHeight:st.flexHeight)*scale:undefined,aspectRatio:flex?(mobile?st.flexMobileRatio||st.flexRatio||"4:5":st.flexRatio||"4:5").replace(":","/"):!flex&&block.type==="HERO_SPLIT"&&!mobile&&i===0?"3/5":"4/3",background:"#dedbd5",overflow:"hidden"}}>{src&&item.mediaType!=="video"?<img src={src} alt="" style={{width:"100%",height:"100%",objectFit:"cover"}}/>:null}<span style={{position:"absolute",left:4,top:4,background:"#fffD",fontSize:10,padding:"2px 4px"}}>{i+1} · {item.mediaType==="video"?"Video":"Ảnh"}</span>{flex&&<div style={{position:"absolute",inset:4,display:"flex",flexDirection:"column",justifyContent:st.textPositionY==="TOP"?"flex-start":st.textPositionY==="CENTER"?"center":"flex-end",textAlign:st.textAlign==="RIGHT"?"right":st.textAlign==="LEFT"?"left":"center",pointerEvents:"none"}}>{([['subtitle',item.subtitleVi],['title',item.titleVi],['body',item.bodyVi],['cta',item.ctaVi]] as const).map(([role,text])=>text&&<span key={role} style={{fontFamily:fontFamily(st[role+"Font"]),color:st[role+"Color"]||"#fff",fontSize:Number((mobile?st[role+"MobileSizePx"]:undefined)??st[role+"FontSizePx"]??(role==="title"?24:14))*scale,overflowWrap:"anywhere"}}>{text}</span>)}</div>}</div></div>})}</div>;
-}
-function FlexibleItemEditor({item,settings,onChange}:{item:HomepageItem;settings:Record<string,any>;onChange:(v:Record<string,any>)=>void}){
- const st=cardStyle(item);const n=(k:string,f:number,min:number,max:number,label:string)=><label key={k}>{label}<NumberStepper value={Number(st[k]??f)} min={min} max={max} onChange={v=>onChange({[k]:v})}/></label>;
+const flexNumber=(v:unknown,d:number,min:number,max:number)=>v==null||v===""||!Number.isFinite(Number(v))?d:Math.max(min,Math.min(max,Number(v)));
+function FlexibleSizeFields({item,settings:s,mobile,onChange}:{item:HomepageItem;settings:Record<string,any>;mobile:boolean;onChange:(v:Record<string,any>)=>void}){
+ const st=cardStyle(item), key=(d:string,m:string)=>mobile?m:d, carousel=s.mediaCarousel===true;
+ const n=(k:string,f:number,min:number,max:number,label:string)=><label key={k} className="text-xs">{label}<NumberStepper value={flexNumber(st[k],f,min,max)} min={min} max={max} onChange={v=>onChange({[k]:v})}/></label>;
+ const ratioKey=key("flexRatio","flexMobileRatio"),alignKey=key("flexAlign","flexMobileAlign"),widthKey=key("flexWidthPct","flexMobileWidthPct"),carouselKey=key("flexCarouselWidth","flexMobileCarouselWidth"),rowKey=key("flexNewRow","flexMobileNewRow");
  const ratios=[["1:1","Vuông 1:1"],["4:5","Dọc 4:5"],["3:4","Dọc 3:4"],["4:3","Ngang 4:3"],["16:9","Ngang 16:9"],["2:1","Ngang 2:1"]] as const;
- return <details open className="rounded border p-2"><summary className="font-semibold">Kích thước & vị trí thẻ media</summary><div className="mt-2 grid grid-cols-2 gap-2 text-xs">{n("flexSpan",1,1,Math.max(1,Number(settings.flexColumns??2)),"Chiếm cột desktop")}{n("flexMobileSpan",1,1,Math.max(1,Number(settings.flexMobileColumns??1)),"Chiếm cột mobile")}<CompactSelect label="Tỷ lệ desktop" value={st.flexRatio||"4:5"} options={ratios} onChange={v=>onChange({flexRatio:v})}/><CompactSelect label="Tỷ lệ mobile" value={st.flexMobileRatio||st.flexRatio||"4:5"} options={ratios} onChange={v=>onChange({flexMobileRatio:v})}/>{n("flexHeight",0,0,1600,"Cao desktop (0 = theo tỷ lệ)")}{n("flexMobileHeight",0,0,1200,"Cao mobile (0 = theo tỷ lệ)")}{n("flexInset",0,0,100,"Khoảng trống riêng quanh thẻ")}{n("flexOverlay",24,0,85,"Lớp phủ tối (%)")}<label><input type="checkbox" checked={st.flexNewRow===true} onChange={e=>onChange({flexNewRow:e.target.checked})}/> Xuống hàng desktop</label><label><input type="checkbox" checked={st.flexMobileNewRow===true} onChange={e=>onChange({flexMobileNewRow:e.target.checked})}/> Xuống hàng mobile</label>{([['title','Tiêu đề'],['subtitle','Dòng nhỏ'],['body','Nội dung'],['cta','Nút']] as const).map(([role,label])=>n(role+"MobileSizePx",role==="title"?24:14,8,100,label+" mobile (px)"))}</div></details>;
+ return <div className="space-y-2"><div className="grid grid-cols-2 gap-2">{carousel?<div className="space-y-1"><label className="flex items-center gap-1"><input type="checkbox" checked={flexNumber(st[carouselKey],0,0,100)===0} onChange={e=>onChange({[carouselKey]:e.target.checked?0:flexNumber(mobile?s.carouselMobileWidth:s.carouselWidth,mobile?65:32,20,100)})}/> Rộng theo nhóm</label>{flexNumber(st[carouselKey],0,0,100)>0&&n(carouselKey,mobile?65:32,20,100,"Rộng thẻ trong dãy (%)")}</div>:n(key("flexSpan","flexMobileSpan"),1,1,flexNumber(s[mobile?"flexMobileColumns":"flexColumns"],mobile?1:2,1,mobile?4:6),"Số cột chiếm dụng")}{!carousel&&n(widthKey,100,10,100,"Rộng ảnh trong ô (%)")}<CompactSelect label="Tỷ lệ ảnh" value={st[ratioKey]||st.flexRatio||"4:5"} options={ratios} onChange={v=>onChange({[ratioKey]:v})}/>{n(key("flexHeight","flexMobileHeight"),0,0,mobile?1200:1600,"Cao ảnh (px; 0 = tự động)")}{n("flexInset",0,0,100,"Khoảng trống quanh thẻ (px)")}{!carousel&&<PositionPicker label="Căn ảnh trong ô" value={st[alignKey]||"CENTER"} onChange={v=>onChange({[alignKey]:v})}/>}</div>{!carousel&&<label className="flex items-center gap-2"><input type="checkbox" checked={st[rowKey]===true} onChange={e=>onChange({[rowKey]:e.target.checked})}/> Bắt đầu hàng mới</label>}<p className="text-xs text-neutral-500">{carousel?"Theo nhóm = dùng chiều rộng chung; bỏ chọn để chỉnh 20–100% chiều ngang dãy.":"Số cột quyết định ô chiếm bao nhiêu chỗ. Rộng ảnh 70% chỉ thu ảnh trong ô, không đẩy ảnh bên cạnh."}</p></div>;
 }
+function FlexibleDiagram({block,mobile,selectedId,onSelect,scale:providedScale}:{block:HomepageBlock;mobile:boolean;selectedId?:string;onSelect?:(id:string)=>void;scale?:number}){
+ const ref=useRef<HTMLDivElement>(null),[width,setWidth]=useState(390);useEffect(()=>{const el=ref.current;if(!el)return;const obs=new ResizeObserver(()=>setWidth(el.clientWidth||390));obs.observe(el);return()=>obs.disconnect();},[]);
+ const scale=providedScale??Math.min(1,width/(mobile?390:1440)),s=block.settings||{},flex=s.flexLayout===true,carousel=flex&&s.mediaCarousel===true;
+ const cols=flex?Math.round(flexNumber(mobile?s.flexMobileColumns:s.flexColumns,mobile?1:2,1,mobile?4:6)):block.type==="HERO_SPLIT"?(mobile?2:4):block.type==="STORY_SPLIT"?(mobile?1:2):block.type==="CARD_ROW"?(mobile?2:3):1;
+ const items=block.items.filter(i=>(i as HeroVideoItem).enabled!==false),visible=flex?items:block.type==="HERO_SPLIT"?items.slice(0,6):block.type==="STORY_WIDE"||block.type==="FULL_BLEED_HERO"?items.slice(0,1):block.type==="STORY_SPLIT"?items.slice(0,2):items;
+ return <div ref={ref}><div style={{display:carousel?"flex":"grid",overflowX:carousel?"auto":undefined,gridTemplateColumns:`repeat(${cols},minmax(0,1fr))`,alignItems:"start",columnGap:flexNumber(mobile?s.flexMobileGap:s.flexGap,mobile?8:12,0,200)*scale,rowGap:flexNumber(mobile?s.flexMobileRowGap:s.flexRowGap,mobile?8:12,0,200)*scale}}>{visible.map((item,i)=>{const st=cardStyle(item),span=flex?Math.round(flexNumber(mobile?st.flexMobileSpan:st.flexSpan,1,1,cols)):block.type==="HERO_SPLIT"&&i<2?2:1,src=item.images?.[0]?.url,custom=flexNumber(mobile?st.flexMobileCarouselWidth:st.flexCarouselWidth,0,0,100),basis=custom?Math.max(20,custom):flexNumber(mobile?s.carouselMobileWidth:s.carouselWidth,mobile?65:32,20,100),align=mobile?st.flexMobileAlign:st.flexAlign,mediaWidth=flex&&!carousel?flexNumber(mobile?st.flexMobileWidthPct:st.flexWidthPct,100,10,100):100,h=flexNumber(mobile?st.flexMobileHeight:st.flexHeight,0,0,1600),ratio=flex?(mobile?st.flexMobileRatio||st.flexRatio||"4:5":st.flexRatio||"4:5").replace(":","/"):!mobile&&block.type==="HERO_SPLIT"&&i===0?"3/5":"4/3";return <div key={item.id} style={{flex:carousel?`0 0 ${basis}%`:undefined,gridColumn:flex&&(mobile?st.flexMobileNewRow:st.flexNewRow)?`1 / span ${span}`:`span ${span}`,gridRow:!flex&&block.type==="HERO_SPLIT"&&!mobile&&i===0?"span 3":undefined,minWidth:0,padding:flex?flexNumber(st.flexInset,0,0,100)*scale:0,boxSizing:"border-box"}}><button type="button" onClick={()=>onSelect?.(item.id)} disabled={!onSelect} aria-label={onSelect?`Chọn thẻ ${i+1}`:`Thẻ ${i+1} · mẫu minh họa`} aria-pressed={onSelect?selectedId===item.id:undefined} style={{display:"block",position:"relative",width:`${mediaWidth}%`,marginLeft:align==="LEFT"?0:"auto",marginRight:align==="RIGHT"?0:"auto",height:flex&&h>0?h*scale:undefined,aspectRatio:ratio,background:"#dedbd5",overflow:"hidden",outline:selectedId===item.id?"2px solid #64748b":"none",outlineOffset:-2,padding:0,border:0}}>{src&&item.mediaType!=="video"?<img src={src} alt="" style={{width:"100%",height:"100%",objectFit:"cover"}}/>:item.mediaType==="video"?<EditorVideoPreview item={item} mobile={mobile} scale={scale}/>:null}{flex&&s.innerFrame&&<span style={{position:"absolute",inset:flexNumber(s.frameInset,10,0,50)*scale,border:`${Math.max(.5,flexNumber(s.frameWidth,1,1,8)*scale)}px solid ${s.frameColor||"#c8b47b"}`,borderRadius:flexNumber(s.frameRadius,12,0,60)*scale,pointerEvents:"none"}}/>}<span style={{position:"absolute",left:4,top:4,background:"#fffD",fontSize:10,padding:"2px 4px"}}>{i+1} · {item.mediaType==="video"?"Video":"Ảnh"}</span>{flex&&<span style={{position:"absolute",inset:4,display:"flex",flexDirection:"column",justifyContent:st.textPositionY==="TOP"?"flex-start":st.textPositionY==="CENTER"?"center":"flex-end",textAlign:st.textAlign==="RIGHT"?"right":st.textAlign==="LEFT"?"left":"center",pointerEvents:"none"}}>{([['subtitle',item.subtitleVi],['title',item.titleVi],['body',item.bodyVi],['cta',item.ctaVi]] as const).map(([role,text])=>text&&<span key={role} style={{fontFamily:fontFamily(st[role+"Font"]),color:st[role+"Color"]||"#fff",fontSize:flexNumber((mobile?st[role+"MobileSizePx"]:undefined)??st[role+"FontSizePx"],role==="title"?(mobile?24:32):14,8,120)*scale,overflowWrap:"anywhere"}}>{text}</span>)}</span>}</button></div>})}</div></div>;
+}
+function FlexibleItemEditor({item,onChange}:{item:HomepageItem;onChange:(v:Record<string,any>)=>void}){
+ const st=cardStyle(item);
+ return <details className="rounded border p-2"><summary className="font-semibold">Lớp phủ & cỡ chữ mobile riêng</summary><div className="mt-2 space-y-2"><p className="text-xs text-neutral-500">Chỉnh kích thước và căn ảnh ở mục Bố cục phía trên.</p><div className="grid grid-cols-2 gap-2"><label>Lớp phủ tối (%)<NumberStepper value={flexNumber(st.flexOverlay,24,0,85)} min={0} max={85} onChange={v=>onChange({flexOverlay:v})}/></label>{([['title','Tiêu đề'],['subtitle','Dòng nhỏ'],['body','Nội dung'],['cta','Nút']] as const).map(([role,label])=><label key={role}>{label} mobile (px)<NumberStepper value={flexNumber(st[role+"MobileSizePx"],role==="title"?24:14,8,100)} min={8} max={100} onChange={v=>onChange({[role+"MobileSizePx"]:v})}/></label>)}</div></div></details>;
+}
+
+function SpacingDiagram({settings:s}:{settings:Record<string,any>}){const v=(k:string)=>Math.min(36,Math.max(0,Number(s[k]||0)*.3));return <div className="mt-2 rounded border bg-neutral-100 p-2 text-center text-[10px]"><div className="bg-neutral-300 p-1">Block phía trên</div><div className="text-neutral-600" style={{paddingTop:v("marginTopPx")}}>Lề ngoài trên · {s.marginTopPx??0}px</div><div className="bg-blue-100 border border-blue-300" style={{marginLeft:v("marginLeftPx"),marginRight:v("marginRightPx"),paddingTop:v("paddingTopPx"),paddingBottom:v("paddingBottomPx"),paddingLeft:v("paddingLeftPx"),paddingRight:v("paddingRightPx")}}><div className="text-blue-900">Lề trong · nền block</div><div className="bg-neutral-700 text-white p-3">Tiêu đề / ảnh</div></div><div className="text-neutral-600" style={{paddingBottom:v("marginBottomPx")}}>Lề ngoài dưới · {s.marginBottomPx??0}px</div><div className="bg-neutral-300 p-1">Block phía dưới</div></div>}
+
+function numericBounds(label:string):[number,number,number]{const l=label.toLowerCase();if(l.includes("line-height"))return [.5,3,.05];if(l.includes("độ đậm"))return [100,900,100];if(l.includes("(ms)"))return [1500,60000,500];if(l.includes("số sản phẩm"))return [1,48,1];if(l.includes("cột trái"))return [35,75,1];if(l.includes("viền"))return [0,12,1];if(l.includes("bo góc"))return [0,50,1];if(l.includes("(%)"))return [0,100,1];if(l.includes("giãn chữ"))return [-2,12,.5];if(l.includes("cỡ"))return [8,120,1];if(l.includes("độ rộng"))return [0,1600,10];return [0,240,1];}
+function PositionPicker({label,value,onChange}:{label:string;value:string;onChange:(v:string)=>void}){return <div className="editor-position"><span className="text-xs text-neutral-500">{label}</span><div role="group" aria-label={label} className="editor-segment">{([["LEFT","Trái"],["CENTER","Giữa"],["RIGHT","Phải"]] as const).map(([v,l])=><button key={v} type="button" aria-pressed={value===v} onClick={()=>onChange(v)}><span className="editor-position-icon" style={{justifyContent:v==="LEFT"?"flex-start":v==="RIGHT"?"flex-end":"center"}}><span/></span>{l}</button>)}</div></div>;}
+
+function EditorVideoPreview({item,mobile,scale}:{item:HomepageItem;mobile:boolean;scale:number}){const c=heroVideoConfig(item),urls=c.urls.slice(0,mobile&&c.mobile==="first"?1:c.count).filter(Boolean);return <span style={{position:"absolute",inset:0,display:"flex",gap:c.gap*scale,justifyContent:c.align==="left"?"flex-start":c.align==="right"?"flex-end":"center",background:"#dedbd5"}}>{urls.length?urls.map((url,j)=>/\.gif(?:[?#]|$)/i.test(url)?<img key={url+j} src={url} alt="" style={{width:0,flex:1,minWidth:0,height:"100%",objectFit:c.fit==="contain"?"contain":"cover"}}/>:<video key={url+j} src={url} muted playsInline autoPlay loop preload="metadata" style={{width:0,flex:1,minWidth:0,height:"100%",objectFit:c.fit==="contain"?"contain":"cover",pointerEvents:"none"}}/>):<span style={{margin:"auto"}}>Chưa có video</span>}</span>;}

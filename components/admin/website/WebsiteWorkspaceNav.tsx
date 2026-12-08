@@ -1,0 +1,5 @@
+"use client";
+import Link from "next/link";
+import {usePathname} from "next/navigation";
+import {useAuth} from "@/components/admin/auth/AuthProvider";
+export default function WebsiteWorkspaceNav(){const path=usePathname();const {can}=useAuth();if(!can("website.view")||!can("menu.website"))return null;const links=[["homepage","Trang chủ","menu.website_homepage"],["navigation","Menu","menu.website_navigation"],["collections","Danh mục","menu.website_navigation"],["product-detail","Chi tiết sản phẩm","menu.website_homepage"],["landing","Landing Page","menu.website_homepage"],["fonts","Thư viện font","menu.website_settings"],["settings","Cài đặt","menu.website_settings"],["products","Sản phẩm website","menu.website_products"]];return <nav className="flex flex-wrap gap-1 border-b bg-white px-4 py-2 text-xs" aria-label="Website">{links.filter(([, ,p])=>can(p)).map(([slug,label])=>{const href=`/website/${slug}`;const active=path===href||path.startsWith(href+"/");return <Link key={slug} href={href} aria-current={active?"page":undefined} className={`rounded-md px-3 py-2 ${active?"bg-black text-white":"hover:bg-neutral-100"}`}>{label}</Link>})}</nav>}
