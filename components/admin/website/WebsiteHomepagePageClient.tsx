@@ -152,6 +152,7 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
   const [notice,setNotice]=useState("");
   const [previewOpen,setPreviewOpen]=useState(false);
   const [previewReady,setPreviewReady]=useState(false);
+  const [previewApplied,setPreviewApplied]=useState(false);
   const [liveMobile,setLiveMobile]=useState(false);
   const [selectedItemId,setSelectedItemId]=useState("");
   const previewFrameRef=useRef<HTMLIFrameElement|null>(null);
@@ -168,10 +169,14 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
 
   useEffect(()=>{
     function onMessage(event:MessageEvent){
-      if(event.source!==previewFrameRef.current?.contentWindow || event.origin!==new URL(previewUrl).origin)return;
+      if(!previewUrl || event.source!==previewFrameRef.current?.contentWindow || event.origin!==new URL(previewUrl).origin)return;
       const data=event.data;
       if(!data||typeof data!=="object")return;
 
+      if(data.type==="THE1970_HOMEPAGE_PREVIEW_APPLIED"){
+        setPreviewApplied(true);
+        return;
+      }
       if(data.type==="THE1970_HOMEPAGE_PREVIEW_READY"){
         setPreviewReady(true);
         return;
@@ -293,7 +298,7 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
     setConfig(old=>({...old,blocks:old.blocks.filter(b=>b.id!==id)}));
     if(selectedId===id){const nextId=next[Math.min(index,next.length-1)]?.id||"";revealBlockRef.current=nextId||null;setSelectedId(nextId);setSelectedItemId("");}
   }
-  function addItem(blockId:string){const b=config.blocks.find(x=>x.id===blockId);if(b){if(!b.settings?.flexLayout&&((b.type==="STORY_WIDE"&&b.items.length>=1)||(b.type==="STORY_SPLIT"&&b.items.length>=2)||(b.type==="HERO_SPLIT"&&b.items.length>=6))){setError("Mẫu cố định đã đủ vị trí. Bật Block linh hoạt để thêm thẻ hiển thị.");return;}const item=blankItem();patchBlock(blockId,{items:[...b.items,item]});setSelectedItemId(item.id);}}
+  function addItem(blockId:string){const b=config.blocks.find(x=>x.id===blockId);if(b){if(!b.settings?.flexLayout&&((b.type==="STORY_WIDE"&&b.items.length>=1)||(b.type==="STORY_SPLIT"&&b.items.length>=2)||(b.type==="HERO_SPLIT"&&b.items.length>=6))){setError("Mẫu cố định đã đủ vị trí. Bật Block linh hoạt để thêm thẻ hiển thị.");return;}const item=blankItem();setConfig(old=>({...old,blocks:old.blocks.map(block=>block.id!==blockId?block:{...block,settings:{...block.settings,textOnly:false},items:[...block.items,item]})}));setSelectedItemId(item.id);setError("");showNotice("Đã thêm thẻ. Tải ảnh hoặc video trong thẻ mới bên dưới.");requestAnimationFrame(()=>document.getElementById(`homepage-item-${item.id}`)?.scrollIntoView({behavior:"smooth",block:"center"}));}}
   function removeItem(blockId:string,itemId:string){const b=config.blocks.find(x=>x.id===blockId);if(b)patchBlock(blockId,{items:b.items.filter(i=>i.id!==itemId)});}
   function moveItem(blockId:string,itemId:string,dir:-1|1){
     const b=config.blocks.find(x=>x.id===blockId);if(!b)return;
@@ -310,7 +315,7 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
         const url=await uploadWebsiteImage(file);
         images.push({id:uid("image"),url,altVi:item.titleVi,altEn:item.titleEn,link:item.link});
       }
-      patchItem(blockId,item.id,{images:[...item.images,...images]});
+      setConfig(old=>({...old,blocks:old.blocks.map(b=>b.id!==blockId?b:{...b,settings:{...b.settings,textOnly:false},items:b.items.map(i=>i.id!==item.id?i:{...i,mediaType:"image",images:[...i.images,...images]})})}));showNotice("Đã tải ảnh. Xem trước trực tiếp để kiểm tra.");
     }catch(e){setError(e instanceof Error?e.message:"Upload ảnh thất bại.");}
     finally{setSaving(false);}
   }
@@ -319,10 +324,10 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
     setSaving(true); setError("");
     try {
       const url=await uploadHomepageVideo(file);
-      setConfig(old=>({...old,blocks:old.blocks.map(b=>b.id!==blockId?b:{...b,items:b.items.map(i=>{
+      setConfig(old=>({...old,blocks:old.blocks.map(b=>b.id!==blockId?b:{...b,settings:{...b.settings,textOnly:false},items:b.items.map(i=>{
         if(i.id!==itemId)return i;
         const urls=heroVideoConfig(i).urls; urls[index]=url;
-        return {...i,videoUrls:urls,videoUrl:urls[0]};
+        return {...i,mediaType:"video",videoUrls:urls,videoUrl:urls[0]};
       })})}));
       showNotice("Đã tải video lên. Bấm Xuất bản để áp dụng.");
     } catch(e) { setError(e instanceof Error?e.message:"Upload video thất bại."); }
@@ -405,12 +410,12 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
         <div className="mx-auto flex h-full max-w-[1800px] flex-col overflow-hidden rounded-2xl border border-neutral-300 bg-white shadow-[0_28px_90px_rgba(0,0,0,.35)]">
           <div className="flex h-14 shrink-0 items-center justify-between border-b px-4">
             <div>
-              <div className="text-sm font-semibold">Xem trước trực tiếp homepage</div>
+              <div className="text-sm font-semibold">Xem trước trực tiếp {landingSlug?"Landing Page":"homepage"}</div>
               <div className="text-xs text-neutral-500">Bấm đúng vùng trên website để nhảy về block / thẻ cần sửa. Thay đổi hiện tại chưa cần lưu.</div>
             </div>
             <div className="flex items-center gap-2">
-              <button type="button" className="rounded border px-2 py-1 text-xs" onClick={()=>setLiveMobile(false)}>Desktop</button><button type="button" className="rounded border px-2 py-1 text-xs" onClick={()=>setLiveMobile(true)}>Mobile</button><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${previewReady?"bg-emerald-50 text-emerald-700":"bg-neutral-100 text-neutral-500"}`}>
-                {previewReady?"LIVE":"ĐANG KẾT NỐI"}
+              <button type="button" className="rounded border px-2 py-1 text-xs" onClick={()=>setLiveMobile(false)}>Desktop</button><button type="button" className="rounded border px-2 py-1 text-xs" onClick={()=>setLiveMobile(true)}>Mobile</button><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${previewApplied?"bg-emerald-50 text-emerald-700":"bg-neutral-100 text-neutral-500"}`}>
+                {previewApplied?"LIVE":"CHỜ WEBSITE NHẬN CẤU HÌNH"}
               </span>
               <button
                 type="button"
@@ -426,11 +431,10 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
             <iframe
               ref={previewFrameRef}
               src={previewUrl}
-              title="Homepage visual preview"
+              title={landingSlug?"Landing Page preview":"Homepage visual preview"}
               allow="autoplay; fullscreen"
               className="mx-auto block h-full w-full rounded-xl border bg-white" style={{maxWidth:liveMobile?390:undefined}}
               onLoad={()=>{
-                setPreviewReady(true);
                 window.setTimeout(()=>{
                   previewFrameRef.current?.contentWindow?.postMessage({
                     type:"THE1970_HOMEPAGE_PREVIEW_CONFIG",
@@ -449,9 +453,10 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
     <div className="sticky top-0 z-30 flex items-center justify-between border-b bg-white px-6 py-4">
       <div><div className="text-xs font-semibold uppercase tracking-[.18em] text-neutral-400">Website / {pageLabel}</div><h1 className="mt-1 text-xl font-semibold">{landingSlug?config.pageTitle||landingSlug:detailOnly?"Giao diện chi tiết sản phẩm":"Bố cục homepage"}</h1></div>
       <div className="flex gap-2">
+        {landingSlug&&<a href={`${(process.env.NEXT_PUBLIC_STOREFRONT_URL||"https://web.the1970.co").replace(/\/$/,"")}/pages/${encodeURIComponent(landingSlug)}`} target="_blank" rel="noreferrer" className="rounded-xl border px-3 py-2.5 text-sm">Mở trang đã xuất bản ↗</a>}
         {!detailOnly&&<button
           type="button"
-          onClick={()=>{setPreviewReady(false);setPreviewOpen(true);}}
+          onClick={()=>{setPreviewReady(false);setPreviewApplied(false);setPreviewOpen(true);}}
           className="rounded-xl border border-black bg-white px-4 py-2.5 text-sm font-semibold text-black"
         >
           Xem trước trực tiếp
@@ -504,7 +509,7 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
               <input disabled={!canEdit} type="checkbox" checked={selected.enabled} onChange={e=>patchBlock(selected.id,{enabled:e.target.checked})} className="h-4 w-4"/>
             </label>
 
-            {selected.settings?.textOnly===true&&<div className="editor-mode-notice"><span>Block này đang ẩn ảnh theo cấu hình cũ.</span><button type="button" onClick={()=>patchBlock(selected.id,{settings:{...selected.settings,textOnly:false}})}>Khôi phục ảnh / video</button></div>}
+            {selected.settings?.textOnly===true&&<div className="editor-mode-notice"><span>Block này đang ẩn toàn bộ ảnh theo chế độ chữ cũ. Bấm khôi phục để hiện lại các ảnh đã tải.</span><button type="button" onClick={()=>patchBlock(selected.id,{settings:{...selected.settings,textOnly:false}})}>Khôi phục ảnh / video</button></div>}
             {selected.type!=="PRODUCT_GRID"&&!selected.settings?.textOnly&&<FlexibleLayoutEditor key={`layout-${selected.id}`} block={selected} disabled={!canEdit||saving||publishing} onChange={patch=>patchBlockSettings(selected.id,patch)} selectedItemId={selectedItemId} onSelectItem={setSelectedItemId} onAddItem={()=>addItem(selected.id)} onItemChange={(item,v)=>patchItemStyle(selected.id,item.id,v)}/>}
             <BlockHeadingEditor key={`heading-${selected.id}`} block={selected} settings={selected.settings||{}} disabled={!canEdit||saving||publishing} onChange={heading=>patchBlockSettings(selected.id,{heading})}/>
             <BlockDimensionsEditor key={`dimensions-${selected.id}`} block={selected} type={selected.type} settings={selected.settings||{}} onChange={patch=>patchBlockSettings(selected.id,patch)}/>
@@ -615,7 +620,7 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
               <div className="flex items-center justify-between gap-2">
                 <button type="button" aria-expanded={selectedItemId===item.id} onClick={()=>setSelectedItemId(old=>old===item.id?"":item.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                   {item.images?.[0]?.url?<img src={item.images[0].url} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover"/>:<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-100 text-neutral-400">{index+1}</span>}
-                  <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{index+1}. {item.titleVi||item.titleEn||item.subtitleVi|| (selected.type==="HERO_SPLIT"?(index===0?"Hero trái":index===1?"Intro phải":`Thẻ nhỏ ${index-1}`):"Thẻ chưa đặt tên")}</span><span className="block text-xs text-neutral-400">{item.images.length} ảnh{(selected.type==="HERO_SPLIT"||selected.type==="FULL_BLEED_HERO")&&item.images.length>1?` · ${slidePlaybackOf(item)==="AUTO"?"Tự động":slidePlaybackOf(item)==="MANUAL"?"Thủ công":"Tắt slide"}`:""}</span></span><span aria-hidden="true" className="text-neutral-500">{selectedItemId===item.id?"⌄":"›"}</span></button>
+                  <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{index+1}. {item.titleVi||item.titleEn||item.subtitleVi|| (selected.type==="HERO_SPLIT"?(index===0?"Hero trái":index===1?"Intro phải":`Thẻ nhỏ ${index-1}`):"Thẻ chưa đặt tên")}</span><span className="block text-xs text-neutral-400">{item.mediaType==="video"?(heroVideoConfig(item).urls.some(Boolean)?"Video đã thiết lập":"Chưa có video"):item.images.length?`${item.images.length} ảnh`:"Chưa tải ảnh"}{(selected.type==="HERO_SPLIT"||selected.type==="FULL_BLEED_HERO")&&item.images.length>1?` · ${slidePlaybackOf(item)==="AUTO"?"Tự động":slidePlaybackOf(item)==="MANUAL"?"Thủ công":"Tắt slide"}`:""}</span></span><span aria-hidden="true" className="text-neutral-500">{selectedItemId===item.id?"⌄":"›"}</span></button>
                 <div className="flex flex-wrap items-center gap-2">
                   {selected.type==="FULL_BLEED_HERO" && <>
                     <label className="flex items-center gap-2 rounded border px-2 py-1 text-xs"><input type="checkbox" checked={(item as HeroVideoItem).enabled!==false} disabled={!canEdit||saving||publishing} onChange={e=>setHeroCardEnabled(selected.id,item.id,e.target.checked)}/> Hiển thị thẻ</label>
@@ -657,7 +662,7 @@ export default function WebsiteHomepagePageClient({landingSlug,detailOnly=false}
                     </label>
                     {(item.mediaType||"image")==="video"?(
                       <HeroVideoEditor item={item} disabled={!canEdit||saving||publishing} canUpload={canUpload}
-                        onChange={patch=>patchItem(selected.id,item.id,patch)}
+                        onChange={patch=>{patchItem(selected.id,item.id,patch);if(patch.videoUrl||patch.videoUrls?.some(Boolean))patchBlockSettings(selected.id,{textOnly:false});}}
                         onUpload={(index,file)=>void uploadHeroVideo(selected.id,item.id,index,file)}/>
                     ):null}
                   </>:null}
