@@ -9,6 +9,7 @@ export const ROUTE_PERMISSION_MAP: Record<string, string> = {
   "/products": PERMISSIONS.MENU_PRODUCTS,
   "/website/products": PERMISSIONS.WEBSITE_VIEW,
   "/website/landing": PERMISSIONS.MENU_WEBSITE_HOMEPAGE,
+  "/website/inspiration": PERMISSIONS.MENU_WEBSITE_HOMEPAGE,
   "/website/product-detail": PERMISSIONS.MENU_WEBSITE_HOMEPAGE,
   "/website/collections": PERMISSIONS.MENU_WEBSITE_NAVIGATION,
   "/website/fonts": PERMISSIONS.MENU_WEBSITE_SETTINGS,
