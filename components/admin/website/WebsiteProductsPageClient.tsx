@@ -290,6 +290,11 @@ function Badge({
 
 export default function WebsiteProductsPageClient() {
   const [rows, setRows] = useState<WebsiteRow[]>([]);
+  const [draftSelected,setDraftSelected]=useState<string[]>([]);
+  const [draftPublishing,setDraftPublishing]=useState(false);
+  const [draftProgress,setDraftProgress]=useState('');
+  const [draftPreview,setDraftPreview]=useState<WebsiteRow|null>(null);
+  const [previewIndex,setPreviewIndex]=useState(0);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [groupMode, setGroupMode] = useState<"website" | "internal">("website");
@@ -602,6 +607,17 @@ export default function WebsiteProductsPageClient() {
     }
   }
 
+  async function publishSelectedDrafts() {
+    const targets=rows.filter(row=>row.status==='DRAFT'&&draftSelected.includes(row.id));
+    if(!targets.length||draftPublishing)return;
+    const invalid=targets.filter(row=>!row.titleVi?.trim()||!row.images?.length||!row.coverImageUrl||!row.websiteCategorySlugs?.length);
+    if(invalid.length){setError('Bổ sung tên, ảnh, ảnh đại diện và danh mục trước khi đăng: '+invalid.map(row=>row.titleVi||row.slug).join(', '));return;}
+    if(!window.confirm(`Xuất bản ${targets.length} sản phẩm nháp đã chọn?`))return;
+    setDraftPublishing(true);setError('');const succeeded:string[]=[];const failures:string[]=[];
+    try{for(const row of targets){setDraftProgress(`Đang xuất bản ${succeeded.length+failures.length+1}/${targets.length}: ${row.titleVi||row.slug}`);try{await updateWebsiteProduct(row.id,{status:'PUBLISHED'} as WebsiteProductPayload);succeeded.push(row.id);}catch(e){failures.push((row.titleVi||row.slug)+': '+(e instanceof Error?e.message:'Lỗi xuất bản'));}}
+    setDraftSelected(old=>old.filter(id=>!succeeded.includes(id)));await load();setDraftProgress(`Đã xuất bản ${succeeded.length}/${targets.length} sản phẩm · ${failures.length} lỗi`);if(failures.length)setError(failures.join(' | '));}finally{setDraftPublishing(false);}
+  }
+
   async function remove(row: WebsiteRow) {
     if (!confirm(`Xóa bài đăng "${row.titleVi || row.product?.name || ""}"?`)) return;
     try {
@@ -713,6 +729,14 @@ export default function WebsiteProductsPageClient() {
           </div>
         </div>
 
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white p-3 text-xs">
+          <strong>Xuất bản hàng loạt</strong><span className="text-zinc-500">Đã chọn {rows.filter(r=>r.status==='DRAFT'&&draftSelected.includes(r.id)).length} bản nháp</span>
+          <button disabled={draftPublishing} className="rounded-lg border px-3 py-2" onClick={()=>setDraftSelected(old=>[...new Set([...old,...filteredRows.filter(r=>r.status==='DRAFT').map(r=>r.id)])])}>Chọn tất cả nháp trong bộ lọc</button>
+          <button disabled={draftPublishing} className="rounded-lg border px-3 py-2" onClick={()=>setDraftSelected([])}>Bỏ chọn</button>
+          <button disabled={draftPublishing||!draftSelected.length} className="rounded-lg bg-zinc-950 px-3 py-2 text-white disabled:opacity-40" onClick={()=>void publishSelectedDrafts()}>Xuất bản đã chọn</button>
+          {draftProgress&&<span role="status" className="text-zinc-600">{draftProgress}</span>}
+        </div>
+        {draftPreview&&<div role="dialog" aria-modal="true" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"><div className="max-h-[92vh] w-full max-w-5xl overflow-auto rounded-2xl bg-white p-5 shadow-xl"><div className="mb-4 flex justify-between items-center"><h2 className="font-semibold">Xem trước sản phẩm · {draftPreview.status==='DRAFT'?'Nháp':'Website'}</h2><button className="rounded-lg border px-3 py-2 text-xs" onClick={()=>setDraftPreview(null)}>Đóng ×</button></div><div className="grid gap-5 md:grid-cols-2"><div>{(draftPreview.images?.[previewIndex]?.url||draftPreview.coverImageUrl)&&<img className="max-h-[62vh] w-full object-contain bg-zinc-50" src={draftPreview.images?.[previewIndex]?.url||draftPreview.coverImageUrl||''} alt={draftPreview.titleVi||''}/>}<div className="mt-2 flex flex-wrap gap-2">{(draftPreview.images||[]).map((im,i)=><button key={i} onClick={()=>setPreviewIndex(i)} className={'rounded border p-1 '+(previewIndex===i?'border-zinc-900':'border-zinc-200')}><img src={im.url} className="h-16 w-12 object-cover" alt={'Ảnh '+(i+1)}/></button>)}</div><p className="mt-2 text-xs text-zinc-500">{draftPreview.images?.length||0} ảnh đã lưu · bấm từng ảnh để xem</p></div><div className="space-y-4"><h3 className="text-xl font-semibold">{draftPreview.titleVi}</h3><p>{masterPrice(draftPreview.product,draftPreview.colorKey)}</p><p className="text-sm">Màu: {colorLabel(draftPreview.product,draftPreview.colorKey||'')}</p><div className="flex flex-wrap gap-2">{[...new Set(displayedVariants(draftPreview.product,draftPreview.colorKey).map(v=>v.size).filter(Boolean))].map(size=><span key={size} className="rounded border px-4 py-2 text-xs">{size}</span>)}</div><p className="whitespace-pre-wrap text-sm leading-relaxed">{draftPreview.descriptionVi||draftPreview.shortDescriptionVi}</p><p className="text-xs text-zinc-500">Xem trước dữ liệu bài đăng trong Admin, không phải trang Storefront trực tiếp.</p></div></div></div></div>}
         <section className="rounded-2xl border border-zinc-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 border-b border-zinc-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -789,6 +813,7 @@ export default function WebsiteProductsPageClient() {
                                 key={row.id}
                                 className="flex min-w-0 gap-3 rounded-xl border border-zinc-200 bg-white p-3"
                               >
+                                {row.status==='DRAFT'&&<input type="checkbox" aria-label={'Chọn '+(row.titleVi||row.slug)} className="mt-1 self-start accent-zinc-900" checked={draftSelected.includes(row.id)} disabled={draftPublishing} onChange={e=>setDraftSelected(old=>e.target.checked?[...new Set([...old,row.id])]:old.filter(id=>id!==row.id))}/>}
                                 <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg bg-zinc-100">
                                   {cover ? (
                                     // eslint-disable-next-line @next/next/no-img-element
@@ -828,7 +853,8 @@ export default function WebsiteProductsPageClient() {
                                     ) : null}
                                   </div>
 
-                                  <div className="mt-3 flex gap-2">
+                                  <div className="mt-3 flex flex-wrap gap-2">
+                                    <button className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs" onClick={()=>{setPreviewIndex(0);setDraftPreview(row);}}>Xem trước · {row.images?.length||0} ảnh</button>
                                     <button
                                       onClick={() => openEdit(row)}
                                       className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50"
