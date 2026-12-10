@@ -49,6 +49,7 @@ type WebsiteRow = {
   id: string;
   productId: string;
   colorKey?: string;
+  colorDisplayMode?: "GROUPED" | "SEPARATE";
   publishedAt?: string | null;
   scheduledAt?: string | null;
   launchAt?: string | null;
@@ -291,6 +292,7 @@ function Badge({
 export default function WebsiteProductsPageClient() {
   const [rows, setRows] = useState<WebsiteRow[]>([]);
   const [deepLinkHandled,setDeepLinkHandled]=useState(false);
+  const [colorModeBusy,setColorModeBusy]=useState<string|null>(null);
   const [draftSelected,setDraftSelected]=useState<string[]>([]);
   const [draftPublishing,setDraftPublishing]=useState(false);
   const [draftProgress,setDraftProgress]=useState('');
@@ -617,6 +619,17 @@ export default function WebsiteProductsPageClient() {
     }
   }
 
+  async function changeColorMode(row: WebsiteRow, mode: "GROUPED" | "SEPARATE") {
+    if(colorModeBusy) return;
+    setColorModeBusy(row.productId);setError("");
+    try {
+      await updateWebsiteProduct(row.id,{colorDisplayMode:mode} as unknown as WebsiteProductPayload);
+      setRows(old=>old.map(item=>item.productId===row.productId?{...item,colorDisplayMode:mode}:item));
+      await load();
+    } catch(e) {setError(e instanceof Error?e.message:"Không lưu được chế độ hiển thị màu.");}
+    finally {setColorModeBusy(null);}
+  }
+
   async function publishSelectedDrafts() {
     const targets=rows.filter(row=>row.status==='DRAFT'&&draftSelected.includes(row.id));
     if(!targets.length||draftPublishing)return;
@@ -863,6 +876,10 @@ export default function WebsiteProductsPageClient() {
                                     ) : null}
                                   </div>
 
+                                  {row.colorKey && <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-600">
+                                    <label className="flex items-center gap-2">Hiển thị màu <select aria-label="Hiển thị các màu của mã sản phẩm" value={row.colorDisplayMode||"GROUPED"} disabled={colorModeBusy!==null} onChange={e=>void changeColorMode(row,e.target.value as "GROUPED"|"SEPARATE")} className="max-w-full rounded-md border border-zinc-200 bg-white px-2 py-1 text-zinc-800"><option value="GROUPED">Gộp thành một sản phẩm</option><option value="SEPARATE">Tách từng màu thành thẻ riêng</option></select></label>
+                                    <span>{colorModeBusy===row.productId?"Đang lưu...":`${rows.filter(item=>item.productId===row.productId&&item.status==="PUBLISHED").length} bài đang đăng`}</span>
+                                  </div>}
                                   <div className="mt-3 flex flex-wrap gap-2">
                                     <button className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs" onClick={()=>{setPreviewIndex(0);setDraftPreview(row);}}>Xem trước · {row.images?.length||0} ảnh</button>
                                     <button
