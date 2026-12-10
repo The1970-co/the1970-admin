@@ -290,6 +290,7 @@ function Badge({
 
 export default function WebsiteProductsPageClient() {
   const [rows, setRows] = useState<WebsiteRow[]>([]);
+  const [deepLinkHandled,setDeepLinkHandled]=useState(false);
   const [draftSelected,setDraftSelected]=useState<string[]>([]);
   const [draftPublishing,setDraftPublishing]=useState(false);
   const [draftProgress,setDraftProgress]=useState('');
@@ -340,6 +341,15 @@ export default function WebsiteProductsPageClient() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(()=>{
+    if(loading||deepLinkHandled)return;
+    const params=new URLSearchParams(window.location.search);const edit=params.get('edit'),preview=params.get('preview');
+    if(!edit&&!preview){setDeepLinkHandled(true);return;}
+    const row=rows.find(x=>x.id===(edit||preview));setDeepLinkHandled(true);
+    if(!row){setError('Không tìm thấy sản phẩm website đã liên kết.');return;}
+    if(edit)openEdit(row);else{setPreviewIndex(0);setDraftPreview(row);}
+  },[rows,loading,deepLinkHandled]);
 
   async function reloadWebsiteNavigation() {
     setNavLoading(true);
