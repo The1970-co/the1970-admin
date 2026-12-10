@@ -128,7 +128,8 @@ export default function HeroPanelEditor({value:c,theme,navigation,disabled,canUp
     </aside>
     <div className="min-w-0 space-y-4 xl:col-start-1 xl:row-start-1">
    <div className="grid grid-cols-2 gap-3 md:grid-cols-2">
-    {select("mode","Khi bấm thẻ trên máy tính",[["BLOCKS","Mở trang danh mục"],["PINTEREST","Xem nhanh sản phẩm ngay tại Hero"]])}
+    {select("mode","Nội dung Hero bên phải",[["BLOCKS","Mở trang danh mục"],["PINTEREST","Xem nhanh sản phẩm ngay tại Hero"],["SOCIAL","The 1970 Social · bảng tin Facebook"]])}
+    {c.mode==="SOCIAL"&&<div className="grid gap-2 rounded-lg border p-3"><button type="button" disabled={locked} onClick={()=>update({enabled:true,width:25,desktopLayout:"GRID",mobileEnabled:true})}>Bố cục Social 25%</button><Field title={`Chiều cao bảng tin: ${c.socialHeight??750}px`}><input type="range" min={300} max={1200} step={10} value={c.socialHeight??750} disabled={locked} onChange={e=>update({socialHeight:Number(e.target.value)})}/></Field>{([['socialContent','Nội dung bài viết'],['socialDate','Ngày đăng'],['socialShop','Nút mua hàng']] as const).map(([key,label])=><label key={key} className="flex gap-2 text-xs"><input type="checkbox" checked={c[key]!==false} disabled={locked} onChange={e=>update({[key]:e.target.checked})}/>{label}</label>)}<small>Bảng tin thật sử dụng các ảnh Inspiration đã công khai.</small></div>}
     <p className="text-xs text-neutral-600">Áp dụng cho các thẻ dùng hành động mặc định. Có thể chỉnh riêng khi mở cài đặt của từng thẻ.</p>
     {select("background","Nền panel",[["TRANSPARENT","Trong suốt"],["WHITE","Trắng"],["THEME","Nền chung website"],["CUSTOM","Màu tùy chỉnh"]])}
     {c.background==="CUSTOM"&&color("color","Màu nền")}{number("opacity","Độ đậm nền (%)",0,100)}{color("textColor","Màu chữ")}
