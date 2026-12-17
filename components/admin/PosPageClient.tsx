@@ -648,6 +648,20 @@ export default function PosPageClient() {
 
   const [paidAmount, setPaidAmount] = useState("0");
   const [discount, setDiscount] = useState("0");
+  type ServiceLine = { id: number; amount: string; note: string; rowId: string };
+  const [services, setServices] = useState<ServiceLine[]>([]);
+  const serviceId = useRef(0);
+  const serviceOpen = services.length > 0;
+  const clearService = () => setServices([]);
+  const addService = () => {
+    const id = ++serviceId.current;
+    const rowId = paymentRows.length === 1 ? paymentRows[0].id : "";
+    setServices(prev => [...prev, { id, amount: "", note: "", rowId }]);
+  };
+  const editService = (id: number, patch: Partial<ServiceLine>) =>
+    setServices(prev => prev.map(item => item.id === id ? { ...item, ...patch } : item));
+  useEffect(() => { if (!lines.length) clearService(); }, [lines.length]);
+  useEffect(() => { clearService(); }, [branchId]);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [lastPosOrder, setLastPosOrder] = useState<any | null>(null);
@@ -877,7 +891,9 @@ export default function PosPageClient() {
     [promotionPreview.discountedProductIds],
   );
   const totalDiscountNumber = discountNumber + autoPromotionDiscount;
-  const mustPay = Math.max(0, subtotal - totalDiscountNumber);
+  const goodsDue = Math.max(0, subtotal - totalDiscountNumber);
+  const extraAmount = services.reduce((total, item) => total + moneyNumber(item.amount), 0);
+  const mustPay = goodsDue + extraAmount;
   const totalPaid = useMemo(
     () => paymentRows.reduce((sum, row) => sum + moneyNumber(row.amount), 0),
     [paymentRows],
@@ -1195,7 +1211,7 @@ export default function PosPageClient() {
     if (!branchId || !visiblePaymentSources.length || rulesLoading || rulesError) return;
     const matching = paymentRules.filter((rule) => {
       if (!rule.enabled || String(rule.branchId) !== String(branchId)) return false;
-      const value = rule.kind === "amount" ? mustPay : customerPurchaseCount;
+      const value = rule.kind === "amount" ? goodsDue : customerPurchaseCount;
       if (value === null && rule.kind !== "amount") return false;
       if (rule.kind === "first_purchase") return value === 0;
       if (rule.kind === "returning") return Number(value) > 0;
@@ -1207,7 +1223,7 @@ export default function PosPageClient() {
       if (prev.length !== 1 || (prev[0].paymentSourceId === match.paymentSourceId && (!match.qrAccountId || prev[0].qrAccountId === match.qrAccountId))) return prev;
       return [{ ...prev[0], paymentSourceId: match.paymentSourceId, qrAccountId: match.qrAccountId || undefined }];
     });
-  }, [branchId, mustPay, customerPurchaseCount, paymentRules, visiblePaymentSources, rulesLoading, rulesError]);
+  }, [branchId, goodsDue, customerPurchaseCount, paymentRules, visiblePaymentSources, rulesLoading, rulesError]);
 
   const allVariants = useMemo(() => {
     return products.flatMap((product) =>
@@ -1464,6 +1480,7 @@ export default function PosPageClient() {
   }, [customerPhone]);
 
   const clearOrder = () => {
+    clearService();
     setLines([]);
     setCustomerName("");
     setCustomerPhone("");
@@ -1732,7 +1749,7 @@ export default function PosPageClient() {
   const quickActions = [
     {
       label: "Thêm dịch vụ",
-      action: () => setError("Tính năng thêm dịch vụ sẽ làm sau."),
+      action: addService,
     },
     {
       label: "Chiết khấu đơn",
@@ -1993,7 +2010,7 @@ export default function PosPageClient() {
     posPayosConfigReady,
     posPayosBusy,
     saving,
-    mustPay,
+    mustPay, services, extraAmount, goodsDue,
     autoPromotionDiscount,
     unlockPosPayosAudio,
   ]);
@@ -2047,7 +2064,7 @@ export default function PosPageClient() {
       "POS";
     const paid = verifiedPos ? (Array.isArray(order?.payments)?order.payments.reduce((n:number,p:any)=>n+(p.status==="PAID"?Number(p.amount||0):0),0):0) : totalPaid;
     const printTime = new Date().toLocaleString("vi-VN");
-    const printedSource = printQrOnBill && !verifiedPos
+    const printedSource = !extraAmount && printQrOnBill && !verifiedPos
       ? (sourceRowId ? printableQrRows.find(row => row.id === sourceRowId) : (printableQrRows.length === 1 ? printableQrRows[0] : undefined))
       : undefined;
     const printedSourceName = printedSource
@@ -2177,7 +2194,8 @@ export default function PosPageClient() {
     <div class="line"></div>
     <div class="summary-row"><span>Tổng tiền</span><strong>${currency(verifiedPos?Number(order?.totalAmount||0):subtotal)}</strong></div>
     <div class="summary-row"><span>Giảm giá</span><strong>-${currency(verifiedPos?Number(order?.discountAmount||0):totalDiscountNumber)}</strong></div>
-    <div class="summary-row total"><span>Phải trả</span><strong>${currency(verifiedPos?Number(order?.finalAmount||0):mustPay)}</strong></div>
+    ${!verifiedPos && extraAmount ? `<div class="summary-row"><span>Tiền hàng sau giảm</span><strong>${currency(goodsDue)}</strong></div>${services.map((item,i) => `<div class="summary-row"><span>Dịch vụ ${i+1} · ${escapeHtml(item.note.trim())}</span><strong>+${currency(moneyNumber(item.amount))}</strong></div>`).join("")}<div class="summary-row"><span>Tổng dịch vụ</span><strong>${currency(extraAmount)}</strong></div>` : ""}
+    <div class="summary-row total"><span>${!verifiedPos && extraAmount ? "Tổng thực thu" : "Phải trả"}</span><strong>${currency(verifiedPos?Number(order?.finalAmount||0):mustPay)}</strong></div>
     <div class="summary-row"><span>Đã thanh toán</span><strong>${currency(paid)}</strong></div>
     ${printedSource && selectedBankAccount ? `<div class="summary-row"><span>Khoản thanh toán in QR</span><strong>${currency(qrAmount)}</strong></div>` : ""}
     <div class="summary-row"><span>Tiền thừa</span><strong>${currency(verifiedPos?0:change)}</strong></div>
@@ -2281,6 +2299,9 @@ export default function PosPageClient() {
   const routePosPayos = (autoPrint: boolean): boolean => {
     if (!posPayosConfigReady || posPayosLoading || posPayosLockRef.current || posPayosActionRef.current) return true;
     if (posPayosRoutingError) {setError(posPayosRoutingError);return true;}
+    if (serviceOpen && eligiblePosPayosRows.length) {
+      setError("Khoản thu riêng chưa hỗ trợ QR payOS tự động."); return true;
+    }
     if (eligiblePosPayosRows.length === 0) return false;
     if (eligiblePosPayosRows.length > 1) {
       setError("Mỗi đơn chỉ dùng một khoản QR payOS. Gộp các khoản chuyển khoản payOS vào một nguồn tiền.");
@@ -2294,7 +2315,7 @@ export default function PosPageClient() {
   const requestPayAndPrint = () => {
     if (saving || legacyPayRef.current || posPayosLockRef.current || posPayosActionRef.current) return;
     if (routePosPayos(true)) return;
-    if (printQrOnBill && printableQrRows.length > 1) {
+    if (!serviceOpen && printQrOnBill && printableQrRows.length > 1) {
       setPrintSourcePickerOpen(true);
       return;
     }
@@ -2337,6 +2358,24 @@ export default function PosPageClient() {
       return;
     }
 
+    const fundedRows = paymentRows.filter(row => row.paymentSourceId && moneyNumber(row.amount) > 0);
+    const balances = rawValidPayments.map(row => row.amount);
+    const servicePayload: Array<{amount:number; note:string; index:number; sourceId:string}> = [];
+    for (const [i,item] of services.entries()) {
+      const amount = moneyNumber(item.amount);
+      const index = paymentRows.length === 1 ? 0 : fundedRows.findIndex(row => row.id === item.rowId);
+      if (!amount || !item.note.trim() || !goodsDue || index < 0) {
+        setError(`Dịch vụ ${i+1}: nhập số tiền, ghi chú và chọn nguồn đã nhận tiền. Đơn cần có tiền hàng sau giảm.`);
+        return;
+      }
+      if (balances[index] < amount) {
+        setError(`Dịch vụ ${i+1}: tổng dịch vụ vượt số tiền đã phân bổ cho nguồn này.`);
+        return;
+      }
+      balances[index] -= amount;
+      servicePayload.push({amount, note:item.note.trim(), index, sourceId:fundedRows[index].paymentSourceId});
+    }
+
     let remainingToCollect = mustPay;
     const validPayments = rawValidPayments
       .map((row) => {
@@ -2375,6 +2414,7 @@ export default function PosPageClient() {
         mode: "approve" as any,
         discountAmount: discountNumber,
         payments: validPayments,
+        ...(serviceOpen ? { posService: servicePayload } : {}),
         paymentSourceId: validPayments[0]?.paymentSourceId || "",
         paidAmount: validPayments.reduce((sum, row) => sum + row.amount, 0),
         paymentNote: "Thanh toán POS",
@@ -2533,8 +2573,8 @@ export default function PosPageClient() {
 
   return (
     <div className="h-[calc(100vh-145px)] overflow-hidden rounded-[28px] border border-neutral-200 bg-[#f5f5f3] shadow-sm">
-      <div className="grid h-full grid-cols-[minmax(0,1fr)_390px] overflow-hidden">
-        <main className="flex min-w-0 flex-col overflow-hidden">
+      <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)_390px] overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           <div className="shrink-0 border-b border-neutral-200 bg-white px-3 py-2">
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
@@ -2780,7 +2820,11 @@ export default function PosPageClient() {
           </div>
         </main>
 
-        <aside className="h-full overflow-hidden border-l border-neutral-200 bg-white p-5">
+        <aside aria-label="Thanh toán POS" style={{display:"flex", flexDirection:"column", minHeight:0, height:"100%"}}
+          className="min-w-0 border-l border-neutral-200 bg-white tabular-nums">
+          <div tabIndex={0} role="region" aria-label="Chi tiết thanh toán"
+            style={{minHeight:0, flex:"1 1 0%", overflowY:"auto", overscrollBehaviorY:"contain", scrollPaddingBlock:12}}
+            className="px-4 py-3 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-200">
           <div className="mb-3 flex items-center justify-between">
             <div>
               <div className="text-lg font-semibold">Thanh toán POS</div>
@@ -2807,11 +2851,11 @@ export default function PosPageClient() {
                 value={customerPhone}
                 onChange={(e) => void handleCustomerPhoneChange(e.target.value)}
                 placeholder="SĐT khách hàng (F4)"
-                className="h-10 w-full rounded-2xl border border-neutral-200 px-4 text-sm outline-none focus:border-black"
+                className="h-9 w-full rounded-xl border border-neutral-200 px-4 text-sm outline-none focus:border-black"
               />
 
               {customerSuggestions.length > 0 ? (
-                <div className="absolute left-0 right-0 top-11 z-20 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xl">
+                <div className="absolute left-0 right-0 top-11 z-20 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl">
                   {customerSuggestions.map((customer) => (
                     <button
                       key={customer.id || customer.phone}
@@ -2845,16 +2889,9 @@ export default function PosPageClient() {
               placeholder={
                 customerSearching ? "Đang tìm khách..." : "Tên khách hàng"
               }
-              className="h-10 w-full rounded-2xl border border-neutral-200 px-4 text-sm outline-none focus:border-black"
+              className="h-9 w-full rounded-xl border border-neutral-200 px-4 text-sm outline-none focus:border-black"
             />
 
-            <label className="flex items-center gap-2 rounded-2xl border border-neutral-200 px-4 py-2.5 text-sm text-neutral-500">
-              <input type="checkbox" disabled />
-              Giao hàng
-              <span className="ml-auto text-xs text-neutral-400">
-                Tắt trong POS
-              </span>
-            </label>
           </div>
 
           <div className="my-3 border-t border-neutral-100" />
@@ -2886,7 +2923,7 @@ export default function PosPageClient() {
             </div>
 
             {autoPromotionDiscount > 0 ? (
-              <div className="rounded-2xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-emerald-700">
+              <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-emerald-700">
                 <div className="flex justify-between font-semibold">
                   <span>Khuyến mại tự động</span>
                   <span>-{currency(autoPromotionDiscount)}</span>
@@ -2904,12 +2941,9 @@ export default function PosPageClient() {
               </div>
             ) : null}
 
-            <div className="border-t border-neutral-100 pt-2" />
-
-            <div className="flex justify-between text-base">
-              <span className="font-semibold">Khách phải trả</span>
-              <strong className="text-xl">{currency(mustPay)}</strong>
-            </div>
+            {serviceOpen && <div className="flex justify-between text-[13px] text-neutral-600">
+              <span>Tiền hàng sau giảm</span><strong>{currency(goodsDue)}</strong>
+            </div>}
           </div>
 
           <div className="my-3 border-t border-neutral-100" />
@@ -2919,7 +2953,7 @@ export default function PosPageClient() {
             <button
               type="button"
               onClick={addPaymentRow}
-              className="rounded-xl border border-neutral-200 px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+              className="rounded-lg px-2 py-1 text-[13px] font-medium text-[#0066cc] hover:bg-blue-50"
             >
               + Thêm nguồn
             </button>
@@ -2938,7 +2972,7 @@ export default function PosPageClient() {
                       paymentSourceId: e.target.value,
                     })
                   }
-                  className="h-10 min-w-0 rounded-2xl border border-neutral-200 px-3 text-sm outline-none"
+                  className="h-9 min-w-0 rounded-xl border border-neutral-200 px-3 text-sm outline-none"
                 >
                   <option value="">Chọn nguồn tiền</option>
                   {visiblePaymentSources.map((source) => (
@@ -2959,14 +2993,14 @@ export default function PosPageClient() {
                     })
                   }
                   placeholder="Số tiền"
-                  className="h-10 rounded-2xl border border-neutral-200 px-3 text-right text-sm font-semibold outline-none"
+                  className="h-9 rounded-xl border border-neutral-200 px-3 text-right text-sm font-semibold outline-none"
                 />
 
                 <button
                   type="button"
                   onClick={() => removePaymentRow(row.id)}
                   disabled={paymentRows.length <= 1}
-                  className="h-10 rounded-xl text-neutral-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                  className="h-9 rounded-xl text-neutral-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
                   title={index === 0 ? "Nguồn chính" : "Xoá nguồn"}
                 >
                   ×
@@ -2983,43 +3017,68 @@ export default function PosPageClient() {
                 onClick={() =>
                   setPaymentRows((prev) => allocatePaymentRows(prev, prev[0]?.id, amount))
                 }
-                className="rounded-xl bg-neutral-100 px-2 py-2 text-xs font-medium hover:bg-neutral-200"
+                className="rounded-lg bg-neutral-100 px-2 py-1.5 text-xs font-medium hover:bg-neutral-200"
               >
                 {currency(amount).replace("đ", "")}
               </button>
             ))}
           </div>
 
-          <div className="mt-3 space-y-1 text-sm">
-            <div className="flex justify-between">
-              <span>{eligiblePosPayosRows.length ? "Tiền đã phân bổ (chưa xác nhận)" : "Khách đã thanh toán"}</span>
-              <strong>{currency(totalPaid)}</strong>
+          <section aria-label="Dịch vụ" className="mt-3 border-t border-neutral-200/70 pt-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Dịch vụ{serviceOpen ? ` (${services.length})` : ""}</h3>
+              <button type="button" disabled={saving || !!posPayosSession} onClick={addService}
+                className="rounded-lg px-2 py-1 text-[13px] font-medium text-[#0066cc] hover:bg-blue-50 disabled:opacity-40">
+                + Thêm dịch vụ
+              </button>
             </div>
-            <div className="flex justify-between">
-              <span>
-                {totalPaid === mustPay ? "Đã phân bổ đủ" : totalPaid > mustPay ? "Phân bổ vượt" : "Còn thiếu"}
-              </span>
-              <strong className={totalPaid >= mustPay ? "" : "text-red-600"}>
-                {currency(Math.abs(mustPay - totalPaid))}
-              </strong>
-            </div>
-          </div>
+            {serviceOpen && (
+              <fieldset disabled={saving || !!posPayosSession}
+                className="mt-1 min-w-0 divide-y divide-neutral-200/70 rounded-xl border border-neutral-200/80 bg-[#f7f7f9] px-2">
+                {services.map((item,index) => (
+                  <div key={item.id} className="py-1.5">
+                    <div className="grid grid-cols-[minmax(0,1fr)_106px_24px] items-center gap-1.5">
+                      <input autoFocus aria-label={`Ghi chú dịch vụ ${index+1}`} placeholder="Ghi chú"
+                        value={item.note} maxLength={200} onChange={e => editService(item.id,{note:e.target.value})}
+                        className="h-8 min-w-0 rounded-lg border border-transparent bg-transparent px-2 text-[13px] outline-none hover:bg-white focus:bg-white focus:ring-2 focus:ring-blue-300" />
+                      <input inputMode="numeric" aria-label={`Số tiền dịch vụ ${index+1}`} placeholder="Số tiền"
+                        value={formatMoneyInput(item.amount)}
+                        onChange={e => editService(item.id,{amount:e.target.value.replace(/\D/g,"").slice(0,12)})}
+                        className="h-8 min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-right text-[13px] font-semibold outline-none focus:ring-2 focus:ring-blue-300" />
+                      <button type="button" aria-label={`Xóa dịch vụ ${index+1}`} title="Xóa dịch vụ"
+                        onClick={() => setServices(prev => prev.filter(s => s.id !== item.id))}
+                        className="h-6 rounded-full text-lg leading-none text-neutral-500 hover:bg-red-100 hover:text-red-600">×</button>
+                    </div>
+                    {paymentRows.length > 1 && (
+                      <select aria-label={`Nguồn nhận dịch vụ ${index+1}`}
+                        value={paymentRows.some(r => r.id === item.rowId) ? item.rowId : ""}
+                        onChange={e => editService(item.id,{rowId:e.target.value})}
+                        className="mt-1 h-7 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-xs text-neutral-700">
+                        <option value="">Chọn nguồn nhận dịch vụ</option>
+                        {paymentRows.map((row,i) => <option key={row.id} value={row.id}>
+                          {i+1}. {visiblePaymentSources.find(p => String(p.id) === row.paymentSourceId)?.name || "Nguồn tiền"} · {currency(moneyNumber(row.amount))}
+                        </option>)}
+                      </select>
+                    )}
+                  </div>
+                ))}
+                <div className="flex justify-between px-2 py-2 text-xs font-medium">
+                  <span>Tổng dịch vụ</span><span>{currency(extraAmount)}</span>
+                </div>
+              </fieldset>
+            )}
+            {serviceOpen && eligiblePosPayosRows.length > 0 && <p className="mt-1 text-xs text-red-700">Dịch vụ chưa hỗ trợ QR payOS tự động.</p>}
+          </section>
 
           <textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Nhập ghi chú đơn hàng"
-            className="mt-3 min-h-[58px] w-full rounded-2xl border border-neutral-200 px-4 py-3 text-sm outline-none"
+            className="mt-3 h-12 resize-y w-full rounded-xl border border-neutral-200 px-3 py-2 text-[13px] outline-none"
           />
 
-          {error ? (
-            <div className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">
-              {error}
-            </div>
-          ) : null}
-
           {successMessage ? (
-            <div className="mt-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
+            <div className="mt-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
               {successMessage}
             </div>
           ) : null}
@@ -3042,7 +3101,7 @@ export default function PosPageClient() {
                     value={chosenId}
                     onChange={e => updatePaymentRow(row.id, { qrAccountId: e.target.value })}
                     disabled={saving || posPayosBusy || !!posPayosSession}
-                    className="h-11 w-full min-w-0 rounded-2xl border border-neutral-200 bg-white px-3 text-sm font-semibold outline-none"
+                    className="h-11 w-full min-w-0 rounded-xl border border-neutral-200 bg-white px-3 text-sm font-semibold outline-none"
                   >
                     <option value="">Không dùng QR · xác nhận thủ công</option>
                     {chosenId && !account ? <option value={chosenId} disabled>Tài khoản không còn khả dụng</option> : null}
@@ -3053,13 +3112,14 @@ export default function PosPageClient() {
                   {automatic ? <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-center text-xs font-bold text-emerald-800">payOS · Tự xác nhận {currency(moneyNumber(row.amount))}</div>
                     : account ? <p className="text-xs text-neutral-500">VietQR · Nhân viên tự kiểm tra tiền về</p>
                     : <p className="text-xs text-neutral-500">Không tạo QR cho khoản này.</p>}
-                  {account && printQrOnBill && eligiblePosPayosRows.length === 0 ? <button type="button" disabled={saving || posPayosLoading || !posPayosConfigReady || !!posPayosSession || !lines.length || !!posPayosRoutingError} onClick={() => handlePrintReceipt(lastPosOrder, null, row.id)} className="text-xs font-semibold text-neutral-700 underline disabled:opacity-40">In bill QR khoản này</button> : null}
+                  {!serviceOpen && account && printQrOnBill && eligiblePosPayosRows.length === 0 ? <button type="button" disabled={saving || posPayosLoading || !posPayosConfigReady || !!posPayosSession || !lines.length || !!posPayosRoutingError} onClick={() => handlePrintReceipt(lastPosOrder, null, row.id)} className="text-xs font-semibold text-neutral-700 underline disabled:opacity-40">In bill QR khoản này</button> : null}
                 </div>;
               })}
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
-                <input type="checkbox" checked={printQrOnBill} onChange={e => setPrintQrOnBill(e.target.checked)} disabled={saving || posPayosBusy || !!posPayosSession} className="h-4 w-4 accent-neutral-900" />
-                In mã QR chuyển khoản trên bill
-              </label>
+              {serviceOpen ? <p className="text-xs text-neutral-500">Đơn có dịch vụ sẽ không in QR.</p> :
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
+                  <input type="checkbox" checked={printQrOnBill} onChange={e => setPrintQrOnBill(e.target.checked)} disabled={saving || posPayosBusy || !!posPayosSession} className="h-4 w-4 accent-neutral-900" />
+                  In mã QR chuyển khoản trên bill
+                </label>}
               {!printQrOnBill && eligiblePosPayosRows.length > 0 ? <p className="text-xs text-neutral-500">Bill không in QR. Khách quét QR payOS trên màn hình, vẫn tự xác nhận tiền về.</p> : null}
               {eligiblePosPayosRows.length > 1 ? <p role="alert" className="text-xs font-semibold text-amber-700">Mỗi đơn hiện hỗ trợ một khoản payOS tự động. Gộp khoản chuyển khoản nếu cùng tài khoản, hoặc chọn một khoản để xác nhận thủ công.</p> : null}
               {eligiblePosPayosRows.length === 1 && printableQrRows.length > 1 ? <p className="text-xs text-neutral-500">Bill payOS chỉ chứa QR của khoản tự động. Các khoản khác nhân viên thu và xác nhận riêng.</p> : null}
@@ -3069,20 +3129,33 @@ export default function PosPageClient() {
 
           {posPayosError&&!posPayosSession?<div className="mt-2 text-xs text-amber-700">{posPayosError} <button type="button" className="underline" disabled={posPayosLoading||posPayosBusy||saving} onClick={()=>void loadPosPayos()}>Kiểm tra lại payOS</button></div>:null}
           {posPayosRoutingError?<p className="mt-2 text-xs font-semibold text-red-700">{posPayosRoutingError}</p>:null}
+          </div>
+          <div style={{flex:"0 0 auto"}} className="border-t border-neutral-200 bg-[#fafafc] px-4 py-3">
+            {error && <div role="alert" className="mb-2 max-h-14 overflow-y-auto rounded-lg bg-red-50 px-2 py-1.5 text-xs font-medium text-red-700">{error}</div>}
+            <div className="flex items-center justify-between gap-2 text-sm font-semibold">
+              <span>{extraAmount ? "Tổng thực thu" : "Khách phải trả"}</span>
+              <strong className="text-lg">{currency(mustPay)}</strong>
+            </div>
+            <div className="mt-0.5 flex justify-between text-xs text-neutral-500">
+              <span>Đã phân bổ {currency(totalPaid)}</span>
+              {totalPaid === mustPay ? <span className="text-emerald-700">Đã đủ</span> :
+                <span className="text-red-600">{totalPaid > mustPay ? "Vượt" : "Thiếu"} {currency(Math.abs(mustPay-totalPaid))}</span>}
+            </div>
           <button
             type="button"
             onClick={requestPayAndPrint}
             disabled={saving || posPayosBusy || posPayosLoading || !posPayosConfigReady || !!posPayosRoutingError || eligiblePosPayosRows.length > 1 || !!posPayosSession || !lines.length}
-            className="mt-4 h-14 w-full rounded-[22px] bg-neutral-950 text-base font-bold text-white shadow-lg shadow-neutral-200 transition hover:bg-neutral-800 disabled:bg-neutral-300 disabled:shadow-none"
+            className="mt-2 h-10 w-full rounded-xl bg-neutral-950 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:bg-neutral-300 disabled:shadow-none"
           >
             {saving ? "ĐANG LƯU..." : eligiblePosPayosRows.length ? "IN BILL PAYOS & CHỜ TIỀN (F1)" : "THANH TOÁN VÀ IN (F1)"}
           </button>
 
+          <div className="mt-2 grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => handlePrintReceipt(lastPosOrder)}
             disabled={!lines.length}
-            className="mt-3 h-11 w-full rounded-[18px] border border-neutral-900 bg-white text-sm font-bold text-neutral-900 transition hover:bg-neutral-50 disabled:border-neutral-200 disabled:text-neutral-300"
+            className="h-8 w-full rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900 transition hover:bg-neutral-50 disabled:border-neutral-200 disabled:text-neutral-300"
           >
             In hoá đơn
           </button>
@@ -3090,10 +3163,12 @@ export default function PosPageClient() {
           <button
             type="button"
             onClick={clearOrder}
-            className="mt-3 h-11 w-full rounded-[18px] border border-neutral-200 bg-white text-sm font-semibold text-neutral-600 transition hover:bg-neutral-50"
+            className="h-8 w-full rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-600 transition hover:bg-neutral-50"
           >
             Reset
           </button>
+          </div>
+          </div>
         </aside>
       </div>
 
@@ -3824,6 +3899,7 @@ export default function PosPageClient() {
                         .join(" | "),
                     );
 
+                    clearService();
                     setLines(exchangeLines);
 
                     if (diff > 0) {

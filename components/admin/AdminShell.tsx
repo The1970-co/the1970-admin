@@ -1,5 +1,6 @@
 "use client";
 
+import AppearanceMenu from "./AppearanceMenu";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -433,9 +434,9 @@ export default function AdminShell({ children, title }: { children: React.ReactN
   }
 
   return (
-    <div className="h-screen overflow-hidden bg-neutral-50">
+    <div data-ops-shell="" className="h-screen overflow-hidden bg-neutral-50">
       <div className="flex h-screen">
-        <aside
+        <aside data-ops-nav=""
           className={`hidden h-screen shrink-0 overflow-y-auto border-r border-neutral-200 bg-white transition-[width,padding,opacity] duration-200 lg:block ${
             desktopSidebarOpen
               ? "w-[250px] px-5 py-6 opacity-100"
@@ -449,7 +450,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="shrink-0 border-b border-neutral-200 bg-white px-3 py-3 md:px-6 md:py-4">
+          <header data-ops-top="" className="shrink-0 border-b border-neutral-200 bg-white px-3 py-3 md:px-6 md:py-4">
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div className="flex min-w-0 items-start gap-3">
                 <button type="button" onClick={() => setMobileMenuOpen(true)} className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-lg text-neutral-900 lg:hidden" aria-label="Mở menu">
@@ -474,6 +475,9 @@ export default function AdminShell({ children, title }: { children: React.ReactN
                 >
                   ☰
                 </button>
+                <AppearanceMenu key={String((user as any).id || getHeaderStaffName(user))}
+                  account={String((user as any).id || getHeaderStaffName(user))}
+                  path={pathname} menu={visibleMenu} canEdit={userRoles(user).includes("admin")} />
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-neutral-500 md:text-[14px] md:tracking-[0.34em]">The 1970 Operations</p>
                   <h2 className="mt-1 truncate text-[18px] font-semibold tracking-tight text-neutral-900 md:text-[18px]">{title || "Admin System"}</h2>
@@ -519,7 +523,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
 
           <WorkspaceTabs />
 
-          <main className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 pb-24 md:p-6">
+          <main data-ops-page="" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 pb-24 md:p-6">
             {canAccessCurrentRoute ? (
               children
             ) : (
@@ -534,7 +538,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
       {mobileMenuOpen ? (
         <div className="fixed inset-0 z-40 lg:hidden">
           <button type="button" className="absolute inset-0 bg-black/40" onClick={() => setMobileMenuOpen(false)} aria-label="Đóng menu" />
-          <aside className="relative h-full w-[84vw] max-w-[330px] overflow-y-auto bg-white px-5 py-6 shadow-2xl">
+          <aside data-ops-nav="" className="relative h-full w-[84vw] max-w-[330px] overflow-y-auto bg-white px-5 py-6 shadow-2xl">
             <div className="mb-5 flex justify-end">
               <button type="button" onClick={() => setMobileMenuOpen(false)} className="rounded-full border border-neutral-200 px-3 py-1 text-sm text-neutral-600 hover:bg-neutral-50">Đóng</button>
             </div>
