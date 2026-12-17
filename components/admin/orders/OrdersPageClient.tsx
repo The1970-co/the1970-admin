@@ -2920,6 +2920,16 @@ function getShipmentExactSearchValues(order: NormalizedOrder) {
   return Array.from(new Set(values.map(normalizeTrackingLikeText).filter(Boolean)));
 }
 
+function orderPhoneLookup(raw: string, mode: OrderSearchMode): string {
+  if (mode !== "ALL" && mode !== "PHONE") return "";
+  const input = raw.trim();
+  if (!/^\+?[\d(). \t-]+$/.test(input)) return "";
+  const digits = input.replace(/\D/g, "");
+  const local = /^84[1-9]\d{8,9}$/.test(digits) ? "0" + digits.slice(2) : digits;
+  if (/^0[1-9]\d{8,9}$/.test(local)) return local;
+  return mode === "PHONE" && digits.length >= 4 ? digits : "";
+}
+
 function isLikelyExactCarrierCode(keyword: string) {
   const normalized = normalizeTrackingLikeText(keyword);
   // Mã GHN/VTP/Aha thường là chuỗi liền chữ+số, tối thiểu 6 ký tự.
@@ -5526,6 +5536,8 @@ export default function OrdersPageClient() {
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
+  const phoneLookup = orderPhoneLookup(submittedQuery, submittedSearchMode);
+
   const loadOrders = async () => {
     const requestSeq = ordersRequestSeqRef.current + 1;
     ordersRequestSeqRef.current = requestSeq;
@@ -5548,7 +5560,7 @@ export default function OrdersPageClient() {
         return;
       }
 
-      const serverKeyword = [submittedQuery, appliedFreeTextFilter]
+      const serverKeyword = [phoneLookup || submittedQuery, appliedFreeTextFilter]
         .map((item) => String(item || "").trim())
         .filter(Boolean)
         .join(" ");
@@ -5656,6 +5668,8 @@ export default function OrdersPageClient() {
           params.set("codReconciliationStatus", selectedCodReconciliationStatuses.join(","));
         }
 
+        if (hasQuickStatusFilter) params.set("quickStatus", appliedQuickStatus);
+
         const serverDateFrom = hasQuickStatusFilter
           ? quickStatusDateFrom
           : toApiDateBoundary(appliedDateFrom, "start");
@@ -5663,15 +5677,15 @@ export default function OrdersPageClient() {
           ? quickStatusDateTo
           : toApiDateBoundary(appliedDateTo, "end");
 
-        if (serverDateFrom) params.set("dateFrom", serverDateFrom);
-        if (serverDateTo) params.set("dateTo", serverDateTo);
-        if (hasQuickStatusFilter) params.set("quickStatus", appliedQuickStatus);
-
+        if (!phoneLookup) {
+          if (serverDateFrom) params.set("dateFrom", serverDateFrom);
+          if (serverDateTo) params.set("dateTo", serverDateTo);
+        }
         const smartDateRange = getSmartSearchServerDateRange(smartSearch);
-        if (!hasQuickStatusFilter && !serverDateFrom && smartDateRange.from) {
+        if ((phoneLookup || !hasQuickStatusFilter) && (phoneLookup || !serverDateFrom) && smartDateRange.from) {
           params.set("dateFrom", smartDateRange.from.toISOString());
         }
-        if (!hasQuickStatusFilter && !serverDateTo && smartDateRange.to) {
+        if ((phoneLookup || !hasQuickStatusFilter) && (phoneLookup || !serverDateTo) && smartDateRange.to) {
           params.set("dateTo", smartDateRange.to.toISOString());
         }
 
@@ -5955,6 +5969,7 @@ export default function OrdersPageClient() {
   }, [
     submittedQuery,
     submittedSearchMode,
+    phoneLookup,
     appliedFreeTextFilter,
     smartSearch,
     appliedProductSkuValues,
@@ -6013,6 +6028,7 @@ export default function OrdersPageClient() {
   }, [
     submittedQuery,
     submittedSearchMode,
+    phoneLookup,
     appliedBranchFilter,
     appliedOrderFilter,
     appliedPaymentFilter,
@@ -6809,7 +6825,15 @@ export default function OrdersPageClient() {
       );
     }
 
-    const keywords = [submittedQuery, appliedFreeTextFilter]
+    if (phoneLookup) {
+      result = result.filter((order) =>
+        getPhoneSearchValues(order).some((value) =>
+          (orderPhoneLookup(value, "PHONE") || normalizeSearchDigits(value)).includes(phoneLookup),
+        ),
+      );
+    }
+
+    const keywords = [phoneLookup ? "" : submittedQuery, appliedFreeTextFilter]
       .map((item) => String(item || "").trim())
       .filter(Boolean);
 
@@ -6863,6 +6887,7 @@ export default function OrdersPageClient() {
     appliedQuickStatus,
     submittedQuery,
     submittedSearchMode,
+    phoneLookup,
     appliedBranchFilter,
     appliedOrderFilter,
     appliedPaymentFilter,
@@ -9081,6 +9106,9 @@ getPaidRevenueAmount(o)
               ) : null}
 
               <div className="flex items-center justify-end gap-2">
+                {phoneLookup && !smartSearch ? (
+                  <span className="text-xs text-neutral-600">SĐT · Tất cả ngày</span>
+                ) : null}
                 {submittedQuery ? (
                   <Button onClick={clearOrderSearch} size="sm">
                     Xóa tìm
