@@ -162,11 +162,16 @@ async function unreadWindow(
     params.set("page", String(page));
     const data = await apiJson(`/omni-inbox/conversations?${params.toString()}`, {
       redirectOnUnauthorized: false, timeoutMs: 30000,
-    } as any) as { items: OmniConversation[]; hasNext: boolean; page?: number };
+    } as any) as { items: OmniConversation[]; hasNext?: boolean; total?: number; limit?: number; page?: number };
     if (!current()) return;
     if (!Array.isArray(data?.items) || (data.page && Number(data.page) !== page)) {
       throw new Error("Không tải được trang hội thoại chưa đọc.");
     }
+    const limit = Number(data.limit || 100);
+    const more = data.hasNext === true ||
+      (page - 1) * limit + data.items.length < Number(data.total) ||
+      (data.hasNext == null && data.total == null && data.items.length === limit);
+    if (more && !data.items.length) throw new Error("Thiếu dữ liệu trang chưa đọc. Hãy thử lại.");
     for (const row of data.items) {
       if (!(Number(row.unreadCount) > 0)) continue;
       const comment = isFacebookCommentConversation(row);
@@ -176,7 +181,7 @@ async function unreadWindow(
       rows.set(row.id, row);
       if (rows.size > target) break;
     }
-    if (rows.size > target || !data.hasNext || !data.items.length) break;
+    if (rows.size > target || !more) break;
   }
   return { items: Array.from(rows.values()).slice(0, target), hasNext: rows.size > target, page: 1 };
 }
@@ -1499,6 +1504,9 @@ export default function MessagesPageClient({
     return () => clearTimeout(timer);
   }, [search]);
 
+  const unreadKey = JSON.stringify([workspace, channel, assigneeFilter, tagFilter, debouncedSearch]);
+  const [loadedUnreadKey, setLoadedUnreadKey] = useState("");
+  const unreadReady = inboxFilter !== "UNREAD" || loadedUnreadKey === unreadKey;
   const rowsRef = useRef(conversations);
   rowsRef.current = conversations;
   const pageRef = useRef(conversationPage);
@@ -1506,7 +1514,7 @@ export default function MessagesPageClient({
   const listBusy = useRef(false);
   const unreadDepth = useRef(1);
   const loadList = useCallback(async (options?: { silent?: boolean; more?: boolean }) => {
-    if (listBusy.current && (options?.silent || options?.more)) return;
+    if (listBusy.current && options?.silent) return;
     listBusy.current = true;
     const requestId = ++listRequestId.current;
     const depth = unreadDepth.current + (options?.more ? 1 : 0);
@@ -1583,6 +1591,7 @@ export default function MessagesPageClient({
         }
         return sortConversationsByLastMessage(mergedRows);
       });
+      setLoadedUnreadKey(inboxFilter === "UNREAD" ? unreadKey : "");
       setConversationPage(page);
       setHasMoreConversations(hasNext);
       if (options?.silent || options?.more) return;
@@ -1612,10 +1621,14 @@ export default function MessagesPageClient({
         setLoadingMoreConversations(false);
       }
     }
-  }, [assigneeFilter, channel, debouncedSearch, inboxFilter, tagFilter, workspace]);
+  }, [assigneeFilter, channel, debouncedSearch, inboxFilter, tagFilter, workspace, unreadKey]);
 
   useEffect(() => {
     unreadDepth.current = 1;
+    setLoadedUnreadKey("");
+    setHasMoreConversations(false);
+    setConversations([]);
+    if (conversationListRef.current) conversationListRef.current.scrollTop = 0;
     void loadList();
     return () => { listRequestId.current++; };
   }, [loadList]);
@@ -2160,6 +2173,7 @@ export default function MessagesPageClient({
   const visibleConversations = useMemo(() => {
     // Bình luận Facebook dùng chung channel FACEBOOK ở backend, nên phải
     // tách bằng providerThreadId/tag thay vì chỉ lọc theo channel.
+    if (!unreadReady) return [];
     let items = conversations;
     if (workspace === "comments") {
       items = conversations.filter(isFacebookCommentConversation);
@@ -2191,7 +2205,7 @@ export default function MessagesPageClient({
     }
 
     return items;
-  }, [conversations, inboxFilter, pendingReplyConversationIds, workspace]);
+  }, [conversations, inboxFilter, pendingReplyConversationIds, workspace, unreadReady]);
 
   const listAnchor = useRef<{ id: string; y: number }[]>([]);
   const rememberPosition = useCallback((el: HTMLDivElement) => {
@@ -4260,15 +4274,15 @@ export default function MessagesPageClient({
                             ? item.key === "UNREAD"
                               ? "bg-blue-600 text-white shadow-sm"
                               : "bg-neutral-950 text-white"
-                            : item.key === "UNREAD" && selectedSummary.unread > 0
+                            : item.key === "UNREAD" && inboxFilter === "UNREAD" && selectedSummary.unread > 0
                               ? "bg-blue-100 text-blue-700 hover:bg-blue-200"
                               : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200",
                         )}
                       >
                         {item.label}
-                        {item.key === "UNREAD" && selectedSummary.unread > 0 ? (
+                        {item.key === "UNREAD" && inboxFilter === "UNREAD" && selectedSummary.unread > 0 ? (
                           <span className="ml-1.5 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px]">
-                            {selectedSummary.unread}
+                            {selectedSummary.unread}{hasMoreConversations ? "+" : ""}
                           </span>
                         ) : null}
                       </button>
@@ -4364,6 +4378,20 @@ export default function MessagesPageClient({
                   </div>
                 )}
 
+                {inboxFilter === "UNREAD" && (
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                    <span aria-live="polite" className="font-medium">
+                      {!unreadReady ? (loadingList ? "Đang tìm tin chưa đọc…" : "Chưa tải được danh sách") :
+                        <>{visibleConversations.length} hội thoại · {selectedSummary.unread} tin{hasMoreConversations ? " đã tải" : ""}</>}
+                    </span>
+                    <button type="button" disabled={loadingList || loadingMoreConversations}
+                      onClick={() => void (unreadReady && hasMoreConversations ? loadMoreConversations() : loadList())}
+                      className="shrink-0 rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
+                      {loadingMoreConversations || loadingList ? "Đang tải…" : !unreadReady ? "Thử lại" : hasMoreConversations ? "Tải thêm ↓" : "Kiểm tra lại"}
+                    </button>
+                  </div>
+                )}
+
                 <div
                   ref={conversationListRef}
                   className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -4372,7 +4400,9 @@ export default function MessagesPageClient({
                     handleConversationListScroll(event);
                   }}
                 >
-                  {loadingList && !visibleConversations.length && !debouncedSearch ? (
+                  {!unreadReady && !loadingList ? (
+                    <p className="p-4 text-center text-sm text-neutral-500">Chưa có kết quả từ máy chủ.</p>
+                  ) : loadingList && !visibleConversations.length && !debouncedSearch ? (
                     <ListSkeleton />
                   ) : loadingList && debouncedSearch ? (
                     <div className="flex min-h-40 items-center justify-center gap-2 px-6 text-sm font-bold text-neutral-500">
@@ -4419,13 +4449,13 @@ export default function MessagesPageClient({
                         <button
                           type="button"
                           onClick={() => void loadMoreConversations()}
-                          className="w-full border-t border-neutral-100 px-4 py-4 text-xs font-bold text-blue-600 hover:bg-blue-50"
+                          className="my-2 w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700"
                         >
                           Tải thêm hội thoại
                         </button>
                       ) : (
                         <div className="border-t border-neutral-100 px-4 py-4 text-center text-xs font-semibold text-neutral-400">
-                          Đã tải hết hội thoại
+                          {inboxFilter === "UNREAD" ? "Đã tải hết hội thoại chưa đọc theo bộ lọc" : "Đã tải hết hội thoại"}
                         </div>
                       )}
                     </>
