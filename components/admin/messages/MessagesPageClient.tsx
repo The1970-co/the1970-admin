@@ -143,9 +143,44 @@ const INBOX_FILTERS: { key: InboxFilter; label: string }[] = [
 ];
 
 
-// Only the "read, unanswered" filter needs an additional backend predicate.
-// Use the existing authenticated apiJson() client so the filter is applied
-// against the full database BEFORE server pagination, not just 40 loaded rows.
+// Rebuild the visible unread window from the beginning. Reading a thread
+// changes offsets, and entire server pages may belong to another workspace.
+async function unreadWindow(
+  args: { q: string; channel: string; assigneeId: string; tag: string },
+  workspace: string,
+  target: number,
+  current: () => boolean,
+  oldest = Infinity,
+) {
+  const params = new URLSearchParams({ status: "ALL", unread: "1", limit: "100" });
+  if (args.q) params.set("q", args.q);
+  if (args.channel && args.channel !== "ALL") params.set("channel", args.channel);
+  if (args.assigneeId) params.set("assigneeId", args.assigneeId);
+  if (args.tag) params.set("tag", args.tag);
+  const rows = new Map<string, OmniConversation>();
+  for (let page = 1; ; page++) {
+    params.set("page", String(page));
+    const data = await apiJson(`/omni-inbox/conversations?${params.toString()}`, {
+      redirectOnUnauthorized: false, timeoutMs: 30000,
+    } as any) as { items: OmniConversation[]; hasNext: boolean; page?: number };
+    if (!current()) return;
+    if (!Array.isArray(data?.items) || (data.page && Number(data.page) !== page)) {
+      throw new Error("Không tải được trang hội thoại chưa đọc.");
+    }
+    for (const row of data.items) {
+      if (!(Number(row.unreadCount) > 0)) continue;
+      const comment = isFacebookCommentConversation(row);
+      if (workspace === "comments" && !comment) continue;
+      if ((workspace === "inbox" || workspace === "facebook") && comment) continue;
+      if (rows.size >= target && messageActivityAt(row) >= oldest) target++;
+      rows.set(row.id, row);
+      if (rows.size > target) break;
+    }
+    if (rows.size > target || !data.hasNext || !data.items.length) break;
+  }
+  return { items: Array.from(rows.values()).slice(0, target), hasNext: rows.size > target, page: 1 };
+}
+
 async function listReadUnansweredConversations(args: {
   q?: string;
   channel?: string;
@@ -1464,9 +1499,19 @@ export default function MessagesPageClient({
     return () => clearTimeout(timer);
   }, [search]);
 
-  const loadList = useCallback(async (options?: { silent?: boolean }) => {
+  const rowsRef = useRef(conversations);
+  rowsRef.current = conversations;
+  const pageRef = useRef(conversationPage);
+  pageRef.current = conversationPage;
+  const listBusy = useRef(false);
+  const unreadDepth = useRef(1);
+  const loadList = useCallback(async (options?: { silent?: boolean; more?: boolean }) => {
+    if (listBusy.current && (options?.silent || options?.more)) return;
+    listBusy.current = true;
     const requestId = ++listRequestId.current;
-    if (!options?.silent) {
+    const depth = unreadDepth.current + (options?.more ? 1 : 0);
+    if (options?.more) setLoadingMoreConversations(true);
+    else if (!options?.silent) {
       setLoadingList(true);
       setError("");
     }
@@ -1482,16 +1527,44 @@ export default function MessagesPageClient({
         page: 1,
         limit: workspace === "comments" ? 100 : 40,
       };
-      const data = inboxFilter === "READ_UNANSWERED"
-        ? await listReadUnansweredConversations(listArgs)
-        : await listOmniConversations(listArgs);
+      const before = rowsRef.current;
+      const oldest = options?.silent && before.length
+        ? messageActivityAt(before[before.length - 1]) || Infinity : Infinity;
+      const data = inboxFilter === "UNREAD"
+        ? await unreadWindow(listArgs, workspace, Math.max(depth * listArgs.limit, options?.more ? before.length + listArgs.limit : 0),
+            () => requestId === listRequestId.current, oldest)
+        : inboxFilter === "READ_UNANSWERED"
+          ? await listReadUnansweredConversations(listArgs)
+          : await listOmniConversations(listArgs);
 
-      if (requestId !== listRequestId.current) return;
-
-      const items = data?.items || [];
+      if (requestId !== listRequestId.current || !data) return;
+      if (inboxFilter === "UNREAD") unreadDepth.current = depth;
+      const items: OmniConversation[] = [...(data.items || [])];
+      let page = Number(data.page || 1);
+      let hasNext = Boolean(data.hasNext);
+      // Revalidate the previously loaded range, including rows pushed down by arrivals.
+      if (options?.silent && inboxFilter !== "UNREAD") {
+        const maxPage = pageRef.current + 3;
+        while (hasNext && items.length && page < maxPage &&
+          (page < pageRef.current || messageActivityAt(items[items.length - 1]) > oldest)) {
+          const args = { ...listArgs, page: page + 1 };
+          const next = inboxFilter === "READ_UNANSWERED"
+            ? await listReadUnansweredConversations(args)
+            : await listOmniConversations(args);
+          if (requestId !== listRequestId.current || !next?.items?.length) return;
+          items.push(...next.items);
+          page++;
+          hasNext = Boolean(next.hasNext);
+        }
+      }
+      const fresh = new Map(items.map(row => [row.id, row]));
+      const snapshot = new Map(before.map(row => [row.id, row]));
       setConversations((previous) => {
         const byId = new Map(previous.map((row) => [row.id, row]));
-        return items.map((row: OmniConversation) => {
+        const mergedRows = Array.from(fresh.values()).map((row) => {
+          const live = byId.get(row.id);
+          if (options?.silent && live && live !== snapshot.get(row.id) &&
+              messageActivityAt(live) >= messageActivityAt(row)) return live;
           const previousRow = byId.get(row.id);
           const merged = mergeNewestCustomerProfile(previousRow, row);
           const result = preserveNewestMessagePreview(previousRow, merged);
@@ -1499,15 +1572,25 @@ export default function MessagesPageClient({
             (result as any).lastMessageDirection = (previousRow as any).lastMessageDirection;
           }
           return result;
-        }).sort((a, b) => messageActivityAt(b) - messageActivityAt(a));
+        });
+        if (options?.silent) {
+          const end = items.length ? messageActivityAt(items[items.length - 1]) : Infinity;
+          for (const row of previous) {
+            if (fresh.has(row.id)) continue;
+            if (row !== snapshot.get(row.id) || (hasNext && messageActivityAt(row) <= end))
+              mergedRows.push(row);
+          }
+        }
+        return sortConversationsByLastMessage(mergedRows);
       });
-      setConversationPage(data?.page || 1);
-      setHasMoreConversations(Boolean(data?.hasNext));
+      setConversationPage(page);
+      setHasMoreConversations(hasNext);
+      if (options?.silent || options?.more) return;
 
       setActiveId((currentId) => {
         // Không tự đổi khách chỉ vì current conversation nằm ngoài page 1 / filter hiện tại.
         // Chỉ chọn dòng đầu khi chưa có hội thoại nào đang mở.
-        if (currentId) return currentId;
+        if (currentId || inboxFilter === "UNREAD") return currentId;
         return items[0]?.id || "";
       });
 
@@ -1515,7 +1598,7 @@ export default function MessagesPageClient({
         setActiveConversation(null);
       }
     } catch (err) {
-      if (!options?.silent) {
+      if (requestId === listRequestId.current && !options?.silent) {
         setError(
           err instanceof Error
             ? err.message
@@ -1523,12 +1606,18 @@ export default function MessagesPageClient({
         );
       }
     } finally {
-      if (!options?.silent && requestId === listRequestId.current) setLoadingList(false);
+      if (requestId === listRequestId.current) {
+        listBusy.current = false;
+        setLoadingList(false);
+        setLoadingMoreConversations(false);
+      }
     }
   }, [assigneeFilter, channel, debouncedSearch, inboxFilter, tagFilter, workspace]);
 
   useEffect(() => {
+    unreadDepth.current = 1;
     void loadList();
+    return () => { listRequestId.current++; };
   }, [loadList]);
 
   const loadMoreConversations = useCallback(async () => {
@@ -1540,6 +1629,13 @@ export default function MessagesPageClient({
       return;
     }
 
+    if (inboxFilter === "UNREAD") {
+      await loadList({ more: true });
+      return;
+    }
+    if (listBusy.current) return;
+    listBusy.current = true;
+    const requestId = ++listRequestId.current;
     setLoadingMoreConversations(true);
     setError("");
 
@@ -1551,7 +1647,6 @@ export default function MessagesPageClient({
         channel,
         assigneeId: assigneeFilter,
         tag: tagFilter,
-        unread: inboxFilter === "UNREAD" ? true : undefined,
         page: nextPage,
         limit: workspace === "comments" ? 100 : 40,
       };
@@ -1559,6 +1654,7 @@ export default function MessagesPageClient({
         ? await listReadUnansweredConversations(listArgs)
         : await listOmniConversations(listArgs);
 
+      if (requestId !== listRequestId.current) return;
       const items = data?.items || [];
 
       setConversations((prev) => {
@@ -1572,17 +1668,22 @@ export default function MessagesPageClient({
       setConversationPage(data?.page || nextPage);
       setHasMoreConversations(Boolean(data?.hasNext));
     } catch (err) {
+      if (requestId !== listRequestId.current) return;
       setError(
         err instanceof Error
           ? err.message
           : "Không tải thêm được hội thoại.",
       );
     } finally {
-      setLoadingMoreConversations(false);
+      if (requestId === listRequestId.current) {
+        listBusy.current = false;
+        setLoadingMoreConversations(false);
+      }
     }
   }, [
     assigneeFilter,
     channel,
+    loadList,
     conversationPage,
     debouncedSearch,
     hasMoreConversations,
@@ -1667,20 +1768,44 @@ export default function MessagesPageClient({
     let disposed = false;
     let checking = false;
     let lastCheck = 0;
+    let pendingFocus = false;
 
     const reconcile = async (refreshOpenedChat = false) => {
       const now = Date.now();
-      if (disposed || checking || now - lastCheck < 1500) return;
+      if (disposed) return;
+      if (checking) {
+        if (refreshOpenedChat) pendingFocus = true;
+        return;
+      }
+      if (!refreshOpenedChat && now - lastCheck < 1500) return;
       checking = true;
       lastCheck = now;
       try {
         await loadList({ silent: true });
         if (refreshOpenedChat && !disposed && activeIdForSseRef.current) {
           // Also recover content of the active conversation if events were missed.
-          await loadDetail(activeIdForSseRef.current);
+          const id = activeIdForSseRef.current;
+          const seq = detailRequestSeqRef.current;
+          const detail = await getOmniConversation(id).catch(() => null);
+          if (!detail || disposed || seq !== detailRequestSeqRef.current ||
+              activeIdForSseRef.current !== id) return;
+          setActiveConversation(prev => {
+            if (!prev || prev.id !== id) return prev;
+            const known = new Set((prev.messages || []).map(m => m.id));
+            const missing = (detail.messages || []).filter((m: OmniMessage) => !known.has(m.id));
+            if (!missing.length) return prev;
+            return { ...prev, messages: missing.reduce(
+              (acc: OmniMessage[], m: OmniMessage) => reconcileOmniMessage(acc, m),
+              prev.messages || [],
+            ) };
+          });
         }
       } finally {
         checking = false;
+        if (pendingFocus && !disposed) {
+          pendingFocus = false;
+          if (!refreshOpenedChat) void reconcile(true);
+        }
       }
     };
 
@@ -1708,9 +1833,11 @@ export default function MessagesPageClient({
   }, [loadList, loadDetail]);
 
 
+  const followChat = useRef(true);
+  useEffect(() => { followChat.current = true; }, [activeId]);
   const scrollChatToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
     const element = chatScrollRef.current;
-    if (!element) return;
+    if (!element || !followChat.current) return;
     element.scrollTo({ top: element.scrollHeight, behavior });
   }, []);
 
@@ -2066,6 +2193,33 @@ export default function MessagesPageClient({
     return items;
   }, [conversations, inboxFilter, pendingReplyConversationIds, workspace]);
 
+  const listAnchor = useRef<{ id: string; y: number }[]>([]);
+  const rememberPosition = useCallback((el: HTMLDivElement) => {
+    listAnchor.current = [];
+    if (el.scrollTop < 2) return;
+    const box = el.getBoundingClientRect();
+    for (const node of Array.from(el.querySelectorAll<HTMLElement>("[data-conversation-id]"))) {
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom <= box.top) continue;
+      if (rect.top >= box.bottom) break;
+      listAnchor.current.push({ id: node.dataset.conversationId || "", y: rect.top - box.top });
+    }
+  }, []);
+  React.useLayoutEffect(() => { listAnchor.current = []; }, [loadList]);
+  React.useLayoutEffect(() => {
+    const el = conversationListRef.current;
+    if (!el || !listAnchor.current.length) return;
+    const nodes = new Map(Array.from(el.querySelectorAll<HTMLElement>("[data-conversation-id]"),
+      node => [node.dataset.conversationId, node] as const));
+    const top = el.getBoundingClientRect().top;
+    const shifts = listAnchor.current.flatMap(({ id, y }) => {
+      const node = nodes.get(id);
+      return node ? [node.getBoundingClientRect().top - top - y] : [];
+    }).sort((a, b) => a - b);
+    if (shifts.length) el.scrollTop += shifts[Math.floor(shifts.length / 2)];
+    rememberPosition(el);
+  }, [visibleConversations, rememberPosition]);
+
   useEffect(() => {
     const isConversationWorkspace =
       workspace === "inbox" ||
@@ -2074,11 +2228,7 @@ export default function MessagesPageClient({
       workspace === "comments";
     if (!isConversationWorkspace) return;
 
-    if (!visibleConversations.length) {
-      if (activeId) setActiveId("");
-      setActiveConversation(null);
-      return;
-    }
+    if (!visibleConversations.length) return;
 
     // Khi hội thoại vừa trả lời biến mất khỏi tab "Đợi phản hồi",
     // tiếp tục ở đúng vị trí đang check thay vì nhảy về dòng đầu tiên.
@@ -4217,7 +4367,10 @@ export default function MessagesPageClient({
                 <div
                   ref={conversationListRef}
                   className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-                  onScroll={handleConversationListScroll}
+                  onScroll={event => {
+                    rememberPosition(event.currentTarget);
+                    handleConversationListScroll(event);
+                  }}
                 >
                   {loadingList && !visibleConversations.length && !debouncedSearch ? (
                     <ListSkeleton />
@@ -4428,7 +4581,10 @@ export default function MessagesPageClient({
                       </div>
                     </div>
 
-                    <div ref={chatScrollRef} className="flex-1 overflow-y-auto bg-[#fbfbfa] p-6">
+                    <div ref={chatScrollRef} onScroll={event => {
+                      const el = event.currentTarget;
+                      followChat.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
+                    }} className="flex-1 overflow-y-auto bg-[#fbfbfa] p-6">
                       {loadingDetail ? (
                         <ChatSkeleton />
                       ) : (

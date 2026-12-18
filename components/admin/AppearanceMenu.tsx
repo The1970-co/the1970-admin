@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api";
 import { useEffect, useRef, useState } from "react";
 
 type Entry = { href?: string; label: string; children?: Entry[] };
@@ -106,13 +107,34 @@ export default function AppearanceMenu({path,menu,account,canEdit}:{canEdit:bool
   const [query,setQuery]=useState("");
   const [error,setError]=useState("");
   const dialog=useRef<HTMLDialogElement>(null);
+  const [version,setVersion]=useState(-1);
+  const [busy,setBusy]=useState(false);
+  const endpoint="/orders/admin/appearance";
   useEffect(()=>{
-    function sync(){try{setBase(read(key));}catch{setError("Không đọc được cài đặt trình duyệt.");}}
-    sync();
-    const update=(e:StorageEvent)=>{if(e.key===key || !e.key) sync();};
-    window.addEventListener("storage",update);
-    return ()=>window.removeEventListener("storage",update);
-  },[key]);
+    if(open && version>=0) return;
+    let stopped=false, loading=false;
+    async function sync(){
+      if(loading || document.hidden) return;
+      loading=true;
+      try {
+        const response=await apiFetch(endpoint,{cache:"no-store"});
+        if(!response.ok) throw Error();
+        const data=await response.json();
+        if(stopped) return;
+        if(!Number.isInteger(data?.version)) throw Error();
+        let config=data.config || {};
+        if(canEdit && data.version===0) {
+          try {config=read(key);} catch {config={};}
+        }
+        setBase(config);setVersion(data.version);setError("");
+      } catch {if(!stopped)setError("Không tải được màu chung. Đóng bảng và thử lại.");}
+      finally {loading=false;}
+    }
+    void sync();
+    const timer=window.setInterval(sync,60000);
+    window.addEventListener("focus",sync);
+    return ()=>{stopped=true;window.clearInterval(timer);window.removeEventListener("focus",sync);};
+  },[key,canEdit,open,version<0]);
   useEffect(()=>{setOpen(false);},[path]);
   useEffect(()=>{
     if(!open) return;
@@ -125,17 +147,24 @@ export default function AppearanceMenu({path,menu,account,canEdit}:{canEdit:bool
   const current={...preview["*"],...preview[path]};
   const swatches={...defaults,...base["*"],...base[targets[0] || path],...edits};
   const change=(z:Zone,color:string)=>setEdits(prev=>({...prev,[z]:color}));
-  const save=(reset=false)=>{
+  const save=async(reset=false)=>{
+    if(!canEdit || busy || version<0)return;
+    setBusy(true);
     try {
-      const latest=read(key);
+      const latest=base;
       const next=reset?{...latest}:merge(latest,targets,edits);
       if(reset && scope!=="all") for(const target of targets) delete next[target];
       const config=reset && scope==="all"?{}:next;
-      localStorage.setItem(key,JSON.stringify(config));
-      setBase(config);setOpen(false);
-    } catch {setError("Chưa lưu được. Kiểm tra quyền lưu dữ liệu của trình duyệt.");}
+      const response=await apiFetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({config,version})});
+      if(!response.ok) {
+        setError(response.status===409?"Màu đã thay đổi ở máy khác. Đóng và mở lại bảng để cập nhật.":"Không lưu được màu. Kiểm tra quyền Admin và kết nối.");
+        return;
+      }
+      setVersion(version+1);setBase(config);setOpen(false);
+    } catch {setError("Lỗi kết nối. Đóng và mở lại bảng để kiểm tra màu đã lưu.");}
+    finally {setBusy(false);}
   };
-  if (!canEdit) return <style>{styles({...base["*"],...base[path]})}</style>;
+  if(!canEdit) return <style>{styles({...base["*"],...base[path]})}</style>;
   return <>
     <style>{styles(current)}</style>
     <button type="button" aria-label="Giao diện" title="Giao diện" onClick={()=>{
@@ -205,13 +234,15 @@ export default function AppearanceMenu({path,menu,account,canEdit}:{canEdit:bool
             disabled={!pages.has("/pos")} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#f5ede4] p-2 text-xs font-semibold text-[#604026] disabled:hidden">
             <span className="h-4 w-4 rounded-full bg-[#a67a54]"/> Chỉ đổi cột POS sang nâu đồng
           </button>
-          <p className="text-xs leading-5 text-neutral-500">Chỉ lưu các màu có dấu chấm xanh. Chọn Toàn bộ sẽ thay màu đó trên cả các trang đã chỉnh riêng. Cài đặt lưu theo tài khoản trên trình duyệt này.</p>
-          {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+          {version===0 && <p className="text-xs font-medium text-blue-700">Chưa có màu chung. Bấm Lưu màu chung để dùng bảng màu hiện tại cho mọi tài khoản.</p>}
+          <p className="text-xs leading-5 text-neutral-500">Chỉ lưu các màu có dấu chấm xanh. Chọn Toàn bộ sẽ thay màu đó trên cả các trang đã chỉnh riêng. Màu đã lưu áp dụng cho mọi nhân viên trên các máy.</p>
+
         </div>
+        {error && <p role="alert" className="px-5 py-2 text-xs text-red-700">{error}</p>}
         <div className="flex items-center gap-2 border-t border-neutral-100 p-4 text-xs font-medium">
-          <button type="button" disabled={!targets.length} onClick={()=>{if(window.confirm(scope==="all"?"Xóa toàn bộ màu đã lưu?":"Bỏ màu riêng của trang đã chọn và dùng màu chung?")) save(true);}} className="mr-auto text-neutral-600">Khôi phục</button>
+          <button type="button" disabled={busy || version<0 || !targets.length} onClick={()=>{if(window.confirm(scope==="all"?"Xóa toàn bộ màu đã lưu?":"Bỏ màu riêng của trang đã chọn và dùng màu chung?")) save(true);}} className="mr-auto text-neutral-600">Khôi phục</button>
           <button type="button" onClick={()=>setOpen(false)} className="rounded-xl bg-neutral-100 px-4 py-2.5">Hủy</button>
-          <button type="button" disabled={!targets.length} onClick={()=>{if(Object.keys(edits).length) save();else setOpen(false);}} className="rounded-xl bg-neutral-900 px-4 py-2.5 text-white disabled:opacity-40">Áp dụng</button>
+          <button type="button" disabled={busy || version<0 || !targets.length} onClick={()=>{void save();}} className="rounded-xl bg-neutral-900 px-4 py-2.5 text-white disabled:opacity-40">{busy?"Đang lưu…":version===0?"Lưu màu chung":"Áp dụng"}</button>
         </div>
       </div>
     </dialog>}

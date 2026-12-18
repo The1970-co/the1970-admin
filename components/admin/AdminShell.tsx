@@ -476,8 +476,8 @@ export default function AdminShell({ children, title }: { children: React.ReactN
                   ☰
                 </button>
                 <AppearanceMenu key={String((user as any).id || getHeaderStaffName(user))}
-                  account={String((user as any).id || getHeaderStaffName(user))}
-                  path={pathname} menu={visibleMenu} canEdit={userRoles(user).includes("admin")} />
+                  canEdit={userRoles(user).includes("admin")} account={String((user as any).id || getHeaderStaffName(user))}
+                  path={pathname} menu={visibleMenu} />
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-neutral-500 md:text-[14px] md:tracking-[0.34em]">The 1970 Operations</p>
                   <h2 className="mt-1 truncate text-[18px] font-semibold tracking-tight text-neutral-900 md:text-[18px]">{title || "Admin System"}</h2>

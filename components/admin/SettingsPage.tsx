@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { apiJson } from "@/lib/api";
 import type { PickupCarrier, PickupLocation } from "@/lib/create-order-api";
 import PrintTemplatesTab from "@/components/admin/settings/PrintTemplatesTab";
@@ -499,6 +499,159 @@ const mappingSeed: OperationMapping = {
   defaultInnerCityProviderId: "s3",
 };
 
+type SavedQr = PosBankAccountItem & {id:string;bin:string;key:string};
+type AccessRow = {branchId:string;revision:number;bin:string;accountNumber:string;allowed:string[]};
+type PosChannelConfig = {bin:string;accountNumber:string;legacy:boolean};
+function posPayosApi(path:string,body?:unknown) {
+  return apiJson<any>("/orders/pos-payos/"+path, body===undefined?{cache:"no-store"}:{method:"POST",body:JSON.stringify(body)});
+}
+function BranchQrEditor({branch,current,accounts,linked,onSaved}:{
+  branch:WarehouseItem;current?:AccessRow;accounts:SavedQr[];linked:(account:SavedQr)=>boolean|null;
+  onSaved:(result:AccessRow)=>void
+}){
+  const [allowed,setAllowed]=useState<string[]>(current?.allowed||[]);
+  const [primary,setPrimary]=useState(current?.accountNumber?current.bin+":"+current.accountNumber:"");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const missing=allowed.filter(k=>!accounts.some(a=>a.key===k));
+  const dirty=JSON.stringify(current?.allowed||[])!==JSON.stringify(allowed) ||
+    primary!==(current?.accountNumber?current.bin+":"+current.accountNumber:"");
+  function toggle(key:string){
+    const next=allowed.includes(key)?allowed.filter(k=>k!==key):[...allowed,key];
+    setAllowed(next);
+    if(!next.length) setPrimary("");
+    else if(!next.includes(primary)) setPrimary(next.length===1?next[0]:"");
+    setError("");
+  }
+  async function save(){
+    if(busy || !dirty) return;
+    if(!allowed.length && !window.confirm("Bỏ toàn bộ QR của "+branch.name+"?"))return;
+    setBusy(true);setError("");
+    try{
+      const result=await posPayosApi("access",{branchId:branch.id,revision:current?.revision||0,allowed,primary});
+      if(result?.branchId!==branch.id || !Array.isArray(result.allowed)) throw Error("Chưa xác nhận được cấu hình.");
+      onSaved(result);
+    }catch(e:any){setError(e?.message||"Chưa lưu được chi nhánh.");}finally{setBusy(false);}
+  }
+  const selected=accounts.find(a=>a.key===primary);
+  return <fieldset disabled={busy} className="min-w-0 px-3">
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-3 py-2.5 text-[13px] hover:text-blue-700 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden className="text-neutral-400 group-open:rotate-90">›</span>
+        <strong className="min-w-24 font-semibold">{branch.name}</strong>
+        <span className="min-w-0 flex-1 truncate text-xs text-neutral-500">{selected ? "Mặc định · "+(selected.bankName||selected.bin)+" "+selected.accountNumber : allowed.length?"Chưa chọn mặc định":"Chưa cấp QR"}</span>
+        <span className="text-xs text-neutral-600">{allowed.length} STK</span>
+        {(dirty||missing.length>0)&&<span className="text-xs text-amber-700">{missing.length?"Kiểm tra STK":"Chưa lưu"}</span>}
+      </summary>
+    <div className="mt-2 divide-y divide-neutral-100">
+      {accounts.map(a=>{
+        const mode=linked(a);
+        return <div key={a.id} className="flex items-center gap-2 py-2 text-xs">
+          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+            <input type="checkbox" className="h-4 w-4 shrink-0" checked={allowed.includes(a.key)} onChange={()=>toggle(a.key)}/>
+            <span className="min-w-0 break-words"><strong>{a.bankName||a.bin} · {a.accountNumber}</strong>
+              <span className="mt-0.5 block text-neutral-500">{a.label} · {a.accountName}</span></span>
+          </label>
+          <span className={mode?"rounded-full bg-emerald-50 px-2 py-1 text-emerald-800":"text-neutral-500"}>{mode===null?"—":mode?"payOS":"VietQR"}</span>
+          <label className={"flex items-center gap-1 "+(allowed.includes(a.key)?"":"opacity-40")}>
+            <input type="radio" name={"qr-"+branch.id} checked={primary===a.key} disabled={!allowed.includes(a.key)} onChange={()=>setPrimary(a.key)}/>
+            Mặc định
+          </label>
+        </div>;
+      })}
+    </div>
+    {missing.map(k=><button key={k} type="button" className="my-1 text-xs text-red-700" onClick={()=>toggle(k)}>Bỏ tài khoản không còn tồn tại · {k}</button>)}
+    {allowed.length>0 && !primary && <p className="text-xs text-amber-700">Chọn một STK mặc định.</p>}
+    {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    <div className="mt-2 flex items-center justify-between gap-2 border-t border-neutral-100 py-2">
+      <span className="text-xs text-neutral-500">{dirty?"Chưa lưu":allowed.length?"Đã lưu":"Chưa cấp QR"}</span>
+      <button type="button" disabled={!dirty || !!missing.length || (!!allowed.length && !primary)}
+        className="rounded-lg bg-[#0066cc] px-3 py-1.5 text-xs font-semibold text-white disabled:bg-neutral-200 disabled:text-neutral-500" onClick={()=>void save()}>
+        {busy?"Đang lưu…":"Lưu chi nhánh"}
+      </button>
+    </div>
+    </details>
+  </fieldset>;
+}
+
+function QrManagement({branches,renderAccounts}:{branches:WarehouseItem[];renderAccounts:(channels:PosChannelConfig[]|null)=>import("react").ReactNode}) {
+  const [accounts,setAccounts]=useState<SavedQr[]>([]);
+  const [defaults,setDefaults]=useState<AccessRow[]>([]);
+  const [accessError,setAccessError]=useState("");
+  const [loaded,setLoaded]=useState(false);
+  async function refresh(){
+    setAccessError("");setLoaded(false);
+    try{
+      const data=await posPayosApi("access");
+      if(!Array.isArray(data?.accounts)||!Array.isArray(data?.defaults))throw Error("Kiểm tra phiên bản Backend.");
+      setAccounts(data.accounts);setDefaults(data.defaults);setLoaded(true);
+    }catch(e:any){setAccessError(e?.message||"Không tải được quyền QR.");}
+  }
+  useEffect(()=>{void refresh();},[]);
+  const [configured,setConfigured]=useState<PosChannelConfig[]>([]);
+  const [ready,setReady]=useState(false);
+  const [canAdd,setCanAdd]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [accountId,setAccountId]=useState("");
+  const [message,setMessage]=useState("");
+  const [error,setError]=useState("");
+  const clientRef=useRef<HTMLInputElement>(null),apiRef=useRef<HTMLInputElement>(null),secretRef=useRef<HTMLInputElement>(null);
+  const apply=(data:any)=>{setConfigured(Array.isArray(data?.configured)?data.configured:[]);setCanAdd(data?.canAdd===true);setReady(true);};
+  const load=async()=>{setReady(false);setError("");try{apply(await posPayosApi("channels"));}catch(e:any){setError(e?.message||"Không đọc được cấu hình payOS.");}};
+  useEffect(()=>{void load();},[]);
+  const accountMeta=(a:SavedQr)=>({bin:a.bin,accountNumber:String(a.accountNumber||"").replace(/\s/g,"")});
+  const isLinked=(a:SavedQr)=>{const m=accountMeta(a);return configured.some(c=>c.bin===m.bin&&c.accountNumber===m.accountNumber);};
+  const available=accounts.filter(a=>a.isActive&&!isLinked(a)&&/^\d{6}$/.test(accountMeta(a).bin));
+  const save=async()=>{
+    if(busy||!ready||!canAdd||!loaded)return;
+    const account=available.find(a=>String(a.id)===accountId);
+    if(!account){setError("Chọn tài khoản QR chưa cấu hình payOS.");return;}
+    const clientId=clientRef.current?.value.trim()||"",apiKey=apiRef.current?.value.trim()||"",checksumKey=secretRef.current?.value.trim()||"";
+    if(!clientId||!apiKey||!checksumKey){setError("Nhập đủ 3 khóa của kênh payOS.");return;}
+    if(!window.confirm("Liên kết payOS và đăng ký webhook cho "+account.label+" · "+account.accountNumber+"?"))return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      apply(await posPayosApi("channels",{qrAccountId:account.id,...accountMeta(account),clientId,apiKey,checksumKey}));
+      setAccountId("");setMessage("Đã lưu kênh và đăng ký webhook. Thử tạo QR kiểm tra đúng ngân hàng và tài khoản nhận trước khi bán thật.");
+    }catch(e:any){setError(e?.message||"Không lưu được kênh payOS.");}
+    finally{for(const ref of [clientRef,apiRef,secretRef])if(ref.current)ref.current.value="";setBusy(false);}
+  };
+  return <section className="space-y-2 text-neutral-900">
+    {renderAccounts(ready?configured:null)}
+    <div className="flex items-center justify-between gap-2"><h3 className="pt-2 text-sm font-semibold">Quyền sử dụng theo chi nhánh</h3><button type="button" disabled={busy||(!ready&&!error)} onClick={()=>{void refresh();void load();}} className="rounded-lg border bg-white px-3 py-1 text-xs">Tải lại</button></div>
+    {accessError && <p role="alert" className="text-xs text-red-700">{accessError}</p>}
+    {loaded && accounts.length>0 && <div className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 bg-white shadow-sm">
+      {branches.filter(b=>b.isActive).map(branch=>{
+        const current=defaults.find(r=>r.branchId===branch.id);
+        return <BranchQrEditor key={branch.id+":"+(current?.revision||0)} branch={branch} current={current}
+          accounts={accounts} linked={a=>ready?isLinked(a):null}
+          onSaved={row=>setDefaults(prev=>[...prev.filter(r=>r.branchId!==row.branchId),row])}/>;
+      })}
+    </div>}
+    <details className="group rounded-xl border border-neutral-200 bg-white px-3 shadow-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-3 py-3 text-[13px] [&::-webkit-details-marker]:hidden">
+        <span aria-hidden className="text-neutral-400 group-open:rotate-90">›</span>
+        <strong className="font-semibold">Liên kết payOS</strong>
+        <span className="ml-auto text-xs text-neutral-500">{ready&&loaded ? accounts.filter(isLinked).length+"/"+accounts.length+" đã liên kết" : error||accessError?"Chưa tải được":"Đang tải…"}</span>
+      </summary>
+      <div className="border-t border-neutral-100 py-3">
+    {ready&&!canAdd?<p className="text-xs text-amber-700">Cần thêm PAYOS_POS_CONFIG_KEY (64 ký tự hex) ở Railway Backend để lưu kênh mới. Kênh cũ vẫn giữ nguyên.</p>:null}
+    {ready&&canAdd&&available.length>0?<div className="grid gap-3 sm:grid-cols-2 sm:[&>p]:col-span-2 sm:[&>button]:col-span-2">
+      <label className="text-xs font-semibold">Tài khoản QR cần liên kết<select disabled={busy} value={accountId} onChange={e=>setAccountId(e.target.value)} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm"><option value="">Chọn tài khoản</option>{available.map(a=><option key={a.id} value={a.id}>{a.label} · {a.bankName||a.bankCode} · {a.accountNumber}</option>)}</select></label>
+      <label className="text-xs font-semibold">Client ID<input ref={clientRef} type="password" autoComplete="new-password" disabled={busy} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm" /></label>
+      <label className="text-xs font-semibold">API Key<input ref={apiRef} type="password" autoComplete="new-password" disabled={busy} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm" /></label>
+      <label className="text-xs font-semibold">Checksum Key<input ref={secretRef} type="password" autoComplete="new-password" disabled={busy} className="mt-1 w-full rounded-lg border bg-white p-2 text-sm" /></label>
+      <button type="button" disabled={busy||!accountId} onClick={()=>void save()} className="rounded-lg bg-[#0066cc] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">{busy?"Đang lưu...":"+ Liên kết & đăng ký webhook"}</button>
+      <p className="text-xs text-neutral-500">Khóa chỉ nhập khi thêm mới, được mã hóa tại Backend. Không gửi khóa qua tin nhắn hoặc lưu trong trình duyệt. Chỉ dùng kênh mới dành riêng cho THE 1970: thao tác này sẽ đăng ký hoặc thay webhook của kênh đó. Tài khoản phải đúng với kênh trên payOS.</p>
+    </div>:null}
+    {ready&&canAdd&&!available.length?<p className="text-xs text-neutral-500">Chưa có tài khoản mới cần liên kết.</p>:null}
+      </div>
+    </details>
+    {message?<p role="status" className="text-xs text-emerald-700">{message}</p>:null}{error?<p role="alert" className="text-xs text-red-700">{error}</p>:null}
+  </section>;
+}
+
+
 export default function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>("warehouses");
   const [message, setMessage] = useState("");
@@ -535,6 +688,8 @@ export default function SettingsPage() {
   const [mapping, setMapping] = useState<OperationMapping>(mappingSeed);
 
   const [posBankAccounts, setPosBankAccounts] = useState<PosBankAccountItem[]>([]);
+  const [editingQr,setEditingQr]=useState<number|null>(null);
+  const [bankRevision,setBankRevision]=useState(0);
   const [savingPosBankAccounts, setSavingPosBankAccounts] = useState(false);
   const [vietQrBanks, setVietQrBanks] = useState<VietQrBankOption[]>([]);
 
@@ -1033,6 +1188,7 @@ export default function SettingsPage() {
   };
 
   const addPosBankAccount = () => {
+    setEditingQr(Math.max(0,...posBankAccounts.map(a=>Number(a.slot||0)))+1);
     setPosBankAccounts((prev) => {
       const nextSlot = prev.reduce((max, item) => Math.max(max, Number(item.slot || 0)), 0) + 1;
       return [...prev, makeEmptyPosBankAccount(nextSlot)];
@@ -1040,6 +1196,7 @@ export default function SettingsPage() {
   };
 
   const removePosBankAccount = (slot: number) => {
+    setEditingQr(null);
     setPosBankAccounts((prev) =>
       prev
         .filter((item) => item.slot !== slot)
@@ -1074,7 +1231,9 @@ export default function SettingsPage() {
       });
       const rows = Array.isArray(saved) ? saved : [];
       setPosBankAccounts(rows);
-      setMessage(`Đã lưu ${rows.length} tài khoản QR dùng chung cho toàn bộ chi nhánh.`);
+      setEditingQr(null);
+      setBankRevision(n=>n+1);
+      setMessage(`Đã lưu ${rows.length} tài khoản QR. Chọn chi nhánh được phép sử dụng ở bên dưới.`);
     } catch (err) {
       setMessage(
         err instanceof Error ? err.message : "Không lưu được tài khoản QR POS.",
@@ -1436,7 +1595,7 @@ const addWarehouse = async () => {
               : "border border-neutral-300 bg-white text-neutral-700"
               }`}
           >
-            QR chuyển khoản
+            QR chuyển khoản & payOS
           </button>
           <button
             onClick={() => setTab("paymentSources")}
@@ -2441,65 +2600,43 @@ const addWarehouse = async () => {
         </div>
       )}
       {tab === "bankQr" && (
-        <div className="space-y-6">
-          <Panel className="p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h3 className="text-xl font-semibold text-neutral-900">
-                  QR chuyển khoản trên hoá đơn POS
-                </h3>
-                <p className="mt-1 max-w-3xl text-sm text-neutral-500">
-                  Danh sách tài khoản dùng chung toàn hệ thống, không giới hạn số lượng. Tài khoản đã lưu
-                  sẽ tự xuất hiện trong POS của mọi chi nhánh. Khi in hoá đơn, QR VietQR sẽ kèm đúng số tiền
-                  phải trả và mã đơn làm nội dung chuyển khoản.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" onClick={addPosBankAccount}>
-                  + Thêm tài khoản
-                </Button>
-                <Button onClick={() => void savePosBankAccounts()} disabled={savingPosBankAccounts}>
-                  {savingPosBankAccounts ? "Đang lưu..." : "Lưu cấu hình QR"}
-                </Button>
-              </div>
+        <div className="mx-auto max-w-5xl rounded-2xl bg-[#f5f5f7] p-3 sm:p-5">
+          <QrManagement key={bankRevision} branches={warehouses} renderAccounts={channels=><>
+            <div className="flex flex-wrap items-center gap-2 pb-1">
+              <h3 className="mr-auto text-base font-semibold tracking-tight">Tài khoản QR · {posBankAccounts.length}</h3>
+              <button type="button" className="rounded-lg border border-black/10 bg-white px-3 py-1.5 text-xs font-medium shadow-sm hover:bg-neutral-50" disabled={savingPosBankAccounts} onClick={addPosBankAccount}>+ Thêm tài khoản</button>
+              <button type="button" className="rounded-lg bg-[#0066cc] px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50" onClick={()=>void savePosBankAccounts()} disabled={savingPosBankAccounts}>{savingPosBankAccounts?"Đang lưu…":"Lưu tài khoản"}</button>
             </div>
-          </Panel>
-
-          {posBankAccounts.length === 0 ? (
-            <Panel className="p-8 text-center text-sm text-neutral-500">
-              Chưa có tài khoản QR. Bấm “+ Thêm tài khoản” để tạo tài khoản đầu tiên.
-            </Panel>
-          ) : (
-          <div className="grid gap-5 xl:grid-cols-2">
-            {posBankAccounts.map((account) => (
-              <Panel key={account.slot} className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-neutral-400">
-                      Tài khoản {account.slot}
-                    </p>
-                    <h4 className="mt-1 text-lg font-semibold text-neutral-900">
-                      {account.label || `Tài khoản ${account.slot}`}
-                    </h4>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Badge tone="green">DÙNG TRÊN POS</Badge>
-                    <Button variant="danger" onClick={() => removePosBankAccount(account.slot)}>
-                      Xoá
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="mt-5 grid gap-3 md:grid-cols-2">
-                  <input
-                    className="h-12 rounded-2xl border border-neutral-300 px-4 text-sm outline-none"
+            <div className="divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
+              {!posBankAccounts.length && <p className="p-4 text-sm text-neutral-500">Chưa có tài khoản QR.</p>}
+              {posBankAccounts.map(account=>{
+                const open=editingQr===account.slot;
+                const bin=findVietQrBank(account,vietQrBanks)?.bin||account.bankCode;
+                const number=String(account.accountNumber||"").replace(/\s/g,"");
+                const linked=channels?.some(c=>c.bin===bin&&c.accountNumber===number);
+                return <div key={account.slot}>
+                  <button type="button" aria-expanded={open} onClick={()=>setEditingQr(open?null:account.slot)}
+                    className={"grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-3 py-1.5 text-left text-[13px] leading-4 focus-visible:outline-offset-[-2px] md:grid-cols-[1fr_1.2fr_88px_16px] "+(open?"bg-blue-50":"hover:bg-neutral-50")}>
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{account.label||"Tài khoản "+account.slot}</span>
+                      <span className="block truncate text-xs text-neutral-500">{account.bankName||bin||"Chọn ngân hàng"}</span>
+                    </span>
+                    <span className="col-start-1 row-start-2 min-w-0 md:col-start-2 md:row-start-1">
+                      <span className="block break-all font-medium tabular-nums">{number||"Chưa nhập STK"}</span>
+                      <span className="block truncate text-xs text-neutral-500">{account.accountName}</span>
+                    </span>
+                    <span className={"justify-self-end rounded-full px-2 py-0.5 text-[11px] font-medium "+(linked?"bg-emerald-50 text-emerald-800":"bg-neutral-100 text-neutral-600")}>{!channels||!bin||!number?"—":linked?"payOS":"VietQR"}</span>
+                    <span aria-hidden className={"justify-self-center text-base text-neutral-400 "+(open?"rotate-90":"")}>›</span>
+                  </button>
+                  {open&&<fieldset disabled={savingPosBankAccounts} className="min-w-0 bg-neutral-50 p-3">
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  <input aria-label="Tên gợi nhớ" className="h-8 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-[13px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     value={account.label}
                     onChange={(e) => updatePosBankAccount(account.slot, { label: e.target.value })}
                     placeholder="Tên gợi nhớ, VD: VCB Hà Kiều Anh"
                   />
                   {vietQrBanks.length ? (
-                    <select
-                      className="h-12 rounded-2xl border border-neutral-300 bg-white px-4 text-sm outline-none"
+                    <select aria-label="Ngân hàng VietQR" className="h-8 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-[13px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                       value={account.bankCode}
                       onChange={(e) => {
                         const bank = vietQrBanks.find((item) => item.bin === e.target.value);
@@ -2522,42 +2659,39 @@ const addWarehouse = async () => {
                         ))}
                     </select>
                   ) : (
-                    <input
-                      className="h-12 rounded-2xl border border-neutral-300 px-4 text-sm uppercase outline-none"
+                    <input aria-label="Mã BIN" className="h-8 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-[13px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                       value={account.bankCode}
                       onChange={(e) => updatePosBankAccount(account.slot, { bankCode: e.target.value.toUpperCase() })}
                       placeholder="Mã BIN VietQR, VD: 970436"
                     />
                   )}
-                  <input
-                    className="h-12 rounded-2xl border border-neutral-300 bg-neutral-50 px-4 text-sm outline-none"
+                  <input aria-label="Tên ngân hàng" className="h-8 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-[13px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     value={account.bankName}
                     onChange={(e) => updatePosBankAccount(account.slot, { bankName: e.target.value })}
                     placeholder="Tên ngân hàng"
                     readOnly={vietQrBanks.length > 0}
                   />
-                  <input
-                    className="h-12 rounded-2xl border border-neutral-300 px-4 text-sm outline-none"
+                  <input aria-label="Số tài khoản" className="h-8 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-[13px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     value={account.accountNumber}
                     onChange={(e) => updatePosBankAccount(account.slot, { accountNumber: e.target.value.replace(/\s+/g, "") })}
                     placeholder="Số tài khoản"
                   />
-                  <input
-                    className="h-12 rounded-2xl border border-neutral-300 px-4 text-sm uppercase outline-none md:col-span-2"
+                  <input aria-label="Chủ tài khoản" className="h-8 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-[13px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                     value={account.accountName}
                     onChange={(e) => updatePosBankAccount(account.slot, { accountName: e.target.value.toUpperCase() })}
                     placeholder="Tên chủ tài khoản"
                   />
-                </div>
 
-                <div className="mt-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-500">
-                  Ngân hàng được lấy trực tiếp từ danh sách VietQR và lưu bằng <span className="font-semibold text-neutral-700">mã BIN 6 số</span> để tránh lỗi ảnh QR.
-                  Ví dụ Agribank = <span className="font-semibold text-neutral-700">970405</span>, Vietcombank = <span className="font-semibold text-neutral-700">970436</span>. Không gắn chi nhánh: cả QO, TH, CL, XD đều dùng chung.
-                </div>
-              </Panel>
-            ))}
-          </div>
-          )}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-3 text-xs">
+                      <span className="text-neutral-500">Bỏ gán chi nhánh trước khi đổi STK hoặc xoá. Bấm “Lưu tài khoản” để áp dụng.</span>
+                      <button type="button" className="shrink-0 rounded-md px-2 py-1 text-red-600 hover:bg-red-50" onClick={()=>removePosBankAccount(account.slot)}>Xoá tài khoản</button>
+                    </div>
+                  </fieldset>}
+                </div>;
+              })}
+            </div>
+          </>}/>
         </div>
       )}
 
