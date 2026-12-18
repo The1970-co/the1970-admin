@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import {
   Bell,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   Circle,
@@ -143,47 +144,18 @@ const INBOX_FILTERS: { key: InboxFilter; label: string }[] = [
 ];
 
 
-// Rebuild the visible unread window from the beginning. Reading a thread
-// changes offsets, and entire server pages may belong to another workspace.
-async function unreadWindow(
-  args: { q: string; channel: string; assigneeId: string; tag: string },
-  workspace: string,
-  target: number,
-  current: () => boolean,
-  oldest = Infinity,
-) {
-  const params = new URLSearchParams({ status: "ALL", unread: "1", limit: "100" });
+// The server filters the workspace before pagination.
+async function unreadPage(args: { q: string; channel: string; assigneeId: string; tag: string; limit: number }, workspace: string, page: number) {
+  const params = new URLSearchParams({ status: "ALL", unread: "1", limit: String(args.limit), page: String(page), workspace });
   if (args.q) params.set("q", args.q);
   if (args.channel && args.channel !== "ALL") params.set("channel", args.channel);
   if (args.assigneeId) params.set("assigneeId", args.assigneeId);
   if (args.tag) params.set("tag", args.tag);
-  const rows = new Map<string, OmniConversation>();
-  for (let page = 1; ; page++) {
-    params.set("page", String(page));
-    const data = await apiJson(`/omni-inbox/conversations?${params.toString()}`, {
-      redirectOnUnauthorized: false, timeoutMs: 30000,
-    } as any) as { items: OmniConversation[]; hasNext?: boolean; total?: number; limit?: number; page?: number };
-    if (!current()) return;
-    if (!Array.isArray(data?.items) || (data.page && Number(data.page) !== page)) {
-      throw new Error("Không tải được trang hội thoại chưa đọc.");
-    }
-    const limit = Number(data.limit || 100);
-    const more = data.hasNext === true ||
-      (page - 1) * limit + data.items.length < Number(data.total) ||
-      (data.hasNext == null && data.total == null && data.items.length === limit);
-    if (more && !data.items.length) throw new Error("Thiếu dữ liệu trang chưa đọc. Hãy thử lại.");
-    for (const row of data.items) {
-      if (!(Number(row.unreadCount) > 0)) continue;
-      const comment = isFacebookCommentConversation(row);
-      if (workspace === "comments" && !comment) continue;
-      if ((workspace === "inbox" || workspace === "facebook") && comment) continue;
-      if (rows.size >= target && messageActivityAt(row) >= oldest) target++;
-      rows.set(row.id, row);
-      if (rows.size > target) break;
-    }
-    if (rows.size > target || !more) break;
-  }
-  return { items: Array.from(rows.values()).slice(0, target), hasNext: rows.size > target, page: 1 };
+  const data = await apiJson(`/omni-inbox/conversations?${params.toString()}`, {
+    redirectOnUnauthorized: false, timeoutMs: 30000,
+  } as any) as { items: OmniConversation[]; hasNext: boolean; page: number };
+  if (!Array.isArray(data?.items) || Number(data.page) !== page) throw new Error("Không tải được trang hội thoại chưa đọc.");
+  return data;
 }
 
 async function listReadUnansweredConversations(args: {
@@ -400,7 +372,16 @@ function formatTime(value?: string | null) {
   return date.toLocaleTimeString("vi-VN", {
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: "Asia/Ho_Chi_Minh",
   });
+}
+
+function conversationDate(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const fmt = new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric" });
+  return fmt.format(date) === fmt.format(new Date()) ? "" : fmt.format(date);
 }
 
 function formatDateTime(value?: string | null) {
@@ -1194,6 +1175,15 @@ export default function MessagesPageClient({
   const draftComposingRef = useRef(false);
   const [draft, setDraft] = useState("");
   const [draftImageUrls, setDraftImageUrls] = useState<string[]>([]);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [appliedQuickReply, setAppliedQuickReply] = useState<{
+    title: string; previousText: string; previousImages: string[];
+    text: string; images: string[];
+  } | null>(null);
+  const quickReplyIsPristine = !!appliedQuickReply && draft === appliedQuickReply.text &&
+    draftImageUrls.length === appliedQuickReply.images.length &&
+    draftImageUrls.every((url, index) => url === appliedQuickReply.images[index]);
+
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const conversationListRef = useRef<HTMLDivElement | null>(null);
@@ -1201,6 +1191,10 @@ export default function MessagesPageClient({
   const detailRequestSeqRef = useRef(0);
   const orderHistoryRequestSeqRef = useRef(0);
   const [uploadingChatAttachment, setUploadingChatAttachment] = useState(false);
+  const [quickReplyPickerOpen, setQuickReplyPickerOpen] = useState(false);
+  const [quickReplyPickerLimit, setQuickReplyPickerLimit] = useState(30);
+  const [quickReplyPickerQuery, setQuickReplyPickerQuery] = useState("");
+  useEffect(() => { setQuickReplyPickerOpen(false); setQuickReplyPickerQuery(""); }, [activeId]);
   const [quickReplySuggestionIndex, setQuickReplySuggestionIndex] = useState(0);
   const [noteDraft, setNoteDraft] = useState("");
   const [noteTemplates, setNoteTemplates] = useState<OmniNoteTemplate[]>([]);
@@ -1512,12 +1506,10 @@ export default function MessagesPageClient({
   const pageRef = useRef(conversationPage);
   pageRef.current = conversationPage;
   const listBusy = useRef(false);
-  const unreadDepth = useRef(1);
   const loadList = useCallback(async (options?: { silent?: boolean; more?: boolean }) => {
     if (listBusy.current && options?.silent) return;
     listBusy.current = true;
     const requestId = ++listRequestId.current;
-    const depth = unreadDepth.current + (options?.more ? 1 : 0);
     if (options?.more) setLoadingMoreConversations(true);
     else if (!options?.silent) {
       setLoadingList(true);
@@ -1539,24 +1531,24 @@ export default function MessagesPageClient({
       const oldest = options?.silent && before.length
         ? messageActivityAt(before[before.length - 1]) || Infinity : Infinity;
       const data = inboxFilter === "UNREAD"
-        ? await unreadWindow(listArgs, workspace, Math.max(depth * listArgs.limit, options?.more ? before.length + listArgs.limit : 0),
-            () => requestId === listRequestId.current, oldest)
+        ? await unreadPage(listArgs, workspace, 1)
         : inboxFilter === "READ_UNANSWERED"
           ? await listReadUnansweredConversations(listArgs)
           : await listOmniConversations(listArgs);
 
       if (requestId !== listRequestId.current || !data) return;
-      if (inboxFilter === "UNREAD") unreadDepth.current = depth;
       const items: OmniConversation[] = [...(data.items || [])];
       let page = Number(data.page || 1);
       let hasNext = Boolean(data.hasNext);
       // Revalidate the previously loaded range, including rows pushed down by arrivals.
-      if (options?.silent && inboxFilter !== "UNREAD") {
+      if (options?.silent) {
         const maxPage = pageRef.current + 3;
         while (hasNext && items.length && page < maxPage &&
           (page < pageRef.current || messageActivityAt(items[items.length - 1]) > oldest)) {
           const args = { ...listArgs, page: page + 1 };
-          const next = inboxFilter === "READ_UNANSWERED"
+          const next = inboxFilter === "UNREAD"
+            ? await unreadPage(args, workspace, page + 1)
+            : inboxFilter === "READ_UNANSWERED"
             ? await listReadUnansweredConversations(args)
             : await listOmniConversations(args);
           if (requestId !== listRequestId.current || !next?.items?.length) return;
@@ -1624,7 +1616,6 @@ export default function MessagesPageClient({
   }, [assigneeFilter, channel, debouncedSearch, inboxFilter, tagFilter, workspace, unreadKey]);
 
   useEffect(() => {
-    unreadDepth.current = 1;
     setLoadedUnreadKey("");
     setHasMoreConversations(false);
     setConversations([]);
@@ -1642,10 +1633,6 @@ export default function MessagesPageClient({
       return;
     }
 
-    if (inboxFilter === "UNREAD") {
-      await loadList({ more: true });
-      return;
-    }
     if (listBusy.current) return;
     listBusy.current = true;
     const requestId = ++listRequestId.current;
@@ -1663,7 +1650,9 @@ export default function MessagesPageClient({
         page: nextPage,
         limit: workspace === "comments" ? 100 : 40,
       };
-      const data = inboxFilter === "READ_UNANSWERED"
+      const data = inboxFilter === "UNREAD"
+        ? await unreadPage(listArgs, workspace, nextPage)
+        : inboxFilter === "READ_UNANSWERED"
         ? await listReadUnansweredConversations(listArgs)
         : await listOmniConversations(listArgs);
 
@@ -1897,6 +1886,7 @@ export default function MessagesPageClient({
     setCustomerOrderHistory([]);
 
     if (didSwitchConversation) {
+      setAppliedQuickReply(null);
       setDraft("");
       setDraftImageUrls([]);
     }
@@ -2330,12 +2320,28 @@ export default function MessagesPageClient({
 
   function applyQuickReplyTemplate(template: OmniQuickReplyTemplate) {
     const meta = parseQuickReplyImportMeta(template.category);
-    setDraft(replaceQuickReplyVariables(template.content || ""));
+    const text = replaceQuickReplyVariables(template.content || "");
+    const previousText = appliedQuickReply?.previousText ?? ((draft.trim().startsWith("/") || draft.trim().toLowerCase() === String(template.title || "").trim().toLowerCase()) ? "" : draft);
+    const previousImages = appliedQuickReply?.previousImages ?? draftImageUrls;
+    setAppliedQuickReply({ title: template.title || "Mẫu trả lời", previousText, previousImages: [...previousImages], text, images: [...meta.imageUrls] });
+    setDraft(text);
     setDraftImageUrls(meta.imageUrls);
+    requestAnimationFrame(() => {
+      composerInputRef.current?.focus();
+      composerInputRef.current?.setSelectionRange(text.length, text.length);
+    });
     // Nạp ảnh ngay lúc chọn mẫu để khi bấm Gửi không phải chờ trình duyệt tải từng ảnh.
     preloadQuickReplyImages(meta.imageUrls);
   }
 
+
+  function cancelAppliedQuickReply() {
+    if (!appliedQuickReply) return;
+    setDraft(appliedQuickReply.previousText);
+    setDraftImageUrls(appliedQuickReply.previousImages);
+    setAppliedQuickReply(null);
+    requestAnimationFrame(() => composerInputRef.current?.focus());
+  }
 
   const quickReplySuggestionQuery = useMemo(() => {
     const currentLine = String(draft || "").split("\n").pop() || "";
@@ -2349,10 +2355,11 @@ export default function MessagesPageClient({
   }, [quickReplySuggestionQuery]);
 
   const quickReplySuggestions = useMemo(() => {
-    if (!String(draft || "").trim().startsWith("/")) return [];
+    if (!quickReplyPickerOpen && !String(draft || "").trim().startsWith("/")) return [];
 
-    const query = quickReplySuggestionQuery;
-    return quickReplyTemplates
+    const query = quickReplyPickerOpen ? quickReplyPickerQuery.trim().toLocaleLowerCase("vi-VN") : quickReplySuggestionQuery;
+    const templates = quickReplyTemplates.length ? quickReplyTemplates : QUICK_REPLIES.map((content, index) => ({ id: `default-${index}`, title: "", content } as OmniQuickReplyTemplate));
+    return templates
       .filter((template) => {
         const shortcut = String(template.title || "")
           .trim()
@@ -2364,16 +2371,19 @@ export default function MessagesPageClient({
         if (!query) return true;
         return shortcut.includes(query) || content.includes(query);
       })
-      .slice(0, 8);
-  }, [draft, quickReplySuggestionQuery, quickReplyTemplates]);
+      .sort((a, b) => { const rank = (t: OmniQuickReplyTemplate) => { const title = String(t.title || "").trim().toLocaleLowerCase("vi-VN"); return !query ? 0 : title === query ? 0 : title.startsWith(query) ? 1 : title.includes(query) ? 2 : 3; }; return rank(a) - rank(b); })
+      .slice(0, quickReplyPickerOpen ? undefined : 8);
+  }, [draft, quickReplySuggestionQuery, quickReplyTemplates, quickReplyPickerOpen, quickReplyPickerQuery]);
 
   const quickReplySuggestionsOpen =
     !isFacebookCommentConversation(activeConversation) &&
-    quickReplySuggestions.length > 0 &&
-    String(draft || "").trim().startsWith("/");
+    (quickReplyPickerOpen || (quickReplySuggestions.length > 0 &&
+    String(draft || "").trim().startsWith("/")));
 
   function chooseQuickReplySuggestion(template: OmniQuickReplyTemplate) {
     applyQuickReplyTemplate(template);
+    setQuickReplyPickerOpen(false);
+    setQuickReplyPickerQuery("");
     setQuickReplySuggestionIndex(0);
   }
 
@@ -2798,6 +2808,7 @@ export default function MessagesPageClient({
 
     // Giao diện phản hồi ngay và mở ô soạn cho tin tiếp theo.
     setError("");
+    setAppliedQuickReply(null);
     setDraft("");
     setDraftImageUrls([]);
     setActiveConversation((prev) =>
@@ -2947,6 +2958,31 @@ export default function MessagesPageClient({
       );
       setActiveConversation((prev) =>
         prev ? { ...prev, ...updated, messages: prev.messages } : updated,
+      );
+      setConversations((prev) =>
+        prev.map((item) =>
+          item.id === updated.id ? { ...item, ...updated } : item,
+        ),
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Không cập nhật được trạng thái.",
+      );
+    }
+  }
+
+  async function handleSpamConversation() {
+    if (!activeConversation?.id) return;
+    const id = activeConversation.id;
+    const isSpam = activeConversation.status === "SPAM";
+    if (!window.confirm(isSpam ? "Bỏ đánh dấu Spam?" : "Đánh dấu hội thoại này là Spam trong hệ thống nội bộ?")) return;
+    try {
+      const updated = await updateOmniConversationStatus(
+        id,
+        { status: isSpam ? "PROCESSING" : "SPAM" },
+      );
+      setActiveConversation((prev) =>
+        prev?.id === id ? { ...prev, ...updated, messages: prev.messages } : prev,
       );
       setConversations((prev) =>
         prev.map((item) =>
@@ -4477,27 +4513,19 @@ export default function MessagesPageClient({
               <section className="flex min-h-0 flex-col overflow-hidden rounded-[28px] border border-neutral-200 bg-white shadow-sm">
                 {activeConversation ? (
                   <>
-                    <div className="border-b border-neutral-200">
-                      <div className="flex items-center justify-between p-5">
-                        <div className="flex items-center gap-3">
+                    <div className="shrink-0 border-b border-neutral-200">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <Avatar
                             src={customerAvatar(activeConversation)}
                             name={customerName(activeConversation)}
-                            size="lg"
+                            size="sm"
                           />
-                          <div>
-                            <h3 className="text-lg font-bold">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <h3 className="max-w-[180px] truncate text-sm font-bold">
                               {customerName(activeConversation)}
                             </h3>
-                            <div className="mt-1 flex items-center gap-2 text-xs font-semibold text-neutral-500">
-                              {channelBadge(activeConversation.channel)}
-                              {channelLabel(activeConversation.channel)}
-                              <span className="text-neutral-300">•</span>
-                              <span>
-                                {statusLabel(activeConversation.status)}
-                              </span>
-                            </div>
-                            <div className="mt-2 flex items-center gap-1.5">
+                            <div className="flex items-center gap-1">
                               <span className="mr-1 text-[11px] font-semibold text-neutral-400">Xưng hô:</span>
                               {(["Anh", "Chị", "Bạn"] as const).map((pronoun) => {
                                 const selected = getCustomerPronoun(activeConversation) === pronoun;
@@ -4507,7 +4535,7 @@ export default function MessagesPageClient({
                                     type="button"
                                     onClick={() => void handleSetCustomerPronoun(pronoun)}
                                     className={cx(
-                                      "rounded-full border px-2.5 py-1 text-[11px] font-bold transition",
+                                      "rounded-md border px-1.5 py-0.5 text-[11px] font-bold transition",
                                       selected
                                         ? "border-blue-600 bg-blue-600 text-white"
                                         : "border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50",
@@ -4521,64 +4549,14 @@ export default function MessagesPageClient({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 text-neutral-600">
-                          <button
-                            type="button"
-                            onClick={focusAssigneeSelect}
-                            title="Chọn người phụ trách"
-                            className="rounded-full border border-neutral-200 p-2.5 hover:bg-neutral-50"
-                          >
-                            <UserPlus className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={focusTagSection}
-                            title="Gắn hoặc gỡ nhãn"
-                            className="rounded-full border border-neutral-200 p-2.5 hover:bg-neutral-50"
-                          >
-                            <Tag className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleImportantTag()}
-                            title="Đánh dấu LƯU Ý"
-                            className={cx(
-                              "rounded-full border p-2.5 transition",
-                              activeConversation.tags?.some((item) => item.tag === "LƯU Ý")
-                                ? "border-amber-300 bg-amber-50 text-amber-600"
-                                : "border-neutral-200 hover:bg-neutral-50",
-                            )}
-                          >
-                            <Star className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleReadState()}
-                            title={
-                              Number(activeConversation.unreadCount || 0) > 0
-                                ? "Đánh dấu đã đọc"
-                                : "Đánh dấu chưa đọc"
-                            }
-                            className={cx(
-                              "rounded-full border p-2.5 transition",
-                              Number(activeConversation.unreadCount || 0) > 0
-                                ? "border-blue-200 bg-blue-50 text-blue-600"
-                                : "border-neutral-200 hover:bg-neutral-50",
-                            )}
-                          >
-                            <Mail className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 px-5 pb-4">
+                      <div className="ml-auto flex flex-wrap items-center gap-1">
                         <select
                           id="omni-assignee-select"
                           value={activeConversation.assigneeId || ""}
                           onChange={(event) =>
                             void handleAssign(event.target.value)
                           }
-                          className="rounded-2xl border border-neutral-200 bg-white px-3 py-2 text-sm font-semibold outline-none"
+                          className="max-w-[160px] rounded-md border border-neutral-200 bg-white px-2 py-1.5 text-xs font-medium outline-none"
                         >
                           {assigneeOptions.map((item) => (
                             <option key={item.id || "none"} value={item.id}>
@@ -4589,7 +4567,7 @@ export default function MessagesPageClient({
 
                         <button
                           onClick={handleCloseConversation}
-                          className="rounded-2xl border border-neutral-200 px-4 py-2 text-sm font-bold text-neutral-700 hover:bg-neutral-50"
+                          className="rounded-md border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
                         >
                           Đánh dấu đã chốt
                         </button>
@@ -4598,7 +4576,7 @@ export default function MessagesPageClient({
                           type="button"
                           onClick={() => void handleToggleReadState()}
                           className={cx(
-                            "rounded-2xl border px-4 py-2 text-sm font-bold transition",
+                            "rounded-md border px-2.5 py-1.5 text-xs font-medium transition",
                             Number(activeConversation.unreadCount || 0) > 0
                               ? "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
                               : "border-neutral-200 text-neutral-700 hover:bg-neutral-50",
@@ -4609,19 +4587,24 @@ export default function MessagesPageClient({
                             : "Đánh dấu chưa đọc"}
                         </button>
                       </div>
+                        <div className="flex items-center gap-1 text-neutral-600">
+                          <InboxAction label="Chọn người phụ trách" onClick={focusAssigneeSelect}><UserPlus className="h-4 w-4" /></InboxAction>
+                          <InboxAction label="Gắn hoặc gỡ nhãn" onClick={focusTagSection}><Tag className="h-4 w-4" /></InboxAction>
+                          <InboxAction label="Đánh dấu LƯU Ý" active={activeConversation.tags?.some((item) => item.tag === "LƯU Ý")} onClick={() => void handleToggleImportantTag()}><Star className="h-4 w-4" /></InboxAction>
+                          <InboxAction label={Number(activeConversation.unreadCount || 0) > 0 ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"} active={Number(activeConversation.unreadCount || 0) > 0} onClick={() => void handleToggleReadState()}><Mail className="h-4 w-4" /></InboxAction>
+                          <InboxAction label={activeConversation.status === "SPAM" ? "Bỏ đánh dấu Spam" : "Đánh dấu Spam nội bộ"} active={activeConversation.status === "SPAM"} onClick={() => void handleSpamConversation()}><AlertTriangle className="h-4 w-4" /></InboxAction>
+                        </div>
+                      </div>
                     </div>
 
                     <div ref={chatScrollRef} onScroll={event => {
                       const el = event.currentTarget;
                       followChat.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
-                    }} className="flex-1 overflow-y-auto bg-[#fbfbfa] p-6">
+                    }} className="flex-1 overflow-y-auto bg-[#fbfbfa] px-4 py-3">
                       {loadingDetail ? (
                         <ChatSkeleton />
                       ) : (
-                        <div className="space-y-5">
-                          <div className="text-center text-xs font-bold text-neutral-400">
-                            Hôm nay
-                          </div>
+                        <div className="space-y-1.5">
 
                           {isFacebookCommentConversation(activeConversation) ? (
                             <FacebookCommentSourceCard conversation={activeConversation} />
@@ -4641,10 +4624,19 @@ export default function MessagesPageClient({
                               const adSeenAt = adSeenAtRaw ? new Date(adSeenAtRaw).getTime() : Number.NaN;
                               const messages = activeConversation.messages || [];
                               let adInserted = false;
+                              const imageOnly = (m: OmniMessage) => m.type === "IMAGE" && !!m.attachmentUrl && !m.text?.trim();
+                              const sameImageRun = (a: OmniMessage, b: OmniMessage) => imageOnly(a) && imageOnly(b) && a.direction === b.direction && (a as any).senderName === (b as any).senderName && conversationDate(a.sentAt) === conversationDate(b.sentAt) && Math.abs(new Date(b.sentAt || 0).getTime() - new Date(a.sentAt || 0).getTime()) <= 60000 && !(hasAdReferral && !Number.isNaN(adSeenAt) && new Date(a.sentAt || 0).getTime() < adSeenAt && new Date(b.sentAt || 0).getTime() >= adSeenAt);
+                              let groupedUntil = -1;
 
                               return (
                                 <>
-                                  {messages.map((message) => {
+                                  {messages.map((message, index) => {
+                                    if (index <= groupedUntil) return null;
+                                    const images: OmniMessage[] = [];
+                                    if (imageOnly(message)) {
+                                      for (let j = index + 1; j < messages.length && sameImageRun(messages[j - 1], messages[j]); j++) images.push(messages[j]);
+                                      if (images.length) groupedUntil = index + images.length;
+                                    }
                                     const messageAt = new Date(message.sentAt || 0).getTime();
                                     const shouldInsertAd =
                                       hasAdReferral &&
@@ -4654,11 +4646,13 @@ export default function MessagesPageClient({
 
                                     return (
                                       <React.Fragment key={message.id}>
+                                        {(index === 0 || (conversationDate(message.sentAt) || "Hôm nay") !== (conversationDate(messages[index - 1].sentAt) || "Hôm nay")) && <div className="py-1 text-center text-[11px] text-neutral-400">{conversationDate(message.sentAt) || "Hôm nay"}</div>}
                                         {shouldInsertAd ? (
                                           <MetaAdReferralCard conversation={activeConversation} />
                                         ) : null}
                                         <MessageBubble
                                           message={message}
+                                          groupedImages={images}
                                           avatar={customerAvatar(activeConversation)}
                                           name={customerName(activeConversation)}
                                         />
@@ -4689,33 +4683,7 @@ export default function MessagesPageClient({
                       )}
                     </div>
 
-                    <div className="border-t border-neutral-200 bg-white p-5">
-                      {!isFacebookCommentConversation(activeConversation) ? (
-                      <div className="mb-3 flex gap-2 overflow-x-auto">
-                        {(quickReplyTemplates.length
-                          ? quickReplyTemplates
-                          : QUICK_REPLIES.map((content, index) => ({
-                              id: `default-${index}`,
-                              title: "",
-                              content,
-                            } as OmniQuickReplyTemplate))
-                        ).map((reply) => (
-                          <button
-                            key={reply.id}
-                            onClick={() => applyQuickReplyTemplate(reply)}
-                            className="whitespace-nowrap rounded-full border border-neutral-200 px-4 py-2 text-sm font-semibold text-neutral-700 hover:bg-neutral-50"
-                            title={reply.content}
-                          >
-                            {reply.title
-                              ? `${reply.title} · ${reply.content.slice(0, 24)}${reply.content.length > 24 ? "..." : ""}`
-                              : reply.content.length > 30
-                                ? `${reply.content.slice(0, 30)}...`
-                                : reply.content}
-                          </button>
-                        ))}
-                      </div>
-                      ) : null}
-
+                    <div className="shrink-0 border-t border-neutral-200 bg-white p-2">
                       {isFacebookCommentConversation(activeConversation) ? (
                         <div className="mb-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3">
                           <p className="text-sm font-bold text-blue-900">Trả lời bình luận công khai</p>
@@ -4726,7 +4694,7 @@ export default function MessagesPageClient({
                       ) : null}
 
                       <div
-                        className="relative rounded-3xl border border-neutral-200 bg-white p-4"
+                        className="relative rounded-xl border border-neutral-200 bg-white p-2"
                         onDragOver={(event) => event.preventDefault()}
                         onDrop={(event) => {
                           event.preventDefault();
@@ -4740,19 +4708,19 @@ export default function MessagesPageClient({
                             <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
                               <div>
                                 <p className="text-xs font-black uppercase tracking-[0.14em] text-neutral-400">
-                                  Gợi ý gõ tắt
+                                  {quickReplyPickerOpen ? "Danh sách gõ tắt" : "Gợi ý gõ tắt"}
                                 </p>
                                 <p className="mt-0.5 text-xs text-neutral-500">
                                   ↑ ↓ để chọn · Enter để dùng · Esc để đóng
                                 </p>
                               </div>
-                              <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-black text-blue-700">
-                                {quickReplySuggestions.length} mẫu
-                              </span>
+                              <div className="flex items-center gap-2"><span className="text-xs text-neutral-500">{quickReplySuggestions.length} mẫu</span>{quickReplyPickerOpen && <button type="button" aria-label="Đóng danh sách" onClick={() => setQuickReplyPickerOpen(false)} className="rounded-md p-1 hover:bg-neutral-100"><X className="h-4 w-4" /></button>}</div>
                             </div>
 
+                            {quickReplyPickerOpen && <div className="border-b border-neutral-100 p-2"><input autoFocus value={quickReplyPickerQuery} onChange={(e) => { setQuickReplyPickerQuery(e.target.value); setQuickReplyPickerLimit(30); setQuickReplySuggestionIndex(0); }} placeholder="Tìm mã hoặc nội dung gõ tắt..." className="w-full rounded-md border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-blue-500" onKeyDown={(e) => { if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return; if (e.key === "Escape") { e.preventDefault(); setQuickReplyPickerOpen(false); } else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setQuickReplySuggestionIndex(i => Math.max(0, Math.min(Math.min(quickReplySuggestions.length, quickReplyPickerLimit) - 1, i + (e.key === "ArrowDown" ? 1 : -1)))); } else if (e.key === "Enter") { e.preventDefault(); const item = quickReplySuggestions[quickReplySuggestionIndex]; if (item) chooseQuickReplySuggestion(item); } }} /></div>}
                             <div className="max-h-80 overflow-y-auto p-2">
-                              {quickReplySuggestions.map((template, index) => {
+                              {!quickReplySuggestions.length && <p className="p-3 text-sm text-neutral-500">Không tìm thấy mẫu phù hợp.</p>}
+                              {quickReplySuggestions.slice(0, quickReplyPickerOpen ? quickReplyPickerLimit : 8).map((template, index) => {
                                 const meta = parseQuickReplyImportMeta(
                                   template.category,
                                 );
@@ -4814,11 +4782,22 @@ export default function MessagesPageClient({
                                   </button>
                                 );
                               })}
+                              {quickReplyPickerOpen && quickReplySuggestions.length > quickReplyPickerLimit && <button type="button" className="w-full p-2 text-sm text-blue-600 hover:bg-blue-50" onClick={() => setQuickReplyPickerLimit(n => n + 30)}>Xem thêm mẫu</button>}
                             </div>
                           </div>
                         ) : null}
 
+                        {appliedQuickReply && (
+                          <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1 font-semibold text-blue-700">
+                              <Sparkles className="h-3 w-3" /> /{appliedQuickReply.title.replace(/^\//, "")}
+                              <button type="button" aria-label="Hủy gõ tắt" title="Hủy gõ tắt" onClick={cancelAppliedQuickReply} className="rounded p-0.5 hover:bg-blue-100"><X className="h-3.5 w-3.5" /></button>
+                            </span>
+                            {quickReplyIsPristine && <span className="text-neutral-400">Bấm Backspace để hủy</span>}
+                          </div>
+                        )}
                         <textarea
+                          ref={composerInputRef}
                           value={draft}
                           onChange={(event) => {
                             // Text và ảnh là 2 phần độc lập của draft:
@@ -4845,6 +4824,12 @@ export default function MessagesPageClient({
                               nativeEvent.isComposing ||
                               nativeEvent.keyCode === 229
                             ) {
+                              return;
+                            }
+
+                            if (event.key === "Backspace" && quickReplyIsPristine && !quickReplySuggestionsOpen && event.currentTarget.selectionStart === event.currentTarget.selectionEnd && event.currentTarget.selectionEnd === draft.length) {
+                              event.preventDefault();
+                              cancelAppliedQuickReply();
                               return;
                             }
 
@@ -4918,7 +4903,7 @@ export default function MessagesPageClient({
                               void handleSend();
                             }
                           }}
-                          rows={3}
+                          rows={2}
                           className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-neutral-400"
                           placeholder={
                             isFacebookCommentConversation(activeConversation)
@@ -4961,9 +4946,7 @@ export default function MessagesPageClient({
                             <span className="text-xs font-semibold text-neutral-500">Chế độ bình luận công khai · chỉ hỗ trợ chữ</span>
                           ) : (
                             <div className="flex items-center gap-1 text-neutral-500">
-                              <button className="rounded-full p-2 hover:bg-neutral-100">
-                                <Sparkles className="h-4 w-4" />
-                              </button>
+                              <button type="button" aria-expanded={quickReplyPickerOpen} onClick={() => { setQuickReplyPickerOpen(v => !v); setQuickReplyPickerQuery(""); setQuickReplyPickerLimit(30); setQuickReplySuggestionIndex(0); }} className={cx("inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold hover:bg-neutral-100", quickReplyPickerOpen && "bg-blue-50 text-blue-700")}><Sparkles className="h-4 w-4" /> Gõ tắt <ChevronDown className="h-3 w-3" /></button>
                               <input
                                 ref={imageInputRef}
                                 type="file"
@@ -8160,8 +8143,9 @@ function ConversationRow({
           )}>
             {customerName(item)}
           </p>
-          <span className="shrink-0 text-[10px] tabular-nums text-neutral-400">
-            {formatTime(item.lastMessageAt)}
+          <span className="shrink-0 text-right text-[10px] leading-3 tabular-nums text-neutral-400">
+            <span className="block">{formatTime(item.lastMessageAt)}</span>
+            {conversationDate(item.lastMessageAt) && <span className="block text-[9px]">{conversationDate(item.lastMessageAt)}</span>}
           </span>
         </div>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
@@ -8172,7 +8156,7 @@ function ConversationRow({
             {item.lastMessageText || "Chưa có nội dung"}
           </p>
           {unreadCount > 0 ? (
-            <span className="flex h-[17px] min-w-[17px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+            <span className="flex h-[17px] min-w-[17px] shrink-0 items-center justify-center rounded-full bg-[#1877F2] px-1 text-[10px] font-bold text-white">
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>
           ) : null}
@@ -8257,12 +8241,21 @@ function MetaAdReferralCard({
   );
 }
 
+function InboxAction({ label, active, onClick, children }: { label: string; active?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return <button type="button" aria-label={label} onClick={onClick} className={cx("group relative flex h-8 w-8 items-center justify-center rounded-md border transition-colors hover:bg-neutral-200 focus-visible:outline focus-visible:outline-blue-500", active ? "border-blue-200 bg-blue-50 text-blue-600" : "border-neutral-200 bg-neutral-50")}>
+    {children}
+    <span aria-hidden="true" className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1 whitespace-nowrap rounded bg-neutral-900 px-2 py-1 text-[11px] font-medium text-white group-hover:visible group-focus-visible:visible">{label}</span>
+  </button>;
+}
+
 function MessageBubble({
   message,
+  groupedImages = [],
   avatar,
   name,
 }: {
   message: OmniMessage;
+  groupedImages?: OmniMessage[];
   avatar: string;
   name: string;
 }) {
@@ -8272,13 +8265,13 @@ function MessageBubble({
   ).trim();
 
   return (
-    <div className={cx("flex gap-3", isOut && "justify-end")}>
-      {!isOut && <Avatar src={avatar} name={name} size="sm" />}
+    <div className={cx("flex gap-2", isOut && "justify-end")}>
+      {!isOut && <div className="origin-top-left scale-75 -mr-2"><Avatar src={avatar} name={name} size="sm" /></div>}
 
-      <div className={cx("max-w-[72%]", isOut && "text-right")}>
+      <div className={cx("max-w-[86%] min-w-0", isOut && "text-right")}>
         <div
           className={cx(
-            "mb-1 flex items-center gap-1.5 text-[11px] font-bold text-neutral-500",
+            "mb-0.5 flex items-center gap-1 text-[10px] font-medium text-neutral-500",
             isOut && "justify-end",
           )}
         >
@@ -8288,18 +8281,22 @@ function MessageBubble({
         </div>
         <div
           className={cx(
-            "inline-block rounded-[22px] px-4 py-3 text-sm shadow-sm",
+            "inline-block rounded-xl px-3 py-1.5 text-[13px] shadow-sm",
             isOut
               ? "rounded-br-md bg-blue-600 text-white"
               : "rounded-bl-md bg-white text-neutral-800 ring-1 ring-neutral-200",
           )}
         >
           {message.text && (
-            <p className="whitespace-pre-wrap text-left leading-6">
+            <p className="whitespace-pre-wrap text-left leading-5">
               {message.text}
             </p>
           )}
-          {message.attachmentUrl && message.type !== "FILE" && (
+          {groupedImages.length > 0 ? (
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-4">
+              {[message, ...groupedImages].map(img => <MessageImage key={img.id} messageId={img.id} src={img.attachmentUrl!} isOut={isOut} compact />)}
+            </div>
+          ) : message.attachmentUrl && message.type !== "FILE" && (
             <MessageImage
               messageId={message.id}
               src={message.attachmentUrl}
@@ -8328,10 +8325,12 @@ function MessageBubble({
 
 
 function MessageImage({
+  compact = false,
   messageId,
   src,
   isOut,
 }: {
+  compact?: boolean;
   messageId: string;
   src: string;
   isOut: boolean;
@@ -8402,13 +8401,13 @@ function MessageImage({
     <button
       type="button"
       onClick={() => openOmniImagePreview(currentSrc)}
-      className="mt-2 block max-w-full overflow-hidden rounded-2xl text-left"
+      className={cx("block max-w-full overflow-hidden rounded-lg text-left", compact ? "w-[160px]" : "mt-1")}
       title="Bấm để xem nhanh ảnh"
     >
       <img
         src={previewFailed ? currentSrc : omniPreviewImageUrl(currentSrc, 480)}
         alt="Ảnh trong hội thoại"
-        className="max-h-80 max-w-full rounded-2xl object-contain"
+        className={cx("max-w-full rounded-lg object-contain", compact ? "h-[160px] w-full bg-neutral-100" : "max-h-64")}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
