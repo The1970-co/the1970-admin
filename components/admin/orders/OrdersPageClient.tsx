@@ -757,7 +757,7 @@ const COLUMN_DEFS: ColumnDef[] = [
     defaultVisible: true,
   },
   { key: "shopActualReceived", label: "Shop nhận sau phí", money: true, defaultVisible: true },
-  { key: "finalAmount", label: "Tổng tiền đơn gốc", money: true, defaultVisible: true },
+  { key: "finalAmount", label: "Tổng đơn hàng", money: true, defaultVisible: true },
 ];
 
 function currency(n: number) {
@@ -3776,6 +3776,19 @@ function formatOrderDate(value?: string | null) {
   }).format(date);
 }
 
+function orderServiceValue(order: AdminOrder) {
+  const value = Number((order as AdminOrder & { serviceTotal?: number }).serviceTotal || 0);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+function orderGrandValue(order: AdminOrder) {
+  const total = (order as AdminOrder & { orderTotalWithServices?: number }).orderTotalWithServices;
+  return total != null && Number.isFinite(Number(total))
+    ? Number(total) : Number(order.finalAmount || 0) + orderServiceValue(order);
+}
+function requiresDraftApproval(order?: AdminOrder) {
+  return order?.status === "NEW" && Boolean((order as AdminOrder & { hasDraftFinancials?: boolean }).hasDraftFinancials);
+}
+
 function amountCustomerStillOwes(order: AdminOrder) {
   // Khi API danh sách cung cấp số dư đã đối chiếu mới ưu tiên dùng.
   // Không suy luận số cấn trừ từ RTN độc lập vì có thể là phiếu chi hoàn tiền thực tế.
@@ -4500,7 +4513,7 @@ const orderExportColumnLabels: Record<OrderExportColumnKey, string> = {
   codAmount: "Tiền COD",
   amountDue: "Khách còn phải trả",
   shopActualReceived: "Shop thực thu",
-  finalAmount: "Tổng tiền đơn gốc",
+  finalAmount: "Tổng đơn hàng (kèm dịch vụ)",
 };
 
 function makeOrderWorksheet(rows: Record<string, any>[]) {
@@ -4654,7 +4667,11 @@ function getOrderExportRows(
     if (columns.codAmount) row["Thu hộ COD"] = order._codAmount;
     if (columns.amountDue) row["Khách còn phải trả"] = order._amountDue;
     if (columns.shopActualReceived) row["Shop thực thu"] = order._shopActualReceived;
-    if (columns.finalAmount) row["Tổng tiền đơn gốc"] = Number(order.finalAmount || 0);
+    if (columns.finalAmount) {
+      row["Tổng tiền đơn gốc"] = Number(order.finalAmount || 0);
+      row["Dịch vụ"] = orderServiceValue(order);
+      row["Tổng đơn hàng (gồm dịch vụ)"] = orderGrandValue(order);
+    }
 
     return row;
   });
@@ -4679,7 +4696,7 @@ function exportOrdersExcel({
 }) {
   const sortedOrders = [...orders].sort((a, b) => {
     if (sortMode === "amount_desc")
-      return Number(b.finalAmount || 0) - Number(a.finalAmount || 0);
+      return orderGrandValue(b) - orderGrandValue(a);
     if (sortMode === "cod_desc")
       return Number(b._codAmount || 0) - Number(a._codAmount || 0);
     return (
@@ -4712,6 +4729,8 @@ getPaidRevenueAmount(o)
     const summaryRows = [
       { "Chỉ số": "Tổng đơn", "Giá trị": sortedOrders.length },
       { "Chỉ số": "Tổng tiền đơn gốc", "Giá trị": totalRevenue },
+      { "Chỉ số": "Tổng dịch vụ (gồm dự kiến)", "Giá trị": sortedOrders.reduce((sum, o) => sum + orderServiceValue(o), 0) },
+      { "Chỉ số": "Tổng giá trị đơn (gồm dịch vụ)", "Giá trị": sortedOrders.reduce((sum, o) => sum + orderGrandValue(o), 0) },
       { "Chỉ số": "Doanh thu đã thanh toán", "Giá trị": totalPaidRevenue },
       { "Chỉ số": "Tổng COD", "Giá trị": totalCod },
       { "Chỉ số": "Khách còn phải trả", "Giá trị": totalDue },
@@ -7110,7 +7129,7 @@ export default function OrdersPageClient() {
 
   const updateOneStatus = async (id: string, status: OrderStatus) => {
     const updated = await updateOrderStatus(id, status);
-    setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+    setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
   };
 
   const updateOnePaymentStatus = async (
@@ -7118,7 +7137,7 @@ export default function OrdersPageClient() {
     paymentStatus: OrderPaymentStatus,
   ) => {
     const updated = await updateOrderPaymentStatus(id, paymentStatus);
-    setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+    setOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
   };
 
   const handleBulkApprove = async () => {
@@ -7181,6 +7200,8 @@ export default function OrdersPageClient() {
   };
 
   const sendOneOrderToCarrier = async (id: string) => {
+    const row = normalizedOrders.find(order => order.id === id);
+    if (requiresDraftApproval(row)) throw new Error("Duyệt đơn nháp trước khi gửi vận chuyển; kiểm tra nguồn tiền dịch vụ trong chi tiết đơn.");
     const res = await apiFetch(`/shipments/${id}/create`, {
       method: "POST",
       headers: {
@@ -8404,7 +8425,7 @@ getPaidRevenueAmount(o)
             key={key}
             className="border-b border-neutral-100 px-3 py-3 text-right font-medium whitespace-nowrap"
           >
-            {currency(order._amountDue)}
+            {currency(order._amountDue + (order.status === "NEW" ? Math.max(0, orderServiceValue(order) - Number((order as any).confirmedServiceTotal || 0)) : 0))}
           </td>
         );
       case "shopActualReceived":
@@ -8423,7 +8444,8 @@ getPaidRevenueAmount(o)
             key={key}
             className="border-b border-neutral-100 px-3 py-3 text-right font-medium whitespace-nowrap"
           >
-            {currency(Number(order.finalAmount || 0))}
+            {currency(orderGrandValue(order))}
+            {orderServiceValue(order) > 0 ? <div className="text-[10px] text-neutral-500 font-normal">Dịch vụ +{currency(orderServiceValue(order))}</div> : null}
           </td>
         );
       default:
@@ -8875,7 +8897,7 @@ getPaidRevenueAmount(o)
                         <p className="text-neutral-500">Tổng</p>
                         <p className="mt-1 font-semibold text-neutral-950">
                           {canSeeMoney
-                            ? currency(Number(order.finalAmount || 0))
+                            ? currency(orderGrandValue(order))
                             : "—"}
                         </p>
                       </div>
@@ -10582,10 +10604,11 @@ getPaidRevenueAmount(o)
                     </Panel>
 
                     <Panel className="p-4">
-                      <p className="text-xs text-neutral-500">Tổng tiền đơn gốc</p>
+                      <p className="text-xs text-neutral-500">Tổng đơn hàng</p>
                       <p className="mt-2 text-lg font-semibold">
-                        {currency(Number(quickViewOrder.finalAmount || 0))}
+                        {currency(orderGrandValue(quickViewOrder))}
                       </p>
+                      {orderServiceValue(quickViewOrder) > 0 ? <p className="mt-1 text-xs text-neutral-500">Dịch vụ: {currency(orderServiceValue(quickViewOrder))}</p> : null}
                     </Panel>
                   </div>
 

@@ -12,6 +12,7 @@ const ISSUE_LABELS: Record<string, string> = {
   MATCHED_BY_PARTIAL_DELIVERY: "Khớp qua phiếu giao 1 phần",
   PARTIAL_RETURN_NOT_RECEIVED: "Chưa nhập kho hàng hoàn",
   COD_MISMATCH: "Lệch COD",
+  UNKNOWN_ORIGINAL_COD: "Chưa xác định COD gốc",
   MISSING_PARTNER_COD: "Chưa nhập COD đối tác HVC",
   FEE_MISMATCH: "Lệch phí",
 };
@@ -46,13 +47,17 @@ type Row = {
   codAmount: number;
   serviceFee: number;
   totalReconcileAmount: number;
-  systemCodAmount?: number;
+  orderTotal?: number | null;
+  systemCodAmount?: number | null;
+  shipmentCodAmount?: number | null;
+  codReferenceSource?: string;
+  legacyCodReference?: boolean;
   systemShippingFee?: number;
 
   hasPrInFile?: boolean;
   partialDeliveryRecordId?: string | null;
-  partialDeliveryAdjustedCod?: number;
-  partialDeliveryOriginalCod?: number;
+  partialDeliveryAdjustedCod?: number | null;
+  partialDeliveryOriginalCod?: number | null;
   partialDeliveryMatched?: boolean;
   partialReturnReceived?: boolean | null;
   partialReturnReceivedAt?: string | null;
@@ -203,6 +208,7 @@ type HistoryResponse = {
 };
 
 export default function GhnCodReconciliationPage() {
+  const [inputMode, setInputMode] = useState<"excel" | "manual">("excel");
   const [file, setFile] = useState<File | null>(null);
   const [transferDate, setTransferDate] = useState("");
   const [transferCode, setTransferCode] = useState("");
@@ -300,6 +306,7 @@ export default function GhnCodReconciliationPage() {
       return visibleRows.filter((r) => getBlockingIssues(r).length === 0);
     }
 
+    if (filter === "COD_CHANGED") return visibleRows.filter(hasCodChange);
     return visibleRows.filter((r) => getBusinessIssues(r).includes(filter));
   }, [result, visibleRows, filter]);
 
@@ -782,6 +789,8 @@ export default function GhnCodReconciliationPage() {
         rows: prev.rows.map((item) => item.reconciliationRowId === rowId ? {
           ...item, codAmount: updated.codAmount, totalReconcileAmount: updated.totalReconcileAmount,
           reconciliationStatus: updated.reconciliationStatus, issueTypes: updated.issueTypes,
+          systemCodAmount: updated.systemCodAmount, shipmentCodAmount: updated.shipmentCodAmount,
+          codReferenceSource: updated.codReferenceSource,
         } : item),
         batch: { ...prev.batch,
           matchedRows: prev.rows.filter((item) => {
@@ -893,16 +902,13 @@ export default function GhnCodReconciliationPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div>
         <p className="text-sm text-neutral-500">Tài chính / Đối soát COD GHN</p>
-        <h1 className="mt-2 text-2xl font-semibold text-neutral-950">
+        <h1 className="mt-1 text-xl font-semibold text-neutral-950">
           Đối soát COD GHN
         </h1>
-        <p className="mt-1 text-sm text-neutral-500">
-          Upload file phiên chuyển tiền từ GHN hoặc dán nhanh 1/nhiều mã đơn để
-          đối chiếu với đơn nội bộ.
-        </p>
+
       </div>
 
       <div className="inline-flex rounded-2xl border border-neutral-200 bg-white p-1 shadow-sm">
@@ -934,7 +940,7 @@ export default function GhnCodReconciliationPage() {
       </div>
 
       {activeTab === "history" ? (
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-neutral-400">
@@ -1069,7 +1075,7 @@ export default function GhnCodReconciliationPage() {
         </div>
 
         {historyMessage ? (
-          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+          <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-sm font-medium text-amber-800">
             {historyMessage}
           </div>
         ) : null}
@@ -1078,16 +1084,16 @@ export default function GhnCodReconciliationPage() {
           <table className="w-full min-w-[1500px] text-sm">
             <thead className="bg-neutral-50 text-left text-xs uppercase tracking-wide text-neutral-500">
               <tr>
-                <th className="px-4 py-3">Phiên</th>
-                <th className="px-4 py-3">Nguồn</th>
-                <th className="px-4 py-3">Trạng thái</th>
-                <th className="px-4 py-3 text-right">Tổng dòng</th>
-                <th className="px-4 py-3 text-right">Đã TT</th>
-                <th className="px-4 py-3 text-right">Có vấn đề / lý do</th>
-                <th className="px-4 py-3 text-right">COD</th>
-                <th className="px-4 py-3 text-right">Phí</th>
-                <th className="px-4 py-3">Thời gian</th>
-                <th className="px-4 py-3 text-right">Thao tác</th>
+                <th className="px-2.5 py-2">Phiên</th>
+                <th className="px-2.5 py-2">Nguồn</th>
+                <th className="px-2.5 py-2">Trạng thái</th>
+                <th className="px-2.5 py-2 text-right">Tổng dòng</th>
+                <th className="px-2.5 py-2 text-right">Đã TT</th>
+                <th className="px-2.5 py-2 text-right">Có vấn đề / lý do</th>
+                <th className="px-2.5 py-2 text-right">COD</th>
+                <th className="px-2.5 py-2 text-right">Phí</th>
+                <th className="px-2.5 py-2">Thời gian</th>
+                <th className="px-2.5 py-2 text-right">Thao tác</th>
               </tr>
             </thead>
 
@@ -1150,209 +1156,89 @@ export default function GhnCodReconciliationPage() {
       ) : (
       <>
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-semibold text-neutral-950">
-          1. Upload file phiên chuyển tiền GHN
-        </h2>
-
-        <div className="mt-4 grid gap-5 lg:grid-cols-[360px_1fr_auto]">
-          <label className="flex min-h-[150px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-5 text-center">
-            <div className="text-sm font-medium text-neutral-800">
-              Kéo thả file Excel vào đây
-            </div>
-            <div className="mt-1 text-sm text-neutral-500">hoặc</div>
-            <div className="mt-3 rounded-xl border bg-white px-4 py-2 text-sm">
-              Chọn file
-            </div>
-            <input
-              type="file"
-              accept=".xlsx,.xls,.numbers"
-              className="hidden"
-              onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
-            />
-
-            {file ? (
-              <div className="mt-3 max-w-[300px] truncate text-xs text-neutral-500">
-                {file.name}
-              </div>
-            ) : null}
-          </label>
-
-          <div className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-3">
-              <Field label="Ngày chuyển tiền">
-                <input
-                  type="date"
-                  value={transferDate}
-                  onChange={(e) => setTransferDate(e.target.value)}
-                  className="w-full rounded-2xl border px-4 py-3 text-sm"
-                />
-              </Field>
-
-              <Field label="Mã phiên / mã đối soát">
-                <input
-                  value={transferCode}
-                  onChange={(e) => setTransferCode(e.target.value)}
-                  placeholder="Để trống sẽ tự đọc từ file"
-                  className="w-full rounded-2xl border px-4 py-3 text-sm"
-                />
-              </Field>
-
-              <Field label="Ghi chú">
-                <input
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Nhập ghi chú..."
-                  className="w-full rounded-2xl border px-4 py-3 text-sm"
-                />
-              </Field>
-            </div>
-
-            <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
-              <div className="flex flex-wrap items-end gap-3">
-                <Field label="Lọc trạng thái GHN trước khi gửi core">
-                  <select
-                    value={uploadStatusFilter}
-                    onChange={(e) => setUploadStatusFilter(e.target.value)}
-                    disabled={!file || parsingExcel}
-                    className="min-w-[280px] rounded-2xl border bg-white px-4 py-3 text-sm font-semibold text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <option value={DELIVERED_ONLY}>
-                      Chỉ đơn giao thành công
-                    </option>
-                    <option value={ALL_GHN_STATUSES}>
-                      Tất cả trạng thái trong file
-                    </option>
-                    {excelPreview?.statusOptions.map((item) => (
-                      <option key={item.value} value={item.value}>
-                        {item.label} ({item.count})
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm">
-                  <div className="text-xs font-semibold text-neutral-500">
-                    Sẽ gửi đối soát
-                  </div>
-                  <div className="mt-1 font-bold text-neutral-950">
-                    {parsingExcel
-                      ? "Đang đọc file..."
-                      : `${uploadFilterSummary.selectedRows} / ${uploadFilterSummary.totalRows} dòng có trạng thái`}
-                  </div>
-                </div>
-
-                {excelPreview ? (
-                  <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm">
-                    <div className="text-xs font-semibold text-neutral-500">
-                      Sheet / dòng tiêu đề
-                    </div>
-                    <div className="mt-1 font-semibold text-neutral-950">
-                      {excelPreview.sheetName} · dòng{" "}
-                      {excelPreview.headerRowIndex + 1}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-
-              {excelPreviewError ? (
-                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-                  {excelPreviewError} File sẽ được gửi nguyên bản nếu chọn “Tất
-                  cả trạng thái”.
-                </div>
-              ) : null}
-
-              {uploadStatusFilter === ALL_GHN_STATUSES && file ? (
-                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-                  Đang chọn tất cả trạng thái, hệ thống sẽ gửi cả đơn đang trung
-                  chuyển / nhập kho / hoàn lên đối soát. Chỉ dùng khi cần kiểm
-                  tra toàn bộ file.
-                </div>
-              ) : null}
-
-              {uploadStatusFilter === DELIVERED_ONLY && file ? (
-                <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-                  Mặc định chỉ gửi các dòng GHN có trạng thái giao thành công.
-                  Core giữ nguyên, FE sẽ tạo file Excel đã lọc rồi mới upload.
-                </div>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex flex-col items-end justify-center gap-3">
-            <button
-              onClick={uploadAndRun}
-              disabled={loading || parsingExcel}
-              className="rounded-2xl bg-neutral-950 px-6 py-3 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {loading
-                ? "Đang đối soát..."
-                : parsingExcel
-                  ? "Đang đọc file..."
-                  : "Chạy đối soát"}
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 rounded-lg bg-neutral-100 p-0.5">
+            <button type="button" onClick={() => setInputMode("excel")} aria-pressed={inputMode === "excel"}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold ${inputMode === "excel" ? "bg-white text-neutral-950 shadow-sm" : "text-neutral-500"}`}>
+              Upload Excel GHN
             </button>
-
-            <button
-              onClick={() => {
-                setFile(null);
-                setResult(null);
-                setTransferCode("");
-                setTransferDate("");
-                setNote("");
-                setManualCodes("");
-                setFilter("ALL");
-                setSelectedRowIds([]);
-                setDeletedRowIds([]);
-                setBatchActionMessage("");
-                setExcelPreview(null);
-                setExcelPreviewError("");
-                setUploadStatusFilter(DELIVERED_ONLY);
-              }}
-              className="text-sm text-blue-600"
-            >
-              Xóa dữ liệu
+            <button type="button" onClick={() => setInputMode("manual")} aria-pressed={inputMode === "manual"}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold ${inputMode === "manual" ? "bg-white text-neutral-950 shadow-sm" : "text-neutral-500"}`}>
+              Nhập mã đơn
             </button>
           </div>
+          <button type="button" disabled={loading || parsingExcel} onClick={() => {
+            setFile(null); setResult(null); setTransferCode(""); setTransferDate(""); setNote("");
+            setManualCodes(""); setFilter("ALL"); setSelectedRowIds([]); setDeletedRowIds([]);
+            setBatchActionMessage(""); setExcelPreview(null); setExcelPreviewError(""); setUploadStatusFilter(DELIVERED_ONLY);
+          }} className="rounded-md px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-100 disabled:opacity-50">Xóa dữ liệu</button>
         </div>
 
-        <div className="mt-5 rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h3 className="text-base font-semibold text-neutral-950">
-                Đối soát nhanh bằng mã đơn
-              </h3>
-              <p className="mt-1 text-sm text-neutral-500">
-                Dùng để đối soát COD GHN. Dán mã đơn hoặc vận đơn GHN, mỗi dòng có thể kèm COD thực tế và phí GHN (ngăn bằng Tab hoặc dấu |).
-                Đơn đã thanh toán trước và COD hệ thống 0đ không cần nhập COD đối tác. Đơn Ahamove/Grab/shipper riêng thực hiện tại Đối soát nội thành.
-              </p>
+        <div className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(180px,1.2fr)_minmax(130px,.8fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(170px,1.1fr)_auto]">
+          {inputMode === "excel" ? (
+            <div><div className="mb-1 text-xs font-medium text-neutral-500">File phiên chuyển tiền</div>
+              <label title={file?.name || "Chọn hoặc kéo thả file Excel"}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => { e.preventDefault(); if (!loading && !parsingExcel) void handleFileChange(e.dataTransfer.files?.[0] || null); }}
+                className="flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 hover:bg-neutral-100">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4 shrink-0"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                <span className="truncate text-xs font-medium">{file ? file.name : "Chọn / thả file Excel"}</span>
+                <input key={file ? "selected" : "empty"} type="file" accept=".xlsx,.xls,.numbers" className="sr-only"
+                  disabled={loading || parsingExcel} onChange={(e) => void handleFileChange(e.target.files?.[0] || null)} />
+              </label>
             </div>
-            <button
-              onClick={runManualReconciliation}
-              disabled={loading || parsingExcel || !manualCodes.trim()}
-              className="rounded-2xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {loading ? "Đang chạy..." : "Chạy đối soát mã đã paste"}
-            </button>
-          </div>
-
-          <textarea
-            value={manualCodes}
-            onChange={(e) => setManualCodes(e.target.value)}
-            placeholder={
-              "Ví dụ (mã | COD GHN | phí GHN):\nGYWCK8AN | 570000 | 30000\nORD-1778494005942 | 90000 | 18000\nGYWC8T4"
-            }
-            className="mt-3 min-h-[110px] w-full rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm outline-none focus:border-neutral-400"
-          />
-
-          <div className="mt-2 text-xs text-neutral-500">
-            Cách này tạo một phiên đối soát nhập tay, lưu DB như upload Excel.
-            Chỉ dán mã: COD hệ thống 0đ được xử lý là không thu hộ; COD lớn hơn 0đ vẫn cần đối chiếu số thực từ GHN.
-            Tiền khách chuyển khoản chỉ là đã ghi nhận trên hệ thống, không mặc nhiên là ngân hàng đã nhận.
-          </div>
+          ) : (
+            <div className="sm:col-span-2 xl:row-span-2">
+              <Field label="Mã đơn / mã vận đơn | COD thực tế | phí">
+                <textarea value={manualCodes} onChange={(e) => setManualCodes(e.target.value)}
+                  placeholder={"GYWCK8AN | 570000 | 30000\nORD-1778494005942 | 90000 | 18000"}
+                  className="min-h-[75px] w-full resize-y rounded-lg border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-neutral-400" />
+              </Field>
+            </div>
+          )}
+          <Field label="Ngày chuyển tiền">
+            <input type="date" value={transferDate} onChange={(e) => setTransferDate(e.target.value)}
+              className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 px-2 text-xs" />
+          </Field>
+          <Field label="Mã phiên">
+            <input value={transferCode} onChange={(e) => setTransferCode(e.target.value)} placeholder="Tự đọc từ file"
+              className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 px-2 text-xs" />
+          </Field>
+          <Field label="Ghi chú">
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Không bắt buộc"
+              className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 px-2 text-xs" />
+          </Field>
+          {inputMode === "excel" ? (
+            <Field label="Trạng thái GHN">
+              <select value={uploadStatusFilter} onChange={(e) => setUploadStatusFilter(e.target.value)} disabled={!file || parsingExcel}
+                className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2 text-xs disabled:opacity-50">
+                <option value={DELIVERED_ONLY}>Chỉ giao thành công</option>
+                <option value={ALL_GHN_STATUSES}>Tất cả trạng thái</option>
+                {excelPreview?.statusOptions.map((item) => <option key={item.value} value={item.value}>{item.label} ({item.count})</option>)}
+              </select>
+            </Field>
+          ) : null}
+          <button type="button"
+            onClick={inputMode === "excel" ? uploadAndRun : runManualReconciliation}
+            disabled={loading || parsingExcel || (inputMode === "excel" ? !file : !manualCodes.trim())}
+            className="h-9 whitespace-nowrap rounded-lg bg-neutral-950 px-4 text-xs font-semibold text-white disabled:opacity-40">
+            {loading ? "Đang đối soát..." : parsingExcel ? "Đang đọc file..." : "Chạy đối soát"}
+          </button>
         </div>
+        {inputMode === "excel" && file ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500">
+            <span>{parsingExcel ? "Đang đọc file…" : `Đối soát ${uploadFilterSummary.selectedRows}/${uploadFilterSummary.totalRows} dòng`}</span>
+            {excelPreview && <span>{excelPreview.sheetName} · Tiêu đề dòng {excelPreview.headerRowIndex + 1}</span>}
+            {uploadStatusFilter === ALL_GHN_STATUSES && <span className="text-amber-700">Đang gồm cả đơn chưa giao và đơn hoàn.</span>}
+            {excelPreviewError && <span className="text-amber-700">{excelPreviewError} Chọn tất cả trạng thái để gửi nguyên file.</span>}
+          </div>
+        ) : inputMode === "manual" ? (
+          <p className="mt-2 text-xs text-neutral-500">Mỗi dòng một mã; dùng dấu | hoặc Tab. COD cần thu phải nhập số thực tế, kể cả 0đ.</p>
+        ) : null}
       </section>
 
-      <div className="grid gap-4 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
         <Stat
           title="Tổng đối soát GHN"
           value={money(currentSummary.totalCodAmount)}
@@ -1399,10 +1285,8 @@ export default function GhnCodReconciliationPage() {
         />
       </div>
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-semibold">2. Tổng quan đối soát</h2>
-
-        <div className="mt-4 grid gap-3 md:grid-cols-8">
+      <section className="rounded-xl border border-neutral-200 bg-white p-2">
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5 xl:grid-cols-9">
           <Mini label="Tổng dòng" value={currentSummary.totalRows} />
           <Mini label="Khớp" value={currentSummary.matchedRows} ok />
           <Mini label="Chưa khớp" value={currentSummary.mismatchRows} danger />
@@ -1412,6 +1296,7 @@ export default function GhnCodReconciliationPage() {
             danger
           />
           <Mini label="Lệch COD" value={currentSummary.codMismatch} warn />
+          <Mini label="COD đã sửa" value={visibleRows.filter(hasCodChange).length} warn />
           <Mini label="Lệch phí" value={currentSummary.feeMismatch} warn />
           <Mini label="Giao 1 phần" value={currentSummary.partialReturn} warn />
           <Mini
@@ -1422,9 +1307,9 @@ export default function GhnCodReconciliationPage() {
         </div>
       </section>
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">3. Danh sách đối soát</h2>
+          <h2 className="text-lg font-semibold">Danh sách đối soát</h2>
 
           <div className="flex flex-wrap gap-2">
             <Filter active={filter === "ALL"} onClick={() => setFilter("ALL")}>
@@ -1448,6 +1333,7 @@ export default function GhnCodReconciliationPage() {
             >
               Lệch COD
             </Filter>
+            <Filter active={filter === "COD_CHANGED"} onClick={() => setFilter("COD_CHANGED")}>COD đã sửa</Filter>
             <Filter
               active={filter === "FEE_MISMATCH"}
               onClick={() => setFilter("FEE_MISMATCH")}
@@ -1475,7 +1361,7 @@ export default function GhnCodReconciliationPage() {
           </div>
         </div>
 
-        <div className="mt-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-3">
+        <div className="mt-4 rounded-lg border border-neutral-200 bg-neutral-50 p-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm text-neutral-600">
               Đã chọn <b>{selectedRows.length}</b> dòng · Đang hiển thị{" "}
@@ -1537,7 +1423,7 @@ export default function GhnCodReconciliationPage() {
           </div>
 
           {filter !== "ALL" && hiddenByFilterRows.length > 0 ? (
-            <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+            <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-sm font-medium text-amber-800">
               Đang lọc <b>{filterLabel(filter)}</b>: hiển thị <b>{rows.length}</b> / <b>{visibleRows.length}</b> dòng.
               Còn <b>{hiddenByFilterRows.length}</b> dòng đang bị ẩn
               {hiddenByFilterSummary ? <>: {hiddenByFilterSummary}</> : null}. Muốn lưu/xác nhận toàn bộ phiên thì đổi phạm vi sang “Toàn bộ phiên còn lại” hoặc bấm “Tất cả”.
@@ -1551,32 +1437,33 @@ export default function GhnCodReconciliationPage() {
           </div>
         </div>
 
-        <div className="mt-4 overflow-auto rounded-2xl border">
-          <table className="min-w-[1950px] w-full text-sm">
+        <div className="mt-2 overflow-auto rounded-lg border border-neutral-200">
+          <table className="min-w-[1750px] w-full text-xs">
             <thead className="bg-neutral-50 text-left text-neutral-500">
               <tr>
-                <th className="px-4 py-3 w-10">
+                <th className="px-2.5 py-2 w-10">
                   <input
                     type="checkbox"
                     checked={allFilteredSelected}
                     onChange={toggleAllFilteredRows}
                   />
                 </th>
-                <th className="px-4 py-3">STT</th>
-                <th className="px-4 py-3">Đơn nội bộ</th>
-                <th className="px-4 py-3">Mã đơn KH trong file</th>
-                <th className="px-4 py-3">Mã đơn HVC</th>
-                <th className="px-4 py-3">Cửa hàng</th>
-                <th className="px-4 py-3">Trạng thái giao hàng</th>
-                <th className="px-4 py-3 text-right">COD hệ thống</th>
-                <th className="px-4 py-3 text-right">COD đối tác HVC</th>
-                <th className="px-4 py-3 text-right">Tiền lệch</th>
-                <th className="px-4 py-3 text-right">Phí GHN</th>
-                <th className="px-4 py-3 text-right">Tổng đối soát</th>
-                <th className="px-4 py-3">Trạng thái nội bộ</th>
-                <th className="px-4 py-3">Vấn đề</th>
-                <th className="px-4 py-3">Hoàn / giao 1 phần</th>
-                <th className="px-4 py-3 text-right">Thao tác</th>
+                <th className="px-2.5 py-2">STT</th>
+                <th className="px-2.5 py-2">Đơn nội bộ</th>
+                <th className="px-2.5 py-2">Mã đơn KH trong file</th>
+                <th className="px-2.5 py-2">Mã đơn HVC</th>
+                <th className="px-2.5 py-2">Cửa hàng</th>
+                <th className="px-2.5 py-2">Trạng thái giao hàng</th>
+                <th className="px-2.5 py-2 text-right" title="COD lúc tạo vận đơn, không bị ghi đè khi đồng bộ">COD hệ thống (gốc)</th>
+                <th className="px-2.5 py-2 text-right" title="COD vận đơn tại thời điểm đối soát, chỉ hiện khi khác gốc">COD đã sửa</th>
+                <th className="px-2.5 py-2 text-right">COD GHN thực tế</th>
+                <th className="px-2.5 py-2 text-right" title="COD GHN thực tế trừ COD hệ thống gốc">Tiền lệch</th>
+                <th className="px-2.5 py-2 text-right">Phí GHN</th>
+                <th className="px-2.5 py-2 text-right">Tổng đối soát</th>
+                <th className="px-2.5 py-2">Trạng thái nội bộ</th>
+                <th className="px-2.5 py-2">Vấn đề</th>
+                <th className="px-2.5 py-2">Hoàn / giao 1 phần</th>
+                <th className="px-2.5 py-2 text-right">Thao tác</th>
               </tr>
             </thead>
 
@@ -1593,16 +1480,16 @@ export default function GhnCodReconciliationPage() {
 
                   return (
                     <tr key={rowKey} className="border-t align-top">
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2">
                         <input
                           type="checkbox"
                           checked={selectedRowIds.includes(rowKey)}
                           onChange={() => toggleRow(row)}
                         />
                       </td>
-                      <td className="px-4 py-3">{index + 1}</td>
+                      <td className="px-2.5 py-2">{index + 1}</td>
 
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2">
                         <div className="font-medium">
                           {row.systemOrderCode || "Chưa có"}
                         </div>
@@ -1613,22 +1500,30 @@ export default function GhnCodReconciliationPage() {
                         ) : null}
                       </td>
 
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2">
                         {row.customerOrderCode || "-"}
                       </td>
-                      <td className="px-4 py-3 font-medium">
+                      <td className="px-2.5 py-2 font-medium">
                         {row.ghnOrderCode || "-"}
                       </td>
-                      <td className="px-4 py-3">{row.storeName || "-"}</td>
+                      <td className="px-2.5 py-2">{row.storeName || "-"}</td>
 
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2">
                         <span className="rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700">
                           {formatGhnStatus(row.ghnStatus)}
                         </span>
                       </td>
 
-                      <td className="px-4 py-3 text-right">{row.systemCodAmount == null ? "—" : money(row.systemCodAmount)}</td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-2.5 py-2 whitespace-nowrap text-right tabular-nums">
+                        <div className="font-semibold">{row.systemCodAmount == null ? "—" : money(row.systemCodAmount)}</div>
+                        {row.orderTotal != null && row.systemCodAmount != null && row.orderTotal !== row.systemCodAmount && <div className="text-[10px] text-neutral-500">Tổng đơn {money(row.orderTotal)}</div>}
+                        {row.codReferenceSource === "ORDER_ESTIMATE" && <div className="text-[10px] text-amber-700" title="Tính từ tổng đơn trừ khoản đã trả trước, không phải snapshot xuất vận đơn">Ước tính</div>}
+                        {row.codReferenceSource === "PARTIAL_RECORD" && <div className="text-[10px] text-neutral-500">Theo phiếu giao 1 phần</div>}
+                      </td>
+                      <td className="px-2.5 py-2 whitespace-nowrap text-right tabular-nums">
+                        {hasCodChange(row) ? <span className="font-semibold text-amber-700" title={`Thay đổi ${money(Number(row.shipmentCodAmount) - Number(row.systemCodAmount))}`}>{money(row.shipmentCodAmount)}</span> : row.systemCodAmount == null && row.shipmentCodAmount != null ? money(row.shipmentCodAmount) : "—"}
+                      </td>
+                      <td className="px-2.5 py-2 text-right">
                         {editingCodRow === rowKey ? (
                           <div className="flex min-w-[210px] items-center justify-end gap-1">
                             <input autoFocus type="text" inputMode="numeric" value={editingCodValue}
@@ -1650,15 +1545,15 @@ export default function GhnCodReconciliationPage() {
                           </div>
                         )}
                       </td>
-                      <td className={`px-4 py-3 text-right font-semibold ${row.systemCodAmount != null && !getBusinessIssues(row).includes("MISSING_PARTNER_COD") && Number(row.codAmount) !== Number(row.systemCodAmount) ? "text-rose-600" : "text-neutral-700"}`}>
+                      <td className={`px-2.5 py-2 text-right font-semibold ${row.systemCodAmount != null && !getBusinessIssues(row).includes("MISSING_PARTNER_COD") && Number(row.codAmount) !== Number(row.systemCodAmount) ? "text-rose-600" : "text-neutral-700"}`}>
                         {row.systemCodAmount == null || getBusinessIssues(row).includes("MISSING_PARTNER_COD") ? "—" : money(Number(row.codAmount) - Number(row.systemCodAmount))}
                       </td>
-                      <td className="px-4 py-3 text-right">{money(fee)}</td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-2.5 py-2 text-right">{money(fee)}</td>
+                      <td className="px-2.5 py-2 text-right">
                         {money(row.totalReconcileAmount)}
                       </td>
 
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2">
                         <StatusBadge
                           isMatchedByPartial={isMatchedByPartial}
                           hasIssue={hasIssue}
@@ -1667,7 +1562,7 @@ export default function GhnCodReconciliationPage() {
                         />
                       </td>
 
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2">
                         <div className="space-y-1">
                           <div>
                             {getBusinessIssues(row).length
@@ -1691,7 +1586,7 @@ export default function GhnCodReconciliationPage() {
                         </div>
                       </td>
 
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2">
                         {getBusinessIssues(row).includes("PARTIAL_RETURN") ||
                         row.hasPrInFile ? (
                           <div className="space-y-1">
@@ -1709,7 +1604,7 @@ export default function GhnCodReconciliationPage() {
                               </div>
                             )}
 
-                            {row.partialDeliveryAdjustedCod ? (
+                            {row.partialDeliveryAdjustedCod != null ? (
                               <div className="text-xs text-neutral-600">
                                 Tiền phiếu:{" "}
                                 {money(row.partialDeliveryAdjustedCod)}
@@ -1731,7 +1626,7 @@ export default function GhnCodReconciliationPage() {
                         )}
                       </td>
 
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-2.5 py-2 text-right">
                         <button
                           onClick={() => deleteRowsClient([rowKey])}
                           className="rounded-full border border-red-200 px-3 py-1 text-xs font-semibold text-red-600 hover:bg-red-50"
@@ -1746,7 +1641,7 @@ export default function GhnCodReconciliationPage() {
               ) : (
                 <tr>
                   <td
-                    colSpan={14}
+                    colSpan={17}
                     className="px-4 py-8 text-center text-neutral-500"
                   >
                     Chưa có dữ liệu. Upload file GHN để chạy đối soát.
@@ -1777,7 +1672,7 @@ function HistoryBatchRows({
 }) {
   return (
     <tr className="border-t align-top hover:bg-neutral-50">
-      <td className="px-4 py-3">
+      <td className="px-2.5 py-2">
         <div className="font-semibold text-neutral-950">
           {batch.transferCode || batch.fileName || batch.id}
         </div>
@@ -1788,35 +1683,35 @@ function HistoryBatchRows({
           {batch.id}
         </div>
       </td>
-      <td className="px-4 py-3">
+      <td className="px-2.5 py-2">
         <span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-semibold text-neutral-700">
           {batch.sourceType === "MANUAL_INPUT" ? "Nhập tay" : "Excel GHN"}
         </span>
       </td>
-      <td className="px-4 py-3">
+      <td className="px-2.5 py-2">
         <HistoryStatusBadge status={batch.status} />
       </td>
-      <td className="px-4 py-3 text-right font-semibold">
+      <td className="px-2.5 py-2 text-right font-semibold">
         {formatNumber(batch.totalRows)}
       </td>
-      <td className="px-4 py-3 text-right font-semibold text-emerald-700">
+      <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">
         {formatNumber(batch.paidRows)}
       </td>
-      <td className="px-4 py-3 text-right">
+      <td className="px-2.5 py-2 text-right">
         <HistoryIssueSummaryCell batch={batch} />
       </td>
-      <td className="px-4 py-3 text-right font-semibold">
+      <td className="px-2.5 py-2 text-right font-semibold">
         {money(batch.totalCodAmount)}
       </td>
-      <td className="px-4 py-3 text-right">
+      <td className="px-2.5 py-2 text-right">
         {money(batch.totalFeeAmount)}
       </td>
-      <td className="px-4 py-3 text-xs text-neutral-500">
+      <td className="px-2.5 py-2 text-xs text-neutral-500">
         <div>Tạo: {formatDateTime(batch.createdAt)}</div>
         {batch.confirmedAt ? <div>Xác nhận: {formatDateTime(batch.confirmedAt)}</div> : null}
         {batch.paidAt ? <div>Thanh toán: {formatDateTime(batch.paidAt)}</div> : null}
       </td>
-      <td className="px-4 py-3 text-right">
+      <td className="px-2.5 py-2 text-right">
         <Link
           href={`/finance/ghn-reconciliation/history/${encodeURIComponent(batch.id)}`}
           className="inline-flex rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-bold text-neutral-700 hover:bg-neutral-50"
@@ -2074,9 +1969,13 @@ function getRowKey(row: Row) {
   );
 }
 
+function hasCodChange(row: Row) {
+  return row.systemCodAmount != null && row.shipmentCodAmount != null && Number(row.systemCodAmount) !== Number(row.shipmentCodAmount);
+}
+
 function getBusinessIssues(row: Row) {
   return (row.issueTypes || []).filter((x) =>
-    !ACTION_ISSUES.has(x) && !(x === "MISSING_PARTNER_COD" && row.systemCodAmount != null && Number(row.systemCodAmount) === 0)
+    !ACTION_ISSUES.has(x) && !(x === "MISSING_PARTNER_COD" && row.systemCodAmount === 0 && row.shipmentCodAmount === 0)
   );
 }
 
@@ -2124,6 +2023,7 @@ function filterLabel(filter: string) {
     MATCHED: "Khớp",
     NOT_FOUND_INTERNAL_ORDER: "Không tìm thấy đơn",
     COD_MISMATCH: "Lệch COD",
+    COD_CHANGED: "COD đã sửa",
   MISSING_PARTNER_COD: "Chưa nhập COD đối tác HVC",
     FEE_MISMATCH: "Lệch phí",
     PARTIAL_RETURN: "Giao 1 phần",
@@ -2196,7 +2096,7 @@ function buildClientSummary(rows: Row[]) {
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label>
-      <div className="mb-2 text-sm text-neutral-500">{label}</div>
+      <div className="mb-1 text-xs font-medium text-neutral-500">{label}</div>
       {children}
     </label>
   );
@@ -2214,14 +2114,14 @@ function Stat({
   danger?: boolean;
 }) {
   return (
-    <div className="rounded-[24px] border bg-white p-5 shadow-sm">
-      <div className="text-sm text-neutral-500">{title}</div>
+    <div className="rounded-xl border border-neutral-200 bg-white p-3">
+      <div className="text-xs text-neutral-500">{title}</div>
       <div
-        className={`mt-3 text-2xl font-semibold ${danger ? "text-red-600" : "text-neutral-950"}`}
+        className={`mt-1 text-lg font-semibold tabular-nums ${danger ? "text-red-600" : "text-neutral-950"}`}
       >
         {value}
       </div>
-      <div className="mt-1 text-sm text-neutral-500">{sub}</div>
+      <div className="mt-0.5 text-xs text-neutral-500">{sub}</div>
     </div>
   );
 }
@@ -2248,9 +2148,9 @@ function Mini({
         : "bg-neutral-50 text-neutral-800 border-neutral-200";
 
   return (
-    <div className={`rounded-2xl border p-4 ${cls}`}>
-      <div className="text-sm">{label}</div>
-      <div className="mt-2 text-2xl font-semibold">{value}</div>
+    <div className={`rounded-lg border p-2 ${cls}`}>
+      <div className="text-xs">{label}</div>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
     </div>
   );
 }
@@ -2267,7 +2167,7 @@ function Filter({
   return (
     <button
       onClick={onClick}
-      className={`rounded-xl px-4 py-2 text-sm ${
+      className={`rounded-lg px-3 py-1.5 text-xs ${
         active
           ? "bg-neutral-950 text-white"
           : "border bg-white text-neutral-700"

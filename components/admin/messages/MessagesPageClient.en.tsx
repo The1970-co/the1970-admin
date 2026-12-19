@@ -4030,24 +4030,24 @@ export default function MessagesPageClient({
     <div className={cx("bg-[#f6f6f4] text-neutral-950", !isInboxWorkspace && "min-h-screen")}>
       <div className={cx("flex", isInboxWorkspace ? "min-h-0" : "min-h-screen")}>
         <aside className={cx(
-          "hidden w-[268px] shrink-0 border-r border-neutral-200 bg-white xl:flex xl:flex-col",
+          "hidden w-[218px] shrink-0 border-r border-neutral-200 bg-white xl:flex xl:flex-col",
           isInboxWorkspace && omniNavCollapsed && "xl:hidden",
         )}>
-          <div className="border-b border-neutral-200 px-6 py-7">
+          <div className="border-b border-neutral-200 px-3 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-[0.32em] text-neutral-400">
               The 1970
             </p>
-            <h1 className="mt-3 text-2xl font-black tracking-tight">
+            <h1 className="mt-1 text-lg font-semibold tracking-tight">
               Omni Inbox
             </h1>
-            <div className="mt-4 rounded-3xl border border-emerald-100 bg-emerald-50 p-4">
-              <div className="flex items-center gap-2 text-sm font-black text-emerald-800">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            <div className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50 p-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 {metaConnection?.graphVerified
                   ? "Meta Connected"
                   : "Meta Configured"}
               </div>
-              <p className="mt-1 text-xs font-semibold text-emerald-700">
+              <p className="mt-0.5 text-[11px] font-medium text-emerald-700">
                 Facebook Page · {getPageName(metaConnection)}
               </p>
               <p className="mt-0.5 text-[11px] text-emerald-700/80">
@@ -4058,7 +4058,7 @@ export default function MessagesPageClient({
             </div>
           </div>
 
-          <nav className="flex-1 space-y-6 overflow-y-auto p-4 text-sm">
+          <nav className="flex-1 space-y-3 overflow-y-auto p-2 text-[13px]">
             <OmniNavSection
               title="Inbox"
               activeKey={workspace}
@@ -6534,28 +6534,29 @@ function OmniNavSection({
 }) {
   return (
     <div>
-      <p className="mb-2 px-2 text-[11px] font-black uppercase tracking-[0.2em] text-neutral-400">
+      <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
         {title}
       </p>
-      <div className="space-y-1">
+      <div className="space-y-0.5">
         {items.map((item) => {
           const isActive = activeKey === item.key;
           return (
             <button
               key={item.key}
               type="button"
+              title={item.label}
               onClick={() => onSelect(item.key)}
               className={cx(
-                "flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm font-bold transition",
+                "flex w-full items-center gap-2 rounded-lg px-2 h-9 text-left text-[13px] font-medium transition",
                 isActive
-                  ? "bg-neutral-950 text-white shadow-sm"
+                  ? "bg-neutral-900 text-white"
                   : "text-neutral-600 hover:bg-neutral-50 hover:text-neutral-950",
               )}
             >
               <span
                 className={cx(
-                  "flex h-8 w-8 items-center justify-center rounded-xl",
-                  isActive ? "bg-white/10" : "bg-neutral-100",
+                  "flex h-5 w-5 shrink-0 items-center justify-center rounded-md",
+                  isActive ? "text-white" : "text-neutral-500",
                 )}
               >
                 {item.icon}
@@ -6564,7 +6565,7 @@ function OmniNavSection({
               {!!item.badge && (
                 <span
                   className={cx(
-                    "rounded-full px-2 py-0.5 text-[11px] font-black",
+                    "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
                     isActive
                       ? "bg-white text-neutral-950"
                       : "bg-blue-600 text-white",

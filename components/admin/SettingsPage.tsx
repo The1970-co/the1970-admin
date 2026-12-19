@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useRef } from "react";
 import { apiJson } from "@/lib/api";
+import { getCurrentUserFromStorage, isOwnerUser } from "@/lib/current-user";
 import type { PickupCarrier, PickupLocation } from "@/lib/create-order-api";
 import PrintTemplatesTab from "@/components/admin/settings/PrintTemplatesTab";
 
@@ -12,6 +13,7 @@ type SettingsTab =
   | "printing"
   | "bankQr"
   | "paymentSources"
+  | "retail"
   | "salesChannels"
   | "security";
 
@@ -652,8 +654,336 @@ function QrManagement({branches,renderAccounts}:{branches:WarehouseItem[];render
 }
 
 
+type RetailPaymentRule = {
+  id: string;
+  branchId: string;
+  kind: "amount" | "purchase_count" | "first_purchase" | "returning";
+  operator: "gte" | "lte";
+  threshold: number;
+  paymentSourceId: string;
+  qrAccountId: string;
+  priority: number;
+  enabled: boolean;
+};
+
+type RetailRuleBranch = { id: string; name: string; isActive?: boolean };
+
+const RETAIL_RULE_REFRESH_KEY = "the1970-pos-rules-revision";
+const retailRuleField = "mt-1 h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2.5 text-[13px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:opacity-50";
+const retailRuleButton = "rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-40";
+
+function isRetailTransferSource(source?: PaymentSourceItem) {
+  return !!source && source.isActive !== false &&
+    !["CASH", "COD"].includes(String(source.type || "").trim().toUpperCase());
+}
+
+function retailRuleLabel(rule: RetailPaymentRule) {
+  const op = rule.operator === "gte" ? "≥" : "≤";
+  if (rule.kind === "amount") return `Hóa đơn ${op} ${rule.threshold.toLocaleString("vi-VN")}đ`;
+  if (rule.kind === "purchase_count") return `Đã mua ${op} ${rule.threshold} lần`;
+  return rule.kind === "first_purchase" ? "Mua lần đầu" : "Đã từng mua";
+}
+
+function retailRuleAccounts(branchId: string, accounts: SavedQr[], defaults: AccessRow[]) {
+  const allowed = defaults.find(row => row.branchId === branchId)?.allowed ?? [];
+  return accounts.filter(account => account.isActive === true &&
+    /^\d{6}$/.test(account.bin) &&
+    account.key === account.bin + ":" + String(account.accountNumber || "").replace(/\s/g, "") &&
+    allowed.includes(account.key));
+}
+
+function parseRetailRules(data: unknown): RetailPaymentRule[] {
+  if (!Array.isArray(data) || data.some(rule => !rule || typeof rule.id !== "string" ||
+      typeof rule.branchId !== "string" || typeof rule.paymentSourceId !== "string" ||
+      typeof rule.qrAccountId !== "string" ||
+      !["amount", "purchase_count", "first_purchase", "returning"].includes(rule.kind) ||
+      !["gte", "lte"].includes(rule.operator) || !Number.isSafeInteger(rule.threshold) ||
+      !Number.isSafeInteger(rule.priority) || typeof rule.enabled !== "boolean")) {
+    throw new Error("Phản hồi quy tắc không hợp lệ; không ghi đè cấu hình.");
+  }
+  return [...data].sort((a,b) => a.priority - b.priority);
+}
+
+function RetailPaymentRulesSettings() {
+  const [rules, setRules] = useState<RetailPaymentRule[]>([]);
+  const [branches, setBranches] = useState<RetailRuleBranch[]>([]);
+  const [sources, setSources] = useState<PaymentSourceItem[]>([]);
+  const [accounts, setAccounts] = useState<SavedQr[]>([]);
+  const [defaults, setDefaults] = useState<AccessRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [ready, setReady] = useState(false);
+  const [accessReady, setAccessReady] = useState(false);
+  const [accessLoading, setAccessLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const loadVersion = useRef(0);
+  const [error, setError] = useState("");
+  const [accessError, setAccessError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const [branchId, setBranchId] = useState("");
+  const [kind, setKind] = useState<RetailPaymentRule["kind"]>("first_purchase");
+  const [operator, setOperator] = useState<RetailPaymentRule["operator"]>("gte");
+  const [threshold, setThreshold] = useState("1500000");
+  const [sourceId, setSourceId] = useState("");
+  const [qrKey, setQrKey] = useState("");
+  const [editingId, setEditingId] = useState("");
+
+  async function refresh() {
+    if (saveLock.current) return;
+    const version = ++loadVersion.current;
+    setReady(false); setLoading(true); setError(""); setMessage("");
+    setAccessReady(false); setAccessLoading(true); setAccessError("");
+    // The rules and the allowed accounts are DB configuration, not a live payOS payment.
+    const main = Promise.all([
+      apiJson<unknown>("/payment-sources/pos-rules", { cache: "no-store" }),
+      apiJson<RetailRuleBranch[]>("/branches", { cache: "no-store" }),
+      apiJson<PaymentSourceItem[]>("/payment-sources", { cache: "no-store" }),
+    ]).then(([data, branchRows, sourceRows]) => {
+      const next = parseRetailRules(data);
+      if (!Array.isArray(branchRows) || !Array.isArray(sourceRows))
+        throw new Error("Không tải được danh sách chi nhánh hoặc nguồn tiền.");
+      if (version !== loadVersion.current) return;
+      setRules(next); setBranches(branchRows); setSources(sourceRows); setReady(true);
+    }).catch((e: any) => {
+      if (version === loadVersion.current) setError(e?.message || "Không tải được quy tắc nguồn tiền.");
+    }).finally(() => {
+      if (version === loadVersion.current) setLoading(false);
+    });
+    const access = posPayosApi("access").then(data => {
+      if (!Array.isArray(data?.accounts) || !Array.isArray(data?.defaults))
+        throw new Error("Không tải được danh sách STK đã gán chi nhánh.");
+      if (version !== loadVersion.current) return;
+      setAccounts(data.accounts); setDefaults(data.defaults); setAccessReady(true);
+    }).catch((e: any) => {
+      if (version === loadVersion.current) setAccessError(e?.message || "Không tải được quyền sử dụng QR.");
+    }).finally(() => {
+      if (version === loadVersion.current) setAccessLoading(false);
+    });
+    await Promise.all([main, access]);
+  }
+
+  useEffect(() => {
+    void refresh();
+    return () => { ++loadVersion.current; };
+  }, []);
+
+  function accountsForBranch(id: string) {
+    return accessReady ? retailRuleAccounts(id, accounts, defaults) : [];
+  }
+  const eligibleSources = sources.filter(source =>
+    !!branchId && source.isActive !== false && (!source.branchId || source.branchId === branchId));
+  const source = eligibleSources.find(row => row.id === sourceId);
+  const needsQr = isRetailTransferSource(source);
+  const eligibleAccounts = accountsForBranch(branchId);
+  const thresholdRequired = kind === "amount" || kind === "purchase_count";
+  const busy = loading || saving || !ready;
+
+  async function saveRules(next: RetailPaymentRule[]) {
+    if (!ready || loading || saveLock.current) return false;
+    saveLock.current = true; setSaving(true); setError(""); setMessage("");
+    try {
+      const data = await apiJson<unknown>("/payment-sources/pos-rules", {
+        method: "PUT",
+        body: JSON.stringify({ items: next.map((rule, index) => ({ ...rule, priority: index + 1 })) }),
+      });
+      setRules(parseRetailRules(data));
+      setMessage("Đã lưu quy tắc. POS sẽ nhận cấu hình mới khi tải lại hoặc chuyển về tab POS.");
+      // Only a revision signal, no bank information is saved in local storage.
+      try { window.localStorage.setItem(RETAIL_RULE_REFRESH_KEY, String(Date.now())); } catch {}
+      return true;
+    } catch (e: any) {
+      setError(e?.message || "Không lưu được quy tắc. Tải lại để kiểm tra trước khi thao tác tiếp.");
+      // Never permit another write from a potentially stale list after an uncertain PUT.
+      setReady(false);
+      return false;
+    } finally {
+      saveLock.current = false; setSaving(false);
+    }
+  }
+
+  function resetForm() {
+    setEditingId(""); setKind("first_purchase"); setOperator("gte");
+    setThreshold("1500000"); setSourceId(""); setQrKey("");
+  }
+
+  async function addOrUpdateRule() {
+    if (busy) return;
+    if (!branches.some(branch => branch.id === branchId && branch.isActive !== false) || !source) {
+      setError("Chọn chi nhánh và nguồn tiền hợp lệ.");
+      return;
+    }
+    const number = thresholdRequired ? Number(threshold.replace(/\D/g, "")) : 0;
+    if (thresholdRequired && (!Number.isSafeInteger(number) || number <= 0 || number > 2147483647)) {
+      setError("Ngưỡng quy tắc phải là số nguyên dương hợp lệ.");
+      return;
+    }
+    if (needsQr && !eligibleAccounts.some(account => account.key === qrKey)) {
+      setError("Chọn STK QR đã được cấp cho chi nhánh.");
+      return;
+    }
+    if (rules.length >= 200 && !editingId) { setError("Tối đa 200 quy tắc."); return; }
+    const existing = rules.find(rule => rule.id === editingId);
+    const next: RetailPaymentRule = {
+      id: existing?.id || `rule-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+      branchId, kind, operator, threshold: number,
+      paymentSourceId: source.id, qrAccountId: needsQr ? qrKey : "",
+      priority: existing?.priority ?? rules.length + 1, enabled: existing?.enabled ?? true,
+    };
+    if (await saveRules(existing ? rules.map(row => row.id === existing.id ? next : row) : [...rules, next])) resetForm();
+  }
+
+  function editRule(rule: RetailPaymentRule) {
+    setEditingId(rule.id); setBranchId(rule.branchId); setKind(rule.kind); setOperator(rule.operator);
+    setThreshold(String(rule.threshold)); setSourceId(rule.paymentSourceId);
+    setQrKey(rule.qrAccountId || ""); setError(""); setMessage("");
+  }
+  function moveRule(index: number, direction: -1 | 1) {
+    const next = [...rules];
+    const target = index + direction;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    void saveRules(next);
+  }
+  function deleteRule(rule: RetailPaymentRule) {
+    if (!window.confirm(`Xóa quy tắc “${retailRuleLabel(rule)}”?`)) return;
+    void saveRules(rules.filter(row => row.id !== rule.id)).then(ok => {
+      if (ok && editingId === rule.id) resetForm();
+    });
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-3 rounded-2xl bg-[#f5f5f7] p-3 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold tracking-tight">Quy tắc nguồn tiền</h3>
+          <p className="mt-0.5 text-xs text-neutral-500">Ưu tiên quy tắc từ trên xuống. Điều kiện lần mua dùng lịch sử đơn theo SĐT của khách.</p>
+        </div>
+        <button type="button" className={retailRuleButton} disabled={saving || loading || accessLoading} onClick={() => void refresh()}>Tải lại</button>
+      </div>
+      {loading && <p role="status" className="text-xs text-neutral-500">Đang tải quy tắc...</p>}
+      {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+      {accessError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">Chưa xác minh được STK chi nhánh: {accessError}. Kiểm tra QR chuyển khoản &amp; payOS rồi tải lại.</p>}
+      {message && <p role="status" className="text-xs font-medium text-emerald-700">{message}</p>}
+      <fieldset disabled={busy} className="min-w-0 rounded-xl border border-neutral-200 bg-white p-3 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-sm font-semibold">{editingId ? "Sửa quy tắc" : "Thêm quy tắc"}</h4>
+          {editingId && <button type="button" onClick={resetForm} className={retailRuleButton}>Hủy sửa</button>}
+        </div>
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="text-xs font-medium">Chi nhánh
+            <select className={retailRuleField} value={branchId}
+              onChange={e => { setBranchId(e.target.value); setSourceId(""); setQrKey(""); }}>
+              <option value="">Chọn chi nhánh</option>
+              {branches.filter(branch => branch.isActive !== false).map(branch => <option key={branch.id} value={branch.id}>{branch.name || branch.id}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-medium">Điều kiện
+            <select className={retailRuleField} value={kind} onChange={e => {
+              const value = e.target.value as RetailPaymentRule["kind"];
+              setKind(value); setThreshold(value === "amount" ? "1500000" : "3");
+            }}>
+              <option value="first_purchase">Khách mua lần đầu</option>
+              <option value="purchase_count">Số lần đã mua</option>
+              <option value="returning">Khách đã mua trước đây</option>
+              <option value="amount">Tổng hóa đơn</option>
+            </select>
+          </label>
+          {thresholdRequired && <div className="grid grid-cols-[0.8fr_1.2fr] gap-2">
+            <label className="text-xs font-medium">So sánh
+              <select className={retailRuleField} value={operator} onChange={e => setOperator(e.target.value as RetailPaymentRule["operator"])}>
+                <option value="gte">Từ / ≥</option><option value="lte">Đến / ≤</option>
+              </select>
+            </label>
+            <label className="text-xs font-medium">{kind === "amount" ? "Số tiền (đ)" : "Số lần mua"}
+              <input className={retailRuleField} inputMode="numeric" value={threshold} onChange={e => setThreshold(e.target.value.replace(/\D/g, ""))} />
+            </label>
+          </div>}
+          <label className="text-xs font-medium">Nguồn tiền
+            <select className={retailRuleField} value={sourceId} disabled={!branchId}
+              onChange={e => { setSourceId(e.target.value); setQrKey(""); }}>
+              <option value="">Chọn nguồn tiền</option>
+              {eligibleSources.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          {needsQr && <label className="text-xs font-medium sm:col-span-2">STK QR bắt buộc
+            <select className={retailRuleField} disabled={!accessReady} value={eligibleAccounts.some(a => a.key === qrKey) ? qrKey : ""} onChange={e => setQrKey(e.target.value)}>
+              <option value="">{accessLoading ? "Đang tải STK…" : !accessReady ? "Chưa tải được STK" : eligibleAccounts.length ? "Chọn STK của chi nhánh" : "Chi nhánh chưa được gán STK"}</option>
+              {eligibleAccounts.map(account => <option key={account.key} value={account.key}>{account.label} · {account.bankName || account.bin} · {account.accountNumber}</option>)}
+            </select>
+          </label>}
+        </div>
+        <div className="mt-3 flex justify-end">
+          <button type="button" onClick={() => void addOrUpdateRule()} disabled={!source || (needsQr && (!accessReady || !eligibleAccounts.some(account => account.key === qrKey)))}
+            className="rounded-lg bg-[#0066cc] px-3 py-1.5 text-xs font-semibold text-white disabled:bg-neutral-200 disabled:text-neutral-500">
+            {saving ? "Đang lưu…" : editingId ? "Lưu thay đổi" : "+ Thêm quy tắc"}
+          </button>
+        </div>
+      </fieldset>
+
+      <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
+        <div className="flex items-center justify-between gap-2 border-b border-neutral-100 px-3 py-2.5">
+          <h4 className="text-sm font-semibold">Danh sách quy tắc</h4>
+          <span className="text-xs text-neutral-500">{rules.filter(rule => rule.enabled).length}/{rules.length} đang bật</span>
+        </div>
+        {ready && !rules.length && <p className="p-4 text-sm text-neutral-500">Chưa có quy tắc nguồn tiền.</p>}
+        <div className="divide-y divide-neutral-100">
+          {rules.map((rule, index) => {
+            const branch = branches.find(item => item.id === rule.branchId);
+            const payment = sources.find(item => item.id === rule.paymentSourceId);
+            const transfer = isRetailTransferSource(payment);
+            const available = accountsForBranch(rule.branchId);
+            const validQr = available.some(account => account.key === rule.qrAccountId);
+            return <div key={rule.id} className={"space-y-2 px-3 py-2.5 " + (editingId === rule.id ? "bg-blue-50/50" : "")}>
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="checkbox" className="h-4 w-4 shrink-0" checked={rule.enabled} disabled={busy}
+                  aria-label={`Bật/tắt quy tắc ${retailRuleLabel(rule)}`}
+                  onChange={e => {
+                    if (e.target.checked && transfer && !validQr) { setError("Gán STK hợp lệ trước khi bật quy tắc chuyển khoản."); return; }
+                    void saveRules(rules.map(row => row.id === rule.id ? {...row, enabled: e.target.checked} : row));
+                  }} />
+                <div className="min-w-[160px] flex-1 text-[13px]">
+                  <strong className="font-semibold">{branch?.name || rule.branchId}</strong>
+                  <span className="mx-1.5 text-neutral-400">·</span>{retailRuleLabel(rule)}
+                  <div className="mt-0.5 text-xs text-neutral-600">{payment?.name || "Nguồn tiền không còn tồn tại"}</div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button type="button" title="Tăng ưu tiên" aria-label="Tăng ưu tiên" className={retailRuleButton} disabled={busy || index === 0} onClick={() => moveRule(index, -1)}>↑</button>
+                  <button type="button" title="Giảm ưu tiên" aria-label="Giảm ưu tiên" className={retailRuleButton} disabled={busy || index === rules.length - 1} onClick={() => moveRule(index, 1)}>↓</button>
+                  <button type="button" className={retailRuleButton} disabled={busy} onClick={() => editRule(rule)}>Sửa</button>
+                  <button type="button" className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-40" disabled={busy} onClick={() => deleteRule(rule)}>Xóa</button>
+                </div>
+              </div>
+              {transfer && <label className="ml-6 block text-xs text-neutral-600">STK QR bắt buộc
+                <select className={retailRuleField} disabled={busy || !accessReady} value={validQr ? rule.qrAccountId : ""}
+                  onChange={e => {
+                    const key = e.target.value;
+                    if (available.some(account => account.key === key))
+                      void saveRules(rules.map(row => row.id === rule.id ? {...row, qrAccountId: key} : row));
+                  }}>
+                  <option value="" disabled>{accessLoading ? "Đang tải STK…" : !accessReady ? "Chưa xác minh được STK" : "Chọn STK hợp lệ cho quy tắc"}</option>
+                  {available.map(account => <option key={account.key} value={account.key}>{account.label} · {account.bankName || account.bin} · {account.accountNumber}</option>)}
+                </select>
+                {accessReady && !validQr && <span className="mt-1 block text-[11px] text-amber-700">{available.length ? "Quy tắc chưa được gán STK hợp lệ." : "Cấp STK cho chi nhánh trong mục QR chuyển khoản & payOS."}</span>}
+              </label>}
+            </div>;
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>("warehouses");
+  const [canManageRetailRules, setCanManageRetailRules] = useState(false);
+  useEffect(() => {
+    const user: any = getCurrentUserFromStorage();
+    const roles = [user?.role, ...(Array.isArray(user?.roles) ? user.roles : [])];
+    const admin = roles.some((role: any) =>
+      ["ADMIN", "OWNER", "SUPER_ADMIN"].includes(String(role?.code || role?.name || role || "").trim().toUpperCase()));
+    setCanManageRetailRules(Boolean(user && (isOwnerUser(user) || admin)));
+  }, []);
   const [message, setMessage] = useState("");
   const [savingWarehouse, setSavingWarehouse] = useState(false);
 
@@ -1606,6 +1936,18 @@ const addWarehouse = async () => {
           >
             Nguồn tiền
           </button>
+
+          {canManageRetailRules && (
+            <button
+              onClick={() => setTab("retail")}
+              className={`rounded-full px-4 py-2 text-sm font-medium ${tab === "retail"
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-300 bg-white text-neutral-700"
+                }`}
+            >
+              Bán lẻ
+            </button>
+          )}
 
           <button
             onClick={() => setTab("salesChannels")}
@@ -2694,6 +3036,8 @@ const addWarehouse = async () => {
           </>}/>
         </div>
       )}
+
+      {tab === "retail" && canManageRetailRules && <RetailPaymentRulesSettings />}
 
       {tab === "paymentSources" && (
         <div className="grid gap-6 xl:grid-cols-[1fr_1fr]">

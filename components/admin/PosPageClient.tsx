@@ -168,7 +168,16 @@ function posRuleLabel(rule:PosPaymentRule) {
   return rule.kind==="first_purchase"?"Mua lần đầu":"Đã từng mua";
 }
 
-type BranchDefault = {branchId:string; accountId:string; bin:string; accountNumber:string; revision:number};
+type BranchDefault = {branchId:string; accountId:string; bin:string; accountNumber:string; revision:number; allowed?:string[]};
+
+function isTransferPaymentSource(source:any) {
+  return !!source && source.isActive !== false && !["CASH", "COD"].includes(String(source.type || "").trim().toUpperCase());
+}
+function ruleBankKey(account:PosBankAccount, banks:VietQrBankOption[]) {
+  const bin = resolveVietQrBankId(account, banks);
+  const number = String(account.accountNumber || "").replace(/\s/g, "");
+  return /^\d{6}$/.test(bin) && number ? `${bin}:${number}` : "";
+}
 
 type BranchOption = {
   value: string;
@@ -625,15 +634,14 @@ export default function PosPageClient() {
   ]);
 
   const [paymentRules, setPaymentRules] = useState<PosPaymentRule[]>([]);
-  const [paymentSettingsOpen, setPaymentSettingsOpen] = useState(false);
-  const [ruleBranch, setRuleBranch] = useState("");
-  const [ruleKind, setRuleKind] = useState<PosPaymentRule["kind"]>("amount");
-  const [ruleOperator, setRuleOperator] = useState<"gte" | "lte">("gte");
-  const [ruleThreshold, setRuleThreshold] = useState("1500000");
-  const [ruleSource, setRuleSource] = useState("");
-  const [customerPurchaseCount, setCustomerPurchaseCount] = useState<number | null>(null);
+  // Bind the result to the phone being checked, not to the previous customer.
+  const [purchaseHistory, setPurchaseHistory] = useState<{ phone: string; count: number } | null>(null);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const lastAppliedRuleKey = useRef("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const normalizedCustomerPhone = customerPhone.replace(/\D/g, "");
+  const customerPurchaseCount = purchaseHistory?.phone === normalizedCustomerPhone ? purchaseHistory.count : null;
   const [customerSuggestions, setCustomerSuggestions] = useState<any[]>([]);
   const [customerSearching, setCustomerSearching] = useState(false);
 
@@ -795,11 +803,8 @@ export default function PosPageClient() {
     typeof window !== "undefined" ? getCurrentUserFromStorage() : null;
   const userBranchIds = currentUser ? getUserBranchIds(currentUser) : [];
   const canPickAll = isOwnerUser(currentUser);
-  const canManagePosSettings = canPickAll || ["ADMIN", "OWNER", "SUPER_ADMIN"]
-    .includes(String(currentUser?.role?.code || currentUser?.role?.name || currentUser?.role || "").toUpperCase());
 
   const [rulesLoading, setRulesLoading] = useState(true);
-  const [rulesSaving, setRulesSaving] = useState(false);
   const [rulesError, setRulesError] = useState("");
   const rulesLoadVersionRef = useRef(0);
 
@@ -812,9 +817,9 @@ export default function PosPageClient() {
         cache: "no-store",
       });
       const payload = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(payload?.message || "Không tải được cấu hình thanh toán POS.");
+      if (!res.ok || !Array.isArray(payload)) throw new Error(payload?.message || "Không tải được cấu hình thanh toán POS.");
       if (version === rulesLoadVersionRef.current) {
-        setPaymentRules(Array.isArray(payload) ? payload : []);
+        setPaymentRules(payload);
         setRulesError("");
       }
     } catch (error: any) {
@@ -825,33 +830,18 @@ export default function PosPageClient() {
   };
 
   useEffect(() => { void loadPaymentRules(); }, []);
-  useEffect(() => { if (paymentSettingsOpen) void loadPaymentRules(); }, [paymentSettingsOpen]);
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") void loadPaymentRules(); };
+    const onRuleRevision = (event: StorageEvent) => {
+      if (event.key === "the1970-pos-rules-revision") void loadPaymentRules();
+    };
     document.addEventListener("visibilitychange", refresh);
-    return () => document.removeEventListener("visibilitychange", refresh);
+    window.addEventListener("storage", onRuleRevision);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("storage", onRuleRevision);
+    };
   }, []);
-
-  const savePaymentRules = async (next: PosPaymentRule[]) => {
-    if (!canManagePosSettings || rulesSaving) return;
-    setRulesSaving(true);
-    setRulesError("");
-    try {
-
-      const res = await apiFetch(`/payment-sources/pos-rules`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: next }),
-      });
-      const result = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(result?.message || "Lưu cấu hình POS thất bại.");
-      setPaymentRules(Array.isArray(result) ? result : []);
-    } catch (error: any) {
-      setRulesError(error?.message || "Không lưu được cấu hình thanh toán.");
-      setError(error?.message || "Lưu cấu hình thất bại.");
-      await loadPaymentRules();
-    } finally { setRulesSaving(false); }
-  };
 
   const canEditPosManualDiscount =
     userHasPermission(currentUser, "promotions.price_policy.pos_discount_only") ||
@@ -1136,12 +1126,48 @@ export default function PosPageClient() {
     void run();
   }, [allQr]);
 
-  const visiblePaymentSources = useMemo(() =>
+  const branchPaymentSources = useMemo(() =>
     paymentSources.filter(s=>sourceAtBranch(s,branchId,currentBranchLabel)),
     [paymentSources, branchId, currentBranchLabel]);
+  const activeBranchRules = useMemo(() => paymentRules
+    .filter(rule => rule.enabled && String(rule.branchId) === String(branchId) &&
+      branchPaymentSources.some(source => String(source.id) === String(rule.paymentSourceId)))
+    .sort((a,b) => a.priority - b.priority), [paymentRules, branchId, branchPaymentSources]);
+  const historyPending = normalizedCustomerPhone.length > 0 && customerPurchaseCount === null &&
+    activeBranchRules.some(rule => rule.kind !== "amount");
+  const ruleCheckPending = rulesLoading || !!rulesError || historyPending;
+  const matchedPaymentRule = useMemo(() => {
+    if (ruleCheckPending) return undefined;
+    return activeBranchRules.find(rule => {
+      const value = rule.kind === "amount" ? goodsDue : customerPurchaseCount;
+      if (value === null) return false;
+      if (rule.kind === "first_purchase") return value === 0;
+      if (rule.kind === "returning") return value > 0;
+      return rule.operator === "gte" ? value >= rule.threshold : value <= rule.threshold;
+    });
+  }, [ruleCheckPending, activeBranchRules, goodsDue, customerPurchaseCount]);
+  const matchedTransferRule = matchedPaymentRule && isTransferPaymentSource(
+    branchPaymentSources.find(source => String(source.id) === matchedPaymentRule.paymentSourceId))
+    ? matchedPaymentRule : undefined;
+  // Keep cash available; remove alternative transfer sources when a transfer rule matches.
+  const visiblePaymentSources = useMemo(() => branchPaymentSources.filter(source =>
+    !matchedTransferRule || !isTransferPaymentSource(source) ||
+      String(source.id) === matchedTransferRule.paymentSourceId
+  ), [branchPaymentSources, matchedTransferRule]);
+  const qrAccountsForBranch = (id:string) => {
+    const config = defaults.find(d => d.branchId === id);
+    const allowed = config?.allowed ?? (config?.bin && config?.accountNumber
+      ? [`${config.bin}:${config.accountNumber}`] : []);
+    return posBankAccounts.filter(account => account.isActive !== false &&
+      allowed.includes(ruleBankKey(account, vietQrBanks)));
+  };
+  const matchedRuleAccount = matchedTransferRule
+    ? qrAccountsForBranch(branchId).find(account =>
+        ruleBankKey(account, vietQrBanks) === matchedTransferRule.qrAccountId)
+    : undefined;
 
   useEffect(() => {
-    const first = visiblePaymentSources[0];
+    const first = matchedPaymentRule ? visiblePaymentSources.find(s => String(s.id) === matchedPaymentRule.paymentSourceId) || visiblePaymentSources[0] : visiblePaymentSources[0];
 
     setPaymentRows((prev) => {
       const rows = prev.length
@@ -1157,11 +1183,12 @@ export default function PosPageClient() {
 
         return {
           ...row,
-          paymentSourceId: index === 0 && first?.id ? String(first.id) : "",
+          paymentSourceId: rows.length === 1 && first?.id ? String(first.id) : "",
+          manualQr: undefined,
         };
       });
     });
-  }, [visiblePaymentSources]);
+  }, [visiblePaymentSources, matchedPaymentRule, matchedTransferRule]);
 
   useEffect(() => {
     setPaidAmount(String(mustPay));
@@ -1177,22 +1204,16 @@ export default function PosPageClient() {
   }, [mustPay]);
 
   useEffect(() => {
-    if (!branchId || !visiblePaymentSources.length || rulesLoading || rulesError) return;
-    const matching = paymentRules.filter((rule) => {
-      if (!rule.enabled || String(rule.branchId) !== String(branchId)) return false;
-      const value = rule.kind === "amount" ? goodsDue : customerPurchaseCount;
-      if (value === null && rule.kind !== "amount") return false;
-      if (rule.kind === "first_purchase") return value === 0;
-      if (rule.kind === "returning") return Number(value) > 0;
-      return rule.operator === "gte" ? Number(value) >= rule.threshold : Number(value) <= rule.threshold;
-    }).sort((a, b) => a.priority - b.priority);
-    const match = matching.find((rule) => visiblePaymentSources.some((source) => String(source.id) === String(rule.paymentSourceId)));
-    if (!match) return;
-    setPaymentRows((prev) => {
-      if (prev.length !== 1 || prev[0].paymentSourceId === match.paymentSourceId) return prev;
-      return [{ ...prev[0], paymentSourceId: match.paymentSourceId, manualQr:undefined }];
+    if (ruleCheckPending) return;
+    if (!matchedPaymentRule) { lastAppliedRuleKey.current = ""; return; }
+    const key = JSON.stringify([branchId, normalizedCustomerPhone, matchedPaymentRule.id, matchedPaymentRule.paymentSourceId]);
+    if (lastAppliedRuleKey.current === key) return;
+    lastAppliedRuleKey.current = key;
+    setPaymentRows(prev => {
+      if (prev.length !== 1 || prev[0].paymentSourceId === matchedPaymentRule.paymentSourceId) return prev;
+      return [{ ...prev[0], paymentSourceId: matchedPaymentRule.paymentSourceId, manualQr: undefined }];
     });
-  }, [branchId, goodsDue, customerPurchaseCount, paymentRules, visiblePaymentSources, rulesLoading, rulesError]);
+  }, [matchedPaymentRule, ruleCheckPending, branchId, normalizedCustomerPhone]);
 
   const allVariants = useMemo(() => {
     return products.flatMap((product) =>
@@ -1431,8 +1452,9 @@ export default function PosPageClient() {
   };
 
   useEffect(() => {
-    const phone = customerPhone.replace(/\D/g, "");
-    if (phone.length < 9) { setCustomerPurchaseCount(null); return; }
+    const phone = normalizedCustomerPhone;
+    setPurchaseHistory(null);
+    if (phone.length < 9) return;
     let cancelled = false;
     const handle = setTimeout(async () => {
       try {
@@ -1442,11 +1464,13 @@ export default function PosPageClient() {
         });
         const result = await res.json().catch(() => null);
         if (!res.ok) throw new Error("Không tra cứu được lịch sử khách hàng.");
-        if (!cancelled) setCustomerPurchaseCount(Number(result?.completedOrderCount ?? 0));
-      } catch { if (!cancelled) setCustomerPurchaseCount(null); }
+        const count = Number(result?.completedOrderCount);
+        if (result?.completedOrderCount == null || !Number.isSafeInteger(count) || count < 0) throw new Error("Lịch sử không hợp lệ.");
+        if (!cancelled) setPurchaseHistory({ phone, count });
+      } catch { if (!cancelled) setPurchaseHistory(null); }
     }, 350);
     return () => { cancelled = true; clearTimeout(handle); };
-  }, [customerPhone]);
+  }, [normalizedCustomerPhone, historyRetry]);
 
   const clearOrder = () => {
     if (saving) return;
@@ -1456,7 +1480,8 @@ export default function PosPageClient() {
     setCustomerName("");
     setCustomerPhone("");
     setCustomerSuggestions([]);
-    setCustomerPurchaseCount(null);
+    setPurchaseHistory(null);
+    lastAppliedRuleKey.current = "";
     setPaidAmount("0");
     setPaymentRows([
       {
@@ -1489,7 +1514,6 @@ export default function PosPageClient() {
   const handleCustomerPhoneChange = async (value: string) => {
     const version = ++customerSearchVersionRef.current;
     setCustomerPhone(value);
-    setCustomerPurchaseCount(null);
 
     const phone = value.replace(/\D/g, "");
     if (phone.length < 3) {
@@ -1698,25 +1722,6 @@ export default function PosPageClient() {
     setPaymentRows((prev) => prev.length <= 1 ? prev : allocatePaymentRows(prev.filter((row) => row.id !== id)));
   };
 
-  const addPaymentRule = () => {
-    if (!canManagePosSettings) return;
-    if (!ruleBranch || !ruleSource) {
-      setError("Chọn chi nhánh và nguồn tiền cho quy tắc.");
-      return;
-    }
-    const threshold = Math.max(0, moneyNumber(ruleThreshold));
-    if ((ruleKind === "amount" || ruleKind === "purchase_count") && !threshold) {
-      setError("Ngưỡng điều kiện phải lớn hơn 0.");
-      return;
-    }
-    void savePaymentRules([...paymentRules, {
-      id: `rule-${Date.now()}`, branchId: ruleBranch, kind: ruleKind,
-      operator: ruleOperator, threshold, paymentSourceId: ruleSource,
-      qrAccountId: "", priority: paymentRules.length + 1, enabled: true,
-    }]);
-    setError("");
-  };
-
   const quickActions = [
     {
       label: "Thêm dịch vụ",
@@ -1762,7 +1767,6 @@ export default function PosPageClient() {
       },
     },
     { label: "Xem danh sách đơn", action: () => router.push("/orders") },
-    ...(canManagePosSettings && allQr ? [{ label: "Quy tắc nguồn tiền", action: () => { setRuleBranch(branchId); setPaymentSettingsOpen(true); } }] : []),
     {
       label: "Tất cả thao tác",
       action: () => setError("Menu thao tác nâng cao sẽ làm sau."),
@@ -1972,6 +1976,11 @@ export default function PosPageClient() {
     posBankAccounts,
     paymentSources,
     visiblePaymentSources,
+    matchedPaymentRule,
+    matchedRuleAccount,
+    ruleCheckPending,
+    historyPending,
+    rulesError,
     vietQrBanks,
     totalPaid,
     discountNumber,
@@ -2249,12 +2258,15 @@ export default function PosPageClient() {
   // The QR account is selected per payment row in the single lower panel.
   const isQrPaymentSource = (row:PaymentRow) => {
     const source = paymentSources.find(s => String(s.id) === String(row.paymentSourceId));
-    return !!source && source.isActive !== false && !["CASH", "COD"].includes(String(source.type || "").trim().toUpperCase());
+    return isTransferPaymentSource(source);
   };
   const qrPaymentRows = activePrintSources.filter(isQrPaymentSource);
-  const allowedQrAccounts=posBankAccounts;
+  const allowedQrAccounts = ruleCheckPending ? [] :
+    matchedTransferRule ? (matchedRuleAccount ? [matchedRuleAccount] : []) : posBankAccounts;
   const effectiveQrAccountId=(row:PaymentRow)=>{
     if(!isQrPaymentSource(row)) return "";
+    if(ruleCheckPending) return "__rule_pending__";
+    if(matchedTransferRule) return matchedRuleAccount ? String(matchedRuleAccount.id) : "__invalid_rule__";
     if(row.manualQr?.branch===branchId && row.manualQr.source===row.paymentSourceId &&
        (allQr || allowedQrAccounts.some(a=>String(a.id)===row.manualQr?.id))) return row.manualQr.id;
     if(currentDefault?.accountId) {
@@ -2280,7 +2292,12 @@ export default function PosPageClient() {
   };
   const eligiblePosPayosRows = activePrintSources.filter(isPosPayosRow);
   const selectedQrPayosCandidates = qrPaymentRows.filter(row => isPosPayosSource(row) && Boolean(effectiveQrAccountId(row)));
-  const posPayosRoutingError = qrPaymentRows.some(r=>effectiveQrAccountId(r)==="__invalid_default__")
+  const posPayosRoutingError = qrPaymentRows.length && ruleCheckPending
+    ? (historyPending ? "Chưa xác minh được lịch sử mua hàng. Kiểm tra SĐT rồi thử lại." : "Chưa đồng bộ quy tắc nguồn tiền. Không tạo QR khi chưa xác minh.")
+    : qrPaymentRows.length && matchedTransferRule &&
+        (qrPaymentRows.some(row => row.paymentSourceId !== matchedTransferRule.paymentSourceId) || !matchedRuleAccount)
+      ? "Quy tắc nguồn tiền chưa có STK QR hợp lệ. Admin cần gán STK của chi nhánh cho quy tắc."
+    : qrPaymentRows.some(r=>effectiveQrAccountId(r)==="__invalid_default__")
     ? "Tài khoản QR mặc định không còn khả dụng. Kiểm tra cài đặt chi nhánh."
     : selectedQrPayosCandidates.some(row=>!getPaymentQrAccount(row)||!/^\d{6}$/.test(paymentQrMeta(row).qrBankBin))
       ? "Chọn tài khoản QR có mã ngân hàng hợp lệ cho nguồn chuyển khoản."
@@ -3082,6 +3099,7 @@ ${shouldPrintQr ? `<div class="line"></div><div class="qr-block center"><div cla
           {qrPaymentRows.length > 0 ? (
             <div className="mt-4 space-y-3 rounded-[20px] border border-neutral-200 bg-neutral-50 p-3">
               <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500">QR chuyển khoản trên bill</div>
+              {matchedTransferRule && <p className="text-xs font-medium text-emerald-800">Đang áp dụng: {posRuleLabel(matchedTransferRule)} · Chỉ dùng STK đã gán</p>}
               {qrPaymentRows.map(row => {
                 const source = visiblePaymentSources.find(item => String(item.id) === String(row.paymentSourceId));
                 const account = getPaymentQrAccount(row);
@@ -3096,11 +3114,11 @@ ${shouldPrintQr ? `<div class="line"></div><div class="qr-block center"><div cla
                     aria-label={`Tài khoản QR ${source?.name || row.id}`}
                     value={chosenId}
                     onChange={e => updatePaymentRow(row.id, { manualQr:{branch:branchId,source:row.paymentSourceId,id:e.target.value} })}
-                    disabled={(!allQr && allowedQrAccounts.length<2 && chosenId!=="__invalid_default__") || saving || posPayosBusy || !!posPayosSession}
+                    disabled={!!matchedTransferRule || ruleCheckPending || (!allQr && allowedQrAccounts.length<2 && chosenId!=="__invalid_default__") || saving || posPayosBusy || !!posPayosSession}
                     className="h-11 w-full min-w-0 rounded-xl border border-neutral-200 bg-white px-3 text-sm font-semibold outline-none"
                   >
-                    {(allQr || !chosenId) && <option value="">{allQr ? "Không dùng QR · xác nhận thủ công" : "Chi nhánh chưa được gán QR"}</option>}
-                    {chosenId && !account ? <option value={chosenId} disabled>Tài khoản không còn khả dụng</option> : null}
+                    {!matchedTransferRule && !ruleCheckPending && (allQr || !chosenId) && <option value="">{allQr ? "Không dùng QR · xác nhận thủ công" : "Chi nhánh chưa được gán QR"}</option>}
+                    {chosenId && !account ? <option value={chosenId} disabled>{ruleCheckPending ? "Đang xác minh quy tắc…" : matchedTransferRule ? "Chưa gán STK cho quy tắc" : "Tài khoản không còn khả dụng"}</option> : null}
                     {allowedQrAccounts.map(account => <option key={account.id} value={account.id}>
                       {account.label} · {account.bankName || account.bankCode} · {account.accountNumber}{posPayosConfig.qrAccounts.some(c => c.id === String(account.id) && c.bin === resolveVietQrBankId(account, vietQrBanks) && c.accountNumber === String(account.accountNumber).replace(/\s/g, "")) ? " · payOS" : ""}
                     </option>)}
@@ -3125,12 +3143,15 @@ ${shouldPrintQr ? `<div class="line"></div><div class="qr-block center"><div cla
               {!printQrOnBill && eligiblePosPayosRows.length > 0 ? <p className="text-xs text-neutral-500">Bill không in QR. Khách quét QR payOS trên màn hình, vẫn tự xác nhận tiền về.</p> : null}
               {eligiblePosPayosRows.length > 1 ? <p role="alert" className="text-xs font-semibold text-amber-700">Mỗi đơn hiện hỗ trợ một khoản payOS tự động. Gộp khoản chuyển khoản nếu cùng tài khoản, hoặc chọn một khoản để xác nhận thủ công.</p> : null}
               {eligiblePosPayosRows.length === 1 && printableQrRows.length > 1 ? <p className="text-xs text-neutral-500">Bill payOS chỉ chứa QR của khoản tự động. Các khoản khác nhân viên thu và xác nhận riêng.</p> : null}
-              {posBankAccountsError ? <p className="text-xs font-semibold text-red-600">{posBankAccountsError}</p> : allowedQrAccounts.length === 0 ? <p className="text-xs text-amber-700">{allQr?"Chưa có tài khoản QR đã cấu hình.":"Liên hệ quản trị viên để gán QR cho chi nhánh. Chỉ xác nhận thủ công sau khi đã nhận đủ tiền."}</p> : null}
+              {posBankAccountsError ? <p className="text-xs font-semibold text-red-600">{posBankAccountsError}</p> : allowedQrAccounts.length === 0 && !matchedTransferRule && !ruleCheckPending ? <p className="text-xs text-amber-700">{allQr?"Chưa có tài khoản QR đã cấu hình.":"Liên hệ quản trị viên để gán QR cho chi nhánh. Chỉ xác nhận thủ công sau khi đã nhận đủ tiền."}</p> : null}
             </div>
           ) : null}
 
           {posPayosError&&!posPayosSession?<div className="mt-2 text-xs text-amber-700">{posPayosError} <button type="button" className="underline" disabled={posPayosLoading||posPayosBusy||saving} onClick={()=>void loadPosPayos()}>Kiểm tra lại payOS</button></div>:null}
-          {posPayosRoutingError?<p className="mt-2 text-xs font-semibold text-red-700">{posPayosRoutingError}</p>:null}
+          {posPayosRoutingError?<p className="mt-2 text-xs font-semibold text-red-700">{posPayosRoutingError}
+            {historyPending && normalizedCustomerPhone.length >= 9 ? <button type="button" className="ml-2 underline" onClick={() => setHistoryRetry(n => n + 1)}>Tra lại</button> : null}
+            {rulesError ? <button type="button" className="ml-2 underline" onClick={() => void loadPaymentRules()}>Tải lại quy tắc</button> : null}
+          </p>:null}
           </div>
           <div style={{flex:"0 0 auto"}} className="border-t border-neutral-200 bg-[#fafafc] px-4 py-3">
             {error && <div role="alert" className="mb-2 max-h-14 overflow-y-auto rounded-lg bg-red-50 px-2 py-1.5 text-xs font-medium text-red-700">{error}</div>}
@@ -3164,72 +3185,6 @@ ${shouldPrintQr ? `<div class="line"></div><div class="qr-block center"><div cla
           </div>
         </aside>
       </div>
-
-      {paymentSettingsOpen && canManagePosSettings && allQr ? (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-xl font-bold">Quy tắc nguồn tiền</h2>
-              {rulesLoading ? <p className="text-sm text-neutral-500">Đang đồng bộ cấu hình từ máy chủ...</p> : null}
-              {rulesSaving ? <p className="text-sm text-neutral-500">Đang lưu trên máy chủ...</p> : null}
-              {rulesError ? <p className="text-sm text-red-600">{rulesError}</p> : null}
-              <button type="button" onClick={() => setPaymentSettingsOpen(false)} className="rounded-xl border px-3 py-2">Đóng</button>
-            </div>
-            <p className="mt-2 text-sm text-neutral-500">Điều kiện lần mua áp dụng khi có số đơn đã hoàn tất của khách. Quy tắc được lưu trên máy chủ.</p>
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              <label className="text-sm">Chi nhánh
-                <select value={ruleBranch} onChange={(e) => { setRuleBranch(e.target.value); setRuleSource(""); }} className="mt-1 w-full rounded-xl border p-3">
-                  <option value="">Chọn chi nhánh</option>
-                  {branchOptions.map((branch) => <option key={branch.value} value={branch.value}>{branch.label}</option>)}
-                </select>
-              </label>
-              <label className="text-sm">Điều kiện
-                <select value={ruleKind} onChange={(e) => setRuleKind(e.target.value as PosPaymentRule["kind"])} className="mt-1 w-full rounded-xl border p-3">
-                  <option value="amount">Tổng hóa đơn</option>
-                  <option value="purchase_count">Số lần đã mua</option>
-                  <option value="first_purchase">Khách mua lần đầu</option>
-                  <option value="returning">Khách đã mua trước đây</option>
-                </select>
-              </label>
-              {(ruleKind === "amount" || ruleKind === "purchase_count") ? <div className="grid grid-cols-[1fr_2fr] gap-2">
-                <label className="text-sm">So sánh
-                  <select value={ruleOperator} onChange={(e) => setRuleOperator(e.target.value as "gte" | "lte")} className="mt-1 w-full rounded-xl border p-3">
-                    <option value="gte">Từ / ≥</option><option value="lte">Đến / ≤</option>
-                  </select>
-                </label>
-                <label className="text-sm">{ruleKind === "amount" ? "Số tiền (đ)" : "Số lần mua"}
-                  <input value={ruleThreshold} onChange={(e) => setRuleThreshold(e.target.value)} className="mt-1 w-full rounded-xl border p-3" inputMode="numeric" />
-                </label>
-              </div> : <div />}
-              <label className="text-sm">Nguồn tiền mặc định
-                <select value={ruleSource} onChange={(e) => setRuleSource(e.target.value)} className="mt-1 w-full rounded-xl border p-3">
-                  <option value="">Chọn nguồn tiền</option>
-                  {paymentSources.filter((source) => source.isActive !== false && (
-                    !source.branchId || String(source.branchId) === String(ruleBranch) ||
-                    !source.branch?.id || String(source.branch.id) === String(ruleBranch)
-                  )).map((source) => <option key={source.id} value={String(source.id)}>{source.name || source.label}</option>)}
-                </select>
-              </label>
-            </div>
-            <button type="button" onClick={addPaymentRule} className="mt-4 rounded-xl bg-black px-5 py-3 font-semibold text-white">+ Lưu quy tắc</button>
-            <div className="mt-6 space-y-2">
-              <h3 className="font-bold">Danh sách quy tắc (ưu tiên theo thứ tự)</h3>
-              {paymentRules.map((rule, index) => {
-                const branch = branchOptions.find((b) => b.value === rule.branchId);
-                const source = paymentSources.find((s) => String(s.id) === String(rule.paymentSourceId));
-                const condition = posRuleLabel(rule);
-                return <div key={rule.id} className="flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm">
-                  <input type="checkbox" checked={rule.enabled} onChange={(e) => void savePaymentRules(paymentRules.map((r) => r.id === rule.id ? { ...r, enabled: e.target.checked } : r))} aria-label="Bật tắt quy tắc" />
-                  <span className="flex-1"><strong>{branch?.label || rule.branchId}</strong> · {condition} → <strong>{source?.name || source?.label || "Nguồn không còn tồn tại"}</strong></span>
-                  <button type="button" disabled={index === 0} onClick={() => { const next = [...paymentRules]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; void savePaymentRules(next.map((r,i) => ({...r,priority:i+1}))); }} className="rounded-lg border px-2 py-1 disabled:opacity-30">↑</button>
-                  <button type="button" disabled={index === paymentRules.length - 1} onClick={() => { const next = [...paymentRules]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; void savePaymentRules(next.map((r,i) => ({...r,priority:i+1}))); }} className="rounded-lg border px-2 py-1 disabled:opacity-30">↓</button>
-                  <button type="button" onClick={() => void savePaymentRules(paymentRules.filter((r) => r.id !== rule.id))} className="rounded-lg border px-2 py-1 text-red-600">Xóa</button>
-                </div>;
-              })}
-            </div>
-          </div>
-        </div>
-      ) : null}
 
       {typeof document !== "undefined" && posPayosBusy&&!posPayosSession ? createPortal(<div role="status" className="fixed inset-0 grid place-items-center bg-black/40" style={{zIndex:2147483646}}><div className="rounded-2xl bg-white p-6 font-semibold shadow-xl">Đang tạo yêu cầu payOS… Không bấm thanh toán lại.</div></div>,document.body):null}
       {typeof document !== "undefined" && posPayosSession ? createPortal(

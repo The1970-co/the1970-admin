@@ -866,10 +866,10 @@ export default function LocalDeliveryReconciliationPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <div>
         <p className="text-sm text-neutral-500">Tài chính / Đối soát nội thành</p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-neutral-950">
+        <h1 className="mt-0.5 text-lg font-semibold tabular-nums tracking-tight text-neutral-950">
           Đối soát vận chuyển nội thành
         </h1>
         <p className="mt-1 text-sm text-neutral-500">
@@ -877,8 +877,8 @@ export default function LocalDeliveryReconciliationPage() {
         </p>
       </div>
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
-        <div className="grid gap-4 xl:grid-cols-[1.3fr_1fr_1fr_1fr_1fr_auto]">
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
+        <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[1.5fr_1fr_1fr_1fr_1fr]">
           <div>
             <p className="mb-2 text-xs font-medium text-neutral-500">Khoảng thời gian</p>
             <div className="flex flex-wrap gap-2">
@@ -893,7 +893,7 @@ export default function LocalDeliveryReconciliationPage() {
                 <button
                   key={value}
                   onClick={() => applyQuickRange(value as QuickRange)}
-                  className={`rounded-xl px-3 py-2 text-sm ${
+                  className={`rounded-lg px-2.5 py-1.5 text-xs ${
                     quickRange === value ? "bg-black text-white" : "border border-neutral-200 bg-white"
                   }`}
                 >
@@ -911,7 +911,7 @@ export default function LocalDeliveryReconciliationPage() {
                 setQuickRange("custom");
                 setDateFrom(e.target.value);
               }}
-              className="h-11 w-full rounded-xl border border-neutral-200 px-3 text-sm"
+              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
             />
           </Field>
 
@@ -923,7 +923,7 @@ export default function LocalDeliveryReconciliationPage() {
                 setQuickRange("custom");
                 setDateTo(e.target.value);
               }}
-              className="h-11 w-full rounded-xl border border-neutral-200 px-3 text-sm"
+              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
             />
           </Field>
 
@@ -931,7 +931,7 @@ export default function LocalDeliveryReconciliationPage() {
             <select
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
-              className="h-11 w-full rounded-xl border border-neutral-200 px-3 text-sm"
+              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
             >
               {isGlobalFinanceUser ? <option value="ALL">Tất cả chi nhánh</option> : null}
               {branches.map((b) => (
@@ -944,7 +944,7 @@ export default function LocalDeliveryReconciliationPage() {
             <select
               value={carrier}
               onChange={(e) => setCarrier(e.target.value)}
-              className="h-11 w-full rounded-xl border border-neutral-200 px-3 text-sm"
+              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
             >
               <option value="ALL">Tất cả nội thành</option>
               <option value="AHAMOVE">Ahamove</option>
@@ -954,10 +954,10 @@ export default function LocalDeliveryReconciliationPage() {
             </select>
           </Field>
 
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-5">
             <button
               onClick={() => void loadData()}
-              className="h-11 rounded-xl bg-black px-5 text-sm font-medium text-white"
+              className="h-9 rounded-xl bg-black px-5 text-sm font-medium text-white"
             >
               {loading ? "Đang lọc..." : "Lọc"}
             </button>
@@ -965,7 +965,7 @@ export default function LocalDeliveryReconciliationPage() {
               type="button"
               onClick={() => void syncAhamoveNow()}
               disabled={syncingAhamove}
-              className="h-11 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+              className="h-9 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
               title="Gọi AhaMove live để cập nhật nhanh các vận đơn nội thành đang giao"
             >
               {syncingAhamove ? "Đang sync Aha..." : "Đồng bộ AhaMove"}
@@ -974,7 +974,7 @@ export default function LocalDeliveryReconciliationPage() {
               type="button"
               onClick={() => void syncViettelPostNow()}
               disabled={syncingViettelPost}
-              className="h-11 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+              className="h-9 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
               title="Gọi ViettelPost live để cập nhật nhanh các vận đơn nội thành đang giao"
             >
               {syncingViettelPost ? "Đang sync Viettel..." : "Đồng bộ Viettel"}
@@ -982,18 +982,18 @@ export default function LocalDeliveryReconciliationPage() {
           </div>
         </div>
 
-        <div className="mt-4 grid gap-4 xl:grid-cols-[1.4fr_220px_220px_220px_220px]">
+        <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))]">
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Tìm mã đơn, mã vận đơn, khách hàng, SĐT..."
-            className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           />
 
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="ALL">Tất cả trạng thái giao</option>
             <option value="PENDING">Chờ giao / chờ xử lý</option>
@@ -1005,7 +1005,7 @@ export default function LocalDeliveryReconciliationPage() {
           <select
             value={reconciliationStatus}
             onChange={(e) => setReconciliationStatus(e.target.value)}
-            className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="ALL">Tất cả đối soát</option>
             <option value="NONE">Chưa tạo đối soát</option>
@@ -1019,7 +1019,7 @@ export default function LocalDeliveryReconciliationPage() {
           <select
             value={orderStatus}
             onChange={(e) => setOrderStatus(e.target.value)}
-            className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="ALL">Tất cả trạng thái đơn</option>
             <option value="NEW">Mới tạo</option>
@@ -1033,7 +1033,7 @@ export default function LocalDeliveryReconciliationPage() {
           <select
             value={paymentStatus}
             onChange={(e) => setPaymentStatus(e.target.value)}
-            className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="ALL">Tất cả thanh toán</option>
             <option value="UNPAID">Chưa thanh toán</option>
@@ -1043,11 +1043,11 @@ export default function LocalDeliveryReconciliationPage() {
           </select>
         </div>
 
-        <div className="mt-4 grid gap-4 md:grid-cols-[260px_1fr]">
+        <div className="mt-2 grid gap-2 md:grid-cols-[240px_1fr]">
           <select
             value={paymentSourceId}
             onChange={(e) => setPaymentSourceId(e.target.value)}
-            className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="">Chọn nguồn nhận COD</option>
             {paymentSources.map((s) => (
@@ -1059,11 +1059,11 @@ export default function LocalDeliveryReconciliationPage() {
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Ghi chú đối soát nội thành..."
-            className="h-11 w-full rounded-xl border border-neutral-200 px-3 text-sm"
+            className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
           />
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-2 flex flex-wrap gap-1">
           <Filter active={reconciliationStatus === "ALL"} onClick={() => setReconciliationStatus("ALL")}>Tất cả</Filter>
           <Filter active={reconciliationStatus === "NONE"} onClick={() => setReconciliationStatus("NONE")}>Chưa tạo ĐS</Filter>
           <Filter active={reconciliationStatus === "DRAFT"} onClick={() => setReconciliationStatus("DRAFT")}>Nháp</Filter>
@@ -1074,7 +1074,7 @@ export default function LocalDeliveryReconciliationPage() {
         </div>
       </section>
 
-      <div className="grid gap-4 xl:grid-cols-8">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
         <Stat title="Tổng đơn" value={summary.totalRows || 0} />
         <Stat title="Chưa tạo ĐS" value={summary.reconciliationNone || 0} />
         <Stat title="Nháp ĐS" value={summary.reconciliationDraft || 0} />
@@ -1085,7 +1085,7 @@ export default function LocalDeliveryReconciliationPage() {
         <Stat title="Phí ship" value={currency(summary.totalFee || 0)} />
       </div>
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-neutral-950">Danh sách đối soát nội thành</h2>
@@ -1103,7 +1103,7 @@ export default function LocalDeliveryReconciliationPage() {
           </button>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-3">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-2">
           <div className="text-sm text-neutral-600">
             Đã chọn <b>{selectedRows.length}</b> đơn · Đang hiển thị <b>{rows.length}</b> đơn · Tổng còn <b>{visibleRows.length}</b> dòng
             {bulkMessage ? <span className="ml-3 font-medium text-emerald-700">{bulkMessage}</span> : null}
@@ -1146,29 +1146,29 @@ export default function LocalDeliveryReconciliationPage() {
           <table className="w-full min-w-[2650px] text-left text-sm">
             <thead className="bg-neutral-50 text-neutral-500">
               <tr>
-                <th className="w-10 px-4 py-3 font-medium">
+                <th className="w-10 px-2.5 py-2 font-medium">
                   <input type="checkbox" checked={allRowsSelected} onChange={toggleAllRows} />
                 </th>
-                <th className="px-4 py-3 font-medium">Mã đơn</th>
-                <th className="px-4 py-3 font-medium">Thời gian</th>
-                <th className="px-4 py-3 font-medium">Khách hàng</th>
-                <th className="px-4 py-3 font-medium">Hãng / vận đơn</th>
-                <th className="px-4 py-3 font-medium">Trạng thái đơn</th>
-                <th className="px-4 py-3 font-medium">Trạng thái giao</th>
-                <th className="px-4 py-3 font-medium">Đối soát</th>
-                <th className="px-4 py-3 text-right font-medium">Tổng đơn</th>
-                <th className="px-4 py-3 text-right font-medium">Tiền hàng</th>
-                <th className="px-4 py-3 text-right font-medium">Giảm giá</th>
-                <th className="px-4 py-3 text-right font-medium">Đã thanh toán trước</th>
-                <th className="px-4 py-3 text-right font-medium">COD còn thu</th>
-                <th className="px-4 py-3 text-right font-medium">Phí ship HVC</th>
-                <th className="px-4 py-3 text-right font-medium">Khách trả ship</th>
-                <th className="px-4 py-3 text-right font-medium">Shop nhận sau phí (tham khảo)</th>
-                <th className="px-4 py-3 font-medium">Nguồn tiền / phân bổ</th>
-                <th className="px-4 py-3 text-right font-medium">Đã thu</th>
-                <th className="px-4 py-3 text-right font-medium">Còn thu</th>
-                <th className="px-4 py-3 font-medium">Địa chỉ / ghi chú</th>
-                <th className="px-4 py-3 text-right font-medium">Thao tác</th>
+                <th className="px-2.5 py-2 font-medium">Mã đơn</th>
+                <th className="px-2.5 py-2 font-medium">Thời gian</th>
+                <th className="px-2.5 py-2 font-medium">Khách hàng</th>
+                <th className="px-2.5 py-2 font-medium">Hãng / vận đơn</th>
+                <th className="px-2.5 py-2 font-medium">Trạng thái đơn</th>
+                <th className="px-2.5 py-2 font-medium">Trạng thái giao</th>
+                <th className="px-2.5 py-2 font-medium">Đối soát</th>
+                <th className="px-2.5 py-2 text-right font-medium">Tổng đơn</th>
+                <th className="px-2.5 py-2 text-right font-medium">Tiền hàng</th>
+                <th className="px-2.5 py-2 text-right font-medium">Giảm giá</th>
+                <th className="px-2.5 py-2 text-right font-medium">Đã thanh toán trước</th>
+                <th className="px-2.5 py-2 text-right font-medium">COD còn thu</th>
+                <th className="px-2.5 py-2 text-right font-medium">Phí ship HVC</th>
+                <th className="px-2.5 py-2 text-right font-medium">Khách trả ship</th>
+                <th className="px-2.5 py-2 text-right font-medium">Shop nhận sau phí (tham khảo)</th>
+                <th className="px-2.5 py-2 font-medium">Nguồn tiền / phân bổ</th>
+                <th className="px-2.5 py-2 text-right font-medium">Đã thu</th>
+                <th className="px-2.5 py-2 text-right font-medium">Còn thu</th>
+                <th className="px-2.5 py-2 font-medium">Địa chỉ / ghi chú</th>
+                <th className="px-2.5 py-2 text-right font-medium">Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -1177,14 +1177,14 @@ export default function LocalDeliveryReconciliationPage() {
                 const problem = isProblemRow(row);
                 return (
                   <tr key={rowKey} className={`border-t align-top ${problem ? "bg-red-50/40" : "bg-white"}`}>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <input
                         type="checkbox"
                         checked={selectedIds.includes(rowKey)}
                         onChange={() => toggleRow(row)}
                       />
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <button
                         type="button"
                         onClick={() => openOrder(row)}
@@ -1196,7 +1196,7 @@ export default function LocalDeliveryReconciliationPage() {
                         ID: {String(row.orderId || "").slice(0, 8)}
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <div className="font-medium text-neutral-900">
                         Tạo đơn: {formatDateTime(row.orderCreatedAt || row.createdAt)}
                       </div>
@@ -1207,17 +1207,17 @@ export default function LocalDeliveryReconciliationPage() {
                         Cập nhật: {formatDateTime(row.updatedAt)}
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <div className="font-medium">{row.customerName}</div>
                       <div className="text-xs text-neutral-500">{row.customerPhone}</div>
                       <div className="mt-1 text-xs text-neutral-400">{row.branchName || row.branchId || "—"}</div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <div className="font-semibold">{row.carrierName}</div>
                       <div className="mt-1 font-medium text-purple-700">{row.trackingCode}</div>
                       <div className="mt-1 text-xs text-neutral-400">{row.carrier || "—"}</div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.orderStatus)}`}>
                         {orderStatusLabel(row.orderStatus)}
                       </span>
@@ -1227,7 +1227,7 @@ export default function LocalDeliveryReconciliationPage() {
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.localStatus)}`}>
                         {row.localStatusLabel}
                       </span>
@@ -1235,7 +1235,7 @@ export default function LocalDeliveryReconciliationPage() {
                         {row.shippingStatus || row.partnerStatus || row.ahamoveStatus || "—"}
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       {row.reconciliationId ? (
                         <div>
                           <button type="button" onClick={() => void openVoucher(row.reconciliationId)} className="font-semibold text-blue-700 hover:underline">{row.reconciliationCode}</button>
@@ -1262,15 +1262,15 @@ export default function LocalDeliveryReconciliationPage() {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold">{currency(row.finalAmount)}</td>
-                    <td className="px-4 py-3 text-right">{currency(row.goodsAmount)}</td>
-                    <td className="px-4 py-3 text-right">{currency(row.discountAmount)}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-emerald-700">{currency(row.paidAmount)}</td>
-                    <td className="px-4 py-3 text-right font-semibold">{currency(row.needCollectAmount)}</td>
-                    <td className="px-4 py-3 text-right">{currency(row.shippingFee)}</td>
-                    <td className="px-4 py-3 text-right">{currency(row.shippingFeeCustomer)}</td>
-                    <td className="px-4 py-3 text-right">{currency(row.shopReceiveAfterShipping)}</td>
-                    <td className="px-4 py-3 text-xs">
+                    <td className="px-2.5 py-2 text-right font-semibold">{currency(row.finalAmount)}</td>
+                    <td className="px-2.5 py-2 text-right">{currency(row.goodsAmount)}</td>
+                    <td className="px-2.5 py-2 text-right">{currency(row.discountAmount)}</td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">{currency(row.paidAmount)}</td>
+                    <td className="px-2.5 py-2 text-right font-semibold">{currency(row.needCollectAmount)}</td>
+                    <td className="px-2.5 py-2 text-right">{currency(row.shippingFee)}</td>
+                    <td className="px-2.5 py-2 text-right">{currency(row.shippingFeeCustomer)}</td>
+                    <td className="px-2.5 py-2 text-right">{currency(row.shopReceiveAfterShipping)}</td>
+                    <td className="px-2.5 py-2 text-xs">
                       {(row.paymentSourcesBreakdown || []).length
                         ? row.paymentSourcesBreakdown.map((p: any) => (
                           <div key={p.id} className="mb-1 text-neutral-800">{p.name}: <b>{currency(p.amount)}</b></div>
@@ -1283,14 +1283,14 @@ export default function LocalDeliveryReconciliationPage() {
                             ))
                           : <span className="text-amber-700">Chưa có dữ liệu nguồn tiền trên dòng thanh toán</span>}
                     </td>
-                    <td className="px-4 py-3 text-right">{currency(row.paidAmount)}</td>
-                    <td className="px-4 py-3 text-right font-semibold">{currency(row.needCollectAmount)}</td>
-                    <td className="max-w-[280px] px-4 py-3 text-neutral-600">
+                    <td className="px-2.5 py-2 text-right">{currency(row.paidAmount)}</td>
+                    <td className="px-2.5 py-2 text-right font-semibold">{currency(row.needCollectAmount)}</td>
+                    <td className="max-w-[280px] px-2.5 py-2 text-neutral-600">
                       <div className="line-clamp-2">{row.address}</div>
                       {row.note ? <div className="mt-1 text-xs text-neutral-400">{row.note}</div> : null}
                       {problem ? <div className="mt-2 text-xs font-semibold text-red-600">Cần kiểm tra</div> : null}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-2.5 py-2 text-right">
                       <div className="flex flex-wrap justify-end gap-2">
                         <button
                           type="button"
@@ -1401,7 +1401,7 @@ export default function LocalDeliveryReconciliationPage() {
                       value={shippingFeeAmount}
                       onChange={(e) => setShippingFeeAmount(e.target.value.replace(/[^\d]/g, ""))}
                       placeholder="Phí ship"
-                      className="mt-2 h-11 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-950"
+                      className="mt-2 h-9 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-950"
                     />
                   </div>
                   <div>
@@ -1409,7 +1409,7 @@ export default function LocalDeliveryReconciliationPage() {
                     <select
                       value={shippingFeePayer}
                       onChange={(e) => setShippingFeePayer(e.target.value as ShippingFeePayer)}
-                      className="mt-2 h-11 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950"
+                      className="mt-2 h-9 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950"
                     >
                       <option value="SHOP">Shop trả · tự tạo phiếu chi</option>
                       <option value="CUSTOMER">Khách trả · không tạo phiếu chi</option>
@@ -1444,7 +1444,7 @@ export default function LocalDeliveryReconciliationPage() {
                           ),
                         )
                       }
-                      className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+                      className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
                     >
                       <option value="">Chọn nguồn tiền</option>
                       {payingPaymentSources.map((source) => (
@@ -1463,7 +1463,7 @@ export default function LocalDeliveryReconciliationPage() {
                         )
                       }
                       placeholder="Số tiền, có thể nhập 0"
-                      className="h-11 rounded-xl border border-neutral-200 px-3 text-sm"
+                      className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
                     />
                     <button
                       onClick={() =>
@@ -1471,7 +1471,7 @@ export default function LocalDeliveryReconciliationPage() {
                           prev.length === 1 ? prev : prev.filter((_, i) => i !== index),
                         )
                       }
-                      className="h-11 rounded-xl border border-red-200 px-3 text-sm text-red-600"
+                      className="h-9 rounded-xl border border-red-200 px-3 text-sm text-red-600"
                     >
                       Xóa
                     </button>
@@ -1479,7 +1479,7 @@ export default function LocalDeliveryReconciliationPage() {
                 ))}
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
                 <button
                   onClick={() =>
                     setPaymentRows((prev) =>
@@ -1513,7 +1513,7 @@ export default function LocalDeliveryReconciliationPage() {
         ) : null}
       </section>
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Danh sách phiếu đối soát đã tạo</h2>
@@ -1685,7 +1685,7 @@ function Filter({
   return (
     <button
       onClick={onClick}
-      className={`rounded-xl px-3 py-2 text-sm font-medium ${
+      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${
         active ? "bg-black text-white" : "border border-neutral-200 bg-white text-neutral-700"
       }`}
     >
@@ -1706,10 +1706,10 @@ function Stat({
   danger?: boolean;
 }) {
   return (
-    <div className="rounded-[24px] border border-neutral-200 bg-white p-5 shadow-sm">
-      <p className="text-sm text-neutral-500">{title}</p>
+    <div className="rounded-xl border border-neutral-200 bg-white p-2.5">
+      <p className="text-xs text-neutral-500">{title}</p>
       <p
-        className={`mt-2 text-2xl font-semibold ${
+        className={`mt-0.5 text-lg font-semibold tabular-nums ${
           danger ? "text-red-600" : ok ? "text-emerald-600" : "text-neutral-950"
         }`}
       >

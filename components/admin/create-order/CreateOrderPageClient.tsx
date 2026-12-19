@@ -52,6 +52,7 @@ import {
 } from "@/lib/current-user";
 
 type SplitPayment = { id: number; amount: string; paymentSourceId: string };
+type OrderServiceLine = { id: number; amount: string; note: string; sourceId: string };
 
 type ShippingMode = "partner" | "pickup";
 type ShippingPayer = "shop" | "customer";
@@ -2144,6 +2145,8 @@ export default function CreateOrderPageClient() {
   const [paymentSourceId, setPaymentSourceId] = useState("");
   const [additionalPayments, setAdditionalPayments] = useState<SplitPayment[]>([]);
   const nextPaymentId = useRef(1);
+  const [orderServices, setOrderServices] = useState<OrderServiceLine[]>([]);
+  const nextServiceId = useRef(1);
   const [shippingMode, setShippingMode] = useState<ShippingMode>("partner");
   const [shippingPayer, setShippingPayer] = useState<ShippingPayer>("shop");
   const [shippingUiMode, setShippingUiMode] =
@@ -2511,6 +2514,7 @@ export default function CreateOrderPageClient() {
         );
         setCustomerPaid("0");
         setAdditionalPayments([]);
+        setOrderServices([]);
 
         setShippingMode("partner");
         setShippingUiMode("carrier");
@@ -3384,6 +3388,7 @@ export default function CreateOrderPageClient() {
     ...additionalPayments,
   ];
   const paid = paymentEntries.reduce((sum, entry) => sum + parseNumber(entry.amount), 0);
+  const orderServiceTotal = orderServices.reduce((sum, entry) => sum + parseNumber(entry.amount), 0);
   const promotionPreview = useMemo(
     () =>
       calculatePromotionDiscount({
@@ -3492,6 +3497,17 @@ export default function CreateOrderPageClient() {
       );
     });
   }, [paymentSources, branchId, branchOptions]);
+
+  const servicePaymentSources = visiblePaymentSources.filter((source) =>
+    source.isActive !== false && !isCodPaymentSource(String(source.id)));
+
+  useEffect(() => {
+    setOrderServices((previous) => previous.map((row) =>
+      row.sourceId && !visiblePaymentSources.some((s) =>
+        String(s.id) === row.sourceId && s.isActive !== false && String(s.type || "").toUpperCase() !== "COD")
+        ? { ...row, sourceId: "" } : row,
+    ));
+  }, [visiblePaymentSources]);
 
   useEffect(() => {
     if (paymentSourceId && !visiblePaymentSources.some(
@@ -4516,6 +4532,7 @@ export default function CreateOrderPageClient() {
     setCustomerPaid("0");
     setPaymentSourceId("");
     setAdditionalPayments([]);
+    setOrderServices([]);
     setShippingMode("partner");
     setShippingPayer("shop");
     setShippingUiMode("carrier");
@@ -5411,7 +5428,18 @@ export default function CreateOrderPageClient() {
       return;
     }
     if (paid > customerMustPay) {
-      setError("Tổng tiền khách đã trả không được vượt quá số tiền phải trả.");
+      setError("Tiền hàng đã thu vượt số tiền phải trả. Hãy nhập phần thu thêm ở Dịch vụ.");
+      return;
+    }
+    const servicePayload = orderServices.map((row) => ({
+      amount: parseNumber(row.amount), note: row.note.trim(), sourceId: row.sourceId,
+    }));
+    if (servicePayload.length > 20 || servicePayload.some((row) =>
+      !Number.isSafeInteger(row.amount) || row.amount <= 0 || row.amount > 999999999999 ||
+      !row.note || row.note.length > 200 ||
+      ((mode !== "draft" || !!row.sourceId) && !servicePaymentSources.some((source) => String(source.id) === row.sourceId))
+    )) {
+      setError(mode === "draft" ? "Mỗi dịch vụ cần số tiền dương và ghi chú; nguồn tiền (nếu chọn) phải hợp lệ." : "Mỗi dịch vụ cần số tiền dương, ghi chú và nguồn tiền thực thu hợp lệ.");
       return;
     }
 
@@ -5482,6 +5510,8 @@ export default function CreateOrderPageClient() {
       }
     }
 
+    let savedServiceOrderId: string | null = null;
+    let serviceOrderSubmitted = false;
     try {
       setSaving(true);
       setError(null);
@@ -5542,7 +5572,7 @@ export default function CreateOrderPageClient() {
           ? `Khuyến mại tự động: ${autoPromotionDiscount}`
           : "",
         `Phí ship: ${fee}`,
-        `Khách đã trả: ${effectivePaidAmount}`,
+        `${finalCreateMode === "draft" ? "Tiền hàng dự kiến thu" : "Khách đã trả"}: ${effectivePaidAmount}`,
         `Còn phải trả: ${remaining}`,
         `Kiểu vận chuyển UI: ${shippingUiMode}`,
         `Cách giao: ${shippingMode}`,
@@ -5573,6 +5603,7 @@ export default function CreateOrderPageClient() {
       const orderCreateModeForPayload: CreateOrderMode =
         shouldCreateCarrierShipmentManually ? "approve" : finalCreateMode;
 
+      const saveDraftFinancial = orderCreateModeForPayload === "draft";
       const payload = {
         ...(customerId ? ({ customerId } as any) : {}),
         salesChannel: (isPickupOrder ? "POS" : salesChannel) as any,
@@ -5605,13 +5636,16 @@ export default function CreateOrderPageClient() {
           qty: Number(line.qty),
         })),
 
-        ...(effectivePaymentSourceId
+        ...(!saveDraftFinancial && effectivePaymentSourceId
           ? { paymentSourceId: effectivePaymentSourceId }
           : {}),
-        paidAmount: effectivePaidAmount,
-        // Backend phải ghi từng khoản trong cùng transaction với tạo đơn.
-        // Không được gán toàn bộ tổng tiền vào paymentSourceId đầu tiên.
-        payments: paidPayments,
+        paidAmount: saveDraftFinancial ? 0 : effectivePaidAmount,
+        // For drafts, never send the amounts as actual paid fields. Even an
+        // older backend cannot accidentally post these amounts to the ledger.
+        payments: saveDraftFinancial ? [] : paidPayments,
+        ...(saveDraftFinancial
+          ? { draftFinancials: { payments: paidPayments, services: servicePayload } }
+          : servicePayload.length ? { orderServices: servicePayload } : {}),
         paymentNote: note,
         discountAmount: manualDiscount + lineDiscountTotal,
         shippingFee: isPickupOrder ? 0 : Number(fee || 0),
@@ -5762,7 +5796,48 @@ export default function CreateOrderPageClient() {
         },
       } as CreateOrderPayload & Record<string, any>;
 
-      const created = await createOrder(payload);
+      // The legacy create-order-api serializer can discard fields it does not
+      // recognize. For additional receipts submit the full validated order
+      // payload, keeping the normal channel and phone normalization.
+      const created = (saveDraftFinancial || servicePayload.length > 0) ? await (async () => {
+        const token = getTokenFromStorage();
+        if (!token) throw new Error("Phiên đăng nhập đã hết hạn.");
+        const channel = String(payload.salesChannel);
+        serviceOrderSubmitted = true;
+        const response = await fetch(`${getApiBaseUrl()}/orders`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          body: JSON.stringify({
+            ...payload,
+            salesChannel: channel === "FACEBOOK" ? "FACEBOOK_MANUAL" : channel === "ADMIN" ? "SHOWROOM" : channel,
+            customerPhone: String(payload.customerPhone || "").replace(/\D/g, ""),
+            shippingSnapshot: {
+              ...payload.shippingSnapshot,
+              customerShippingFee: Number(payload.shippingFee || 0),
+            },
+          }),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          // A 4xx from the backend is a definite validation rejection.
+          if (response.status >= 400 && response.status < 500) serviceOrderSubmitted = false;
+          throw new Error(Array.isArray(data?.message) ? data.message.join(", ") : data?.message || `Tạo đơn thất bại (HTTP ${response.status}).`);
+        }
+        if (!data?.id) throw new Error("API không trả mã đơn.");
+        savedServiceOrderId = String(data.id);
+        const financeAck = saveDraftFinancial
+          ? data.draftFinancialSaved === true && data.orderServiceDraftCount === servicePayload.length && data.orderServiceReceiptCount === 0
+          : data.orderServiceReceiptCount === servicePayload.length;
+        if (!financeAck) {
+          window.alert("Đơn đã lưu nhưng API chưa xác nhận thông tin thanh toán/dịch vụ. Kiểm tra đơn hoặc cập nhật backend; không tạo lại đơn.");
+          // Do not continue to create a second order or shipment on a mismatch.
+          router.push(`/orders/${encodeURIComponent(savedServiceOrderId)}`);
+          return null;
+        }
+        return { id: String(data.id), orderCode: String(data.orderCode || "") };
+      })() : await createOrder(payload);
+      if (!created) return;
 
       let carrierTrackingCode = "";
 
@@ -6089,7 +6164,14 @@ export default function CreateOrderPageClient() {
       );
       return;
     } catch (err: any) {
-      setError(err?.message || "Tạo đơn thất bại.");
+      if (savedServiceOrderId) {
+        window.alert("Đơn đã lưu. Bước tiếp theo bị lỗi: " + (err?.message || "Kiểm tra vận đơn.") + " Không tạo lại đơn.");
+        router.push(`/orders/${encodeURIComponent(savedServiceOrderId)}`);
+        return;
+      }
+      setError(serviceOrderSubmitted
+        ? "Chưa xác nhận được kết quả lưu đơn dịch vụ. Kiểm tra danh sách đơn/sổ quỹ trước khi thử lại."
+        : err?.message || "Tạo đơn thất bại.");
       setSaving(false);
     }
   };
@@ -7914,7 +7996,7 @@ export default function CreateOrderPageClient() {
                   <div className="border-t border-dashed border-neutral-200 pt-3" />
 
                   <div className="flex items-center justify-between text-base font-semibold">
-                    <span>Khách phải trả</span>
+                    <span>Tiền hàng + phí ship</span>
                     <span>{currency(customerMustPay)}</span>
                   </div>
 
@@ -7964,15 +8046,63 @@ export default function CreateOrderPageClient() {
                       </div>
                     ))}
                     <div className="flex justify-between text-sm">
-                      <span className="text-neutral-500">Tổng đã thu</span>
+                      <span className="text-neutral-500">Đã thu tiền hàng</span>
                       <span className="font-semibold">{currency(paid)}</span>
                     </div>
-                    {paid > customerMustPay && <p className="text-xs text-red-600">Tổng đã thu vượt số tiền phải trả.</p>}
+                    {paid > customerMustPay && <p className="text-xs text-red-600">Tiền hàng đã thu vượt số tiền phải trả. Nhập khoản thu thêm ở Dịch vụ.</p>}
                     <p className="text-xs text-neutral-500">COD chưa đối soát không tính là tiền khách đã trả.</p>
                   </div>
 
+                  <div className="space-y-2 border-t border-neutral-200 pt-3 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium">Dịch vụ</span>
+                      <button type="button" disabled={orderServices.length >= 20}
+                        className="rounded-lg border border-neutral-300 px-3 py-1.5 font-medium hover:bg-neutral-50 disabled:opacity-40"
+                        onClick={() => setOrderServices((previous) => [...previous, {
+                          id: nextServiceId.current++, amount: "", note: "",
+                          sourceId: servicePaymentSources.some((s) => String(s.id) === paymentSourceId) ? paymentSourceId : "",
+                        }])}>+ Thêm dịch vụ</button>
+                    </div>
+                    {orderServices.map((row, index) => (
+                      <div key={row.id} className="space-y-2 rounded-xl border border-neutral-200 p-2">
+                        <div className="flex items-center gap-2">
+                          <input aria-label={`Tiền dịch vụ ${index + 1}`} inputMode="numeric" placeholder="Số tiền"
+                            value={row.amount ? formatVndInput(row.amount) : ""}
+                            onChange={(e) => setOrderServices((previous) => previous.map((item) =>
+                              item.id === row.id ? { ...item, amount: String(parseNumber(e.target.value)) } : item))}
+                            className="min-w-0 flex-1 rounded-xl border border-neutral-300 px-3 py-2 text-right"/>
+                          <button type="button" aria-label={`Xóa dịch vụ ${index + 1}`}
+                            className="rounded-lg px-2 py-2 text-red-600 hover:bg-red-50"
+                            onClick={() => setOrderServices((previous) => previous.filter((item) => item.id !== row.id))}>Xóa</button>
+                        </div>
+                        <input aria-label={`Ghi chú dịch vụ ${index + 1}`} maxLength={200}
+                          placeholder="Ghi chú khoản thu thêm" value={row.note}
+                          onChange={(e) => setOrderServices((previous) => previous.map((item) =>
+                            item.id === row.id ? { ...item, note: e.target.value } : item))}
+                          className="w-full rounded-xl border border-neutral-300 px-3 py-2"/>
+                        <select aria-label={`Nguồn tiền dịch vụ ${index + 1}`} value={row.sourceId}
+                          onChange={(e) => setOrderServices((previous) => previous.map((item) =>
+                            item.id === row.id ? { ...item, sourceId: e.target.value } : item))}
+                          className="w-full rounded-xl border border-neutral-200 bg-white px-2 py-2">
+                          <option value="">Chọn nguồn tiền (có thể để trống khi lưu nháp)</option>
+                          {servicePaymentSources.map((source) => (
+                            <option key={source.id} value={source.id}>{source.name || source.label || source.code}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                    {orderServices.length > 0 && <>
+                      <div className="flex justify-between"><span>Dịch vụ</span><strong>{currency(orderServiceTotal)}</strong></div>
+                      <p className="text-xs text-neutral-500">Nháp chỉ lưu thông tin dự kiến, có thể chọn nguồn sau. Dịch vụ được cộng vào tổng đơn; chỉ ghi thu khi tạo/duyệt đơn chính thức, không cộng vào COD.</p>
+                    </>}
+                  </div>
+
                   <div className="flex items-center justify-between text-base font-semibold">
-                    <span>Còn phải trả</span>
+                    <span>Tổng đơn hàng</span>
+                    <span>{currency(customerMustPay + orderServiceTotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-sm">
+                    <span>Còn phải trả tiền hàng + ship</span>
                     <span>{currency(remaining)}</span>
                   </div>
                 </div>

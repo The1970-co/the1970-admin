@@ -12,6 +12,7 @@ const ISSUE_LABELS: Record<string, string> = {
   MATCHED_BY_PARTIAL_DELIVERY: "Khớp qua giao 1 phần",
   PARTIAL_RETURN_NOT_RECEIVED: "Chưa nhập kho hoàn",
   COD_MISMATCH: "Lệch COD",
+  UNKNOWN_ORIGINAL_COD: "Chưa xác định COD gốc",
   FEE_MISMATCH: "Lệch phí",
 };
 
@@ -66,6 +67,9 @@ type HistoryRow = {
   ghnStatus?: string | null;
   codAmount?: number | null;
   systemCodAmount?: number | null;
+  shipmentCodAmount?: number | null;
+  codReferenceSource?: string;
+  legacyCodReference?: boolean;
   orderTotal?: number | null;
   orderPaymentStatus?: string | null;
   recordedPrepayment?: number | null;
@@ -141,7 +145,7 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
     const eligible = data.rows.filter((row) => !isConfirmedRow(row) && !isPaidRow(row));
     const unresolved = eligible.filter((row) => {
       const issues = normalizeIssues(row.issues);
-      return (issues.includes("MISSING_PARTNER_COD") && Number(row.systemCodAmount ?? -1) !== 0) || issues.includes("NOT_FOUND_INTERNAL_ORDER");
+      return (issues.includes("MISSING_PARTNER_COD") && !(row.systemCodAmount === 0 && row.shipmentCodAmount === 0)) || issues.includes("NOT_FOUND_INTERNAL_ORDER");
     });
     if (!eligible.length) {
       setMessage("Tất cả dòng trong phiên đã được xác nhận hoặc thanh toán.");
@@ -233,6 +237,10 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
               totalReconcileAmount: savedRow.totalReconcileAmount,
               reconciliationStatus: savedRow.reconciliationStatus,
               issues: savedRow.issueTypes,
+              systemCodAmount: savedRow.systemCodAmount,
+              shipmentCodAmount: savedRow.shipmentCodAmount,
+              codReferenceSource: savedRow.codReferenceSource,
+              legacyCodReference: savedRow.legacyCodReference,
             } : row;
           }),
         }) : current);
@@ -286,22 +294,21 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
 
   const batch = data?.batch;
   const rows = Array.isArray(data?.rows) ? data.rows : [];
-  const isManualBatch = String(batch?.sourceType || "").toUpperCase().includes("MANUAL");
-  const isMissingCod = (row: HistoryRow) => normalizeIssues(row.issues).includes("MISSING_PARTNER_COD") && Number(row.systemCodAmount ?? -1) !== 0;
-  const getCodInputValue = (row: HistoryRow) => codEdits[row.id] ?? (isMissingCod(row) ? (isManualBatch ? "0" : "") : String(row.codAmount ?? 0));
+  const isMissingCod = (row: HistoryRow) => normalizeIssues(row.issues).includes("MISSING_PARTNER_COD") && !(row.systemCodAmount === 0 && row.shipmentCodAmount === 0);
+  const getCodInputValue = (row: HistoryRow) => codEdits[row.id] ?? (isMissingCod(row) ? "" : String(row.codAmount ?? 0));
   const pendingCodRows = rows.filter((row) => {
     if (isConfirmedRow(row) || isPaidRow(row)) return false;
     const candidate = codEdits[row.id];
     if (candidate !== undefined) {
       const formatted = candidate.trim().replace(/[.,\s]/g, "");
-      if (!isMissingCod(row) && /^\d+$/.test(formatted) && Number(formatted) === Number(row.codAmount ?? 0)) return false;
+      if (!row.legacyCodReference && !isMissingCod(row) && /^\d+$/.test(formatted) && Number(formatted) === Number(row.codAmount ?? 0)) return false;
       return true;
     }
-    return isManualBatch && isMissingCod(row) && Number(row.systemCodAmount ?? -1) !== 0;
+    return false;
   });
 
   const visibleBusinessIssues = (row: HistoryRow) => getBusinessIssues(row).filter(
-    (issue) => !(issue === "MISSING_PARTNER_COD" && Number(row.systemCodAmount ?? -1) === 0),
+    (issue) => !(issue === "MISSING_PARTNER_COD" && (row.systemCodAmount === 0 && row.shipmentCodAmount === 0)),
   );
 
   const issueOptions = useMemo(() => {
@@ -352,6 +359,8 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
       if (issueFilter !== "ALL") {
         if (issueFilter === "MATCHED") {
           if (businessIssues.length) return false;
+        } else if (issueFilter === "COD_CHANGED") {
+          if (!hasCodChange(row)) return false;
         } else if (!businessIssues.includes(issueFilter)) {
           return false;
         }
@@ -394,7 +403,7 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
   }, [rows]);
 
   return (
-    <div className="space-y-5 bg-[#f7f7f8] p-5">
+    <div className="space-y-3">
       {confirmDialog ? (
         <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/45 p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirmDialog(null); }}>
           <div role="dialog" aria-modal="true" aria-label={confirmDialog.title} className="w-full max-w-md rounded-3xl border border-neutral-200 bg-white p-6 shadow-2xl">
@@ -454,13 +463,13 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
       </div>
 
       {message ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-sm font-semibold text-amber-800">
           {message}
         </div>
       ) : null}
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
-        <div className="grid gap-4 md:grid-cols-4 xl:grid-cols-8">
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
           <Stat title="Tổng dòng" value={formatNumber(summary.totalRows)} />
           <Stat title="Đã thanh toán" value={formatNumber(summary.paidRows)} ok />
           <Stat title="Đã xác nhận" value={formatNumber(summary.confirmedRows)} />
@@ -471,7 +480,7 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
           <Stat title="Nguồn" value={batch?.sourceType === "MANUAL_INPUT" ? "Nhập tay" : "Excel GHN"} />
         </div>
 
-        <div className="mt-4 grid gap-4 rounded-2xl border border-neutral-100 bg-neutral-50 p-4 md:grid-cols-3">
+        <div className="mt-2 grid gap-2 rounded-lg border border-neutral-100 bg-neutral-50 p-2 md:grid-cols-3">
           <Info label="Mã phiên" value={batch?.id} mono />
           <Info label="Tên file / ghi chú" value={batch?.fileName || batch?.note || "Đối soát nhập tay"} />
           <Info label="Trạng thái phiên" value={statusLabel(batch?.status)} />
@@ -481,7 +490,7 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
         </div>
 
         {Array.isArray(batch?.issueSummary) && batch.issueSummary.filter((item) => item.code !== "MISSING_PARTNER_COD" || rows.some((row) => visibleBusinessIssues(row).includes("MISSING_PARTNER_COD"))).length ? (
-          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-2.5 py-2">
             <div className="text-sm font-extrabold text-amber-900">Lý do cần kiểm tra trong phiên</div>
             <div className="mt-2 flex flex-wrap gap-2">
               {batch.issueSummary.filter((item) => item.code !== "MISSING_PARTNER_COD" || rows.some((row) => visibleBusinessIssues(row).includes("MISSING_PARTNER_COD"))).map((item) => (
@@ -497,7 +506,7 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
         ) : null}
       </section>
 
-      <section className="rounded-[28px] border border-neutral-200 bg-white p-5 shadow-sm">
+      <section className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-neutral-950">Danh sách đơn trong phiên</h2>
@@ -512,14 +521,15 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Tìm mã đơn, mã GHN, mã KH/file..."
-              className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500"
+              className="h-9 rounded-lg border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500"
             />
             <select
               value={issueFilter}
               onChange={(e) => setIssueFilter(e.target.value)}
-              className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500"
+              className="h-9 rounded-lg border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500"
             >
               <option value="ALL">Tất cả kết quả</option>
+              <option value="COD_CHANGED">COD đã sửa ({rows.filter(hasCodChange).length})</option>
               {issueOptions.map((option) => (
                 <option key={option.code} value={option.code}>
                   {option.label} ({option.count})
@@ -529,7 +539,7 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500"
+              className="h-9 rounded-lg border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500"
             >
               <option value="ALL">Tất cả trạng thái ĐS</option>
               <option value="PAID">Đã thanh toán</option>
@@ -541,55 +551,65 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
         </div>
 
         <div className="mt-4 overflow-auto rounded-2xl border border-neutral-200">
-          <table className="w-full min-w-[2250px] text-sm">
+          <table className="w-full min-w-[1950px] text-xs">
             <thead className="bg-neutral-50 text-left text-xs uppercase tracking-wide text-neutral-500">
               <tr>
-                <th className="px-4 py-3">Đơn nội bộ</th>
-                <th className="px-4 py-3">Mã HVC</th>
-                <th className="px-4 py-3">Trạng thái GHN</th>
-                <th className="px-4 py-3 text-right">Tổng đơn</th>
-                <th className="px-4 py-3 text-right">Đã ghi nhận</th>
-                <th className="px-4 py-3 text-right">Chưa trả trước</th>
-                <th className="px-4 py-3 text-right">COD hệ thống</th>
-                <th className="px-4 py-3 text-right">COD đối tác HVC</th>
-                <th className="px-4 py-3 text-right">Phí</th>
-                <th className="px-4 py-3 text-right">Ship khách trả</th>
-                <th className="px-4 py-3 text-right">Ship HVC</th>
-                <th className="px-4 py-3 text-right">Thực nhận HVC</th>
-                <th className="px-4 py-3">Đối soát</th>
-                <th className="px-4 py-3">Vấn đề</th>
-                <th className="px-4 py-3">Thời gian</th>
-                <th className="px-4 py-3 text-right">Thao tác</th>
+                <th className="px-2.5 py-2">Đơn nội bộ</th>
+                <th className="px-2.5 py-2">Mã HVC</th>
+                <th className="px-2.5 py-2">Trạng thái GHN</th>
+                <th className="px-2.5 py-2 text-right">Tổng đơn</th>
+                <th className="px-2.5 py-2 text-right">Đã ghi nhận</th>
+                <th className="px-2.5 py-2 text-right">Chưa trả trước</th>
+                <th className="px-2.5 py-2 text-right" title="COD gốc, tại thời điểm gửi vận đơn">COD hệ thống (gốc)</th>
+                <th className="px-2.5 py-2 text-right">COD đã sửa</th>
+                <th className="px-2.5 py-2 text-right">COD GHN thực tế</th>
+                <th className="px-2.5 py-2 text-right" title="COD GHN trừ COD gốc">Tiền lệch</th>
+                <th className="px-2.5 py-2 text-right">Phí</th>
+                <th className="px-2.5 py-2 text-right">Ship khách trả</th>
+                <th className="px-2.5 py-2 text-right">Ship HVC</th>
+                <th className="px-2.5 py-2 text-right">Thực nhận HVC</th>
+                <th className="px-2.5 py-2">Đối soát</th>
+                <th className="px-2.5 py-2">Vấn đề</th>
+                <th className="px-2.5 py-2">Thời gian</th>
+                <th className="px-2.5 py-2 text-right">Thao tác</th>
               </tr>
             </thead>
 
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={16} className="px-4 py-10 text-center text-neutral-500">
+                  <td colSpan={18} className="px-4 py-10 text-center text-neutral-500">
                     Đang tải chi tiết phiên đối soát...
                   </td>
                 </tr>
               ) : filteredRows.length ? (
                 filteredRows.map((row) => (
                   <tr key={row.id} className="border-t align-top hover:bg-neutral-50/70">
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       <div className="font-semibold text-neutral-950">{row.orderCode || "Chưa có"}</div>
                       {row.customerOrderCode ? (
                         <div className="mt-1 text-xs text-neutral-400">KH/file: {row.customerOrderCode}</div>
                       ) : null}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-purple-700">
+                    <td className="px-2.5 py-2 font-semibold text-purple-700">
                       {row.ghnCode || "—"}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-2.5 py-2">
                       {formatGhnStatus(row.ghnStatus)}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold">{row.orderTotal == null ? "—" : money(row.orderTotal)}</td>
-                    <td className="px-4 py-3 text-right text-emerald-700">{row.recordedPrepayment == null ? "—" : money(row.recordedPrepayment)}</td>
-                    <td className="px-4 py-3 text-right">{row.outstandingAmount == null ? "—" : money(row.outstandingAmount)}</td>
-                    <td className="px-4 py-3 text-right">{row.systemCodAmount == null ? "—" : money(row.systemCodAmount)}</td>
-                    <td className="px-4 py-3 text-right font-semibold">
+                    <td className="px-2.5 py-2 text-right font-semibold">{row.orderTotal == null ? "—" : money(row.orderTotal)}</td>
+                    <td className="px-2.5 py-2 text-right text-emerald-700">{row.recordedPrepayment == null ? "—" : money(row.recordedPrepayment)}</td>
+                    <td className="px-2.5 py-2 text-right">{row.outstandingAmount == null ? "—" : money(row.outstandingAmount)}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap text-right tabular-nums">
+                        <div className="font-semibold">{row.systemCodAmount == null ? "—" : money(row.systemCodAmount)}</div>
+                        {row.codReferenceSource === "ORDER_ESTIMATE" && <div className="text-[10px] text-amber-700">Ước tính</div>}
+                        {row.codReferenceSource === "PARTIAL_RECORD" && <div className="text-[10px] text-neutral-500">Theo phiếu giao 1 phần</div>}
+                        {row.legacyCodReference && <div className="text-[10px] text-neutral-500" title="Phiên cũ chưa lưu snapshot đối soát; tham chiếu từ dữ liệu hiện có">Phiên cũ</div>}
+                    </td>
+                    <td className="px-2.5 py-2 whitespace-nowrap text-right tabular-nums">
+                      {hasCodChange(row) ? <span className="font-semibold text-amber-700">{money(row.shipmentCodAmount)}</span> : row.systemCodAmount == null && row.shipmentCodAmount != null ? money(row.shipmentCodAmount) : "—"}
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-semibold">
                       {!isConfirmedRow(row) && !isPaidRow(row) ? (
                         <input
                           aria-label={`COD đối tác HVC cho ${row.orderCode || row.ghnCode || row.id}`}
@@ -598,30 +618,33 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
                           disabled={savingAllCod || confirmingBatch}
                           onChange={(e) => setCodEdits((prev) => ({ ...prev, [row.id]: e.target.value }))}
                           className={`h-9 w-32 rounded-lg border px-2 text-right text-sm disabled:opacity-50 ${pendingCodRows.some((item) => item.id === row.id) ? "border-amber-400 bg-amber-50" : "border-neutral-300 bg-white"}`}
-                          placeholder={isManualBatch ? "0" : "Chưa nhập"}
+                          placeholder="Nhập số thực tế"
                         />
                       ) : (
                         <span>{money(row.codAmount)}</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right">{money(row.serviceFee)}</td>
-                    <td className="px-4 py-3 text-right">{row.customerShippingFee == null ? "—" : money(row.customerShippingFee)}</td>
-                    <td className="px-4 py-3 text-right">{row.systemShippingFee == null ? "—" : money(row.systemShippingFee)}</td>
-                    <td className="px-4 py-3 text-right font-semibold">{money(row.totalReconcileAmount)}</td>
-                    <td className="px-4 py-3">
+                    <td className={`px-2.5 py-2 whitespace-nowrap text-right font-semibold tabular-nums ${row.systemCodAmount != null && Number(row.codAmount) !== Number(row.systemCodAmount) ? "text-rose-600" : "text-neutral-700"}`}>
+                      {isMissingCod(row) || row.systemCodAmount == null || row.codAmount == null ? "—" : money(Number(row.codAmount) - Number(row.systemCodAmount))}
+                    </td>
+                    <td className="px-2.5 py-2 text-right">{money(row.serviceFee)}</td>
+                    <td className="px-2.5 py-2 text-right">{row.customerShippingFee == null ? "—" : money(row.customerShippingFee)}</td>
+                    <td className="px-2.5 py-2 text-right">{row.systemShippingFee == null ? "—" : money(row.systemShippingFee)}</td>
+                    <td className="px-2.5 py-2 text-right font-semibold">{money(row.totalReconcileAmount)}</td>
+                    <td className="px-2.5 py-2">
                       <StatusPill status={row.actionStatus || row.reconciliationStatus} />
                     </td>
-                    <td className="max-w-[300px] px-4 py-3">
+                    <td className="max-w-[300px] px-2.5 py-2">
                       {visibleBusinessIssues(row).length ? formatHistoryIssues(visibleBusinessIssues(row)) : (
-                        <span className="text-xs text-emerald-700">{Number(row.systemCodAmount ?? -1) === 0 ? "COD 0đ · không cần thu hộ" : "Khớp"}</span>
+                        <span className="text-xs text-emerald-700">{(row.systemCodAmount === 0 && row.shipmentCodAmount === 0) ? "COD 0đ · không cần thu hộ" : "Khớp"}</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-xs text-neutral-500">
+                    <td className="px-2.5 py-2 text-xs text-neutral-500">
                       <div>Lưu: {formatDateTime(row.savedAt)}</div>
                       {row.confirmedAt ? <div>Xác nhận: {formatDateTime(row.confirmedAt)}</div> : null}
                       {row.paidAt ? <div>TT: {formatDateTime(row.paidAt)}</div> : null}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-2.5 py-2 text-right">
                       <div className="flex items-center justify-end gap-2">
                       {row.orderId ? (
                         <Link
@@ -646,7 +669,7 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
                 ))
               ) : (
                 <tr>
-                  <td colSpan={16} className="px-4 py-10 text-center text-neutral-500">
+                  <td colSpan={18} className="px-4 py-10 text-center text-neutral-500">
                     Không có dòng nào phù hợp bộ lọc.
                   </td>
                 </tr>
@@ -657,6 +680,10 @@ export default function GhnCodReconciliationHistoryDetailPageClient({
       </section>
     </div>
   );
+}
+
+function hasCodChange(row: HistoryRow) {
+  return row.systemCodAmount != null && row.shipmentCodAmount != null && Number(row.systemCodAmount) !== Number(row.shipmentCodAmount);
 }
 
 function Stat({
@@ -671,9 +698,9 @@ function Stat({
   danger?: boolean;
 }) {
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+    <div className="rounded-lg border border-neutral-200 bg-white p-2.5">
       <div className="text-xs font-semibold uppercase tracking-wide text-neutral-400">{title}</div>
-      <div className={`mt-2 text-xl font-extrabold ${danger ? "text-red-600" : ok ? "text-emerald-600" : "text-neutral-950"}`}>
+      <div className={`mt-0.5 text-lg font-semibold tabular-nums ${danger ? "text-red-600" : ok ? "text-emerald-600" : "text-neutral-950"}`}>
         {value}
       </div>
     </div>

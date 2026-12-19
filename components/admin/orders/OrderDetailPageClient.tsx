@@ -125,6 +125,12 @@ type CustomerItem = {
   phone?: string | null;
 };
 
+type OrderServiceEntry = {
+  id: string; index?: number; amount: number; note?: string; sourceId?: string;
+  sourceName?: string | null; status: "DRAFT" | "CONFIRMED"; confirmedAt?: string | null;
+};
+type DraftServiceSource = { id: string; name: string };
+
 type OrderDetail = {
   id: string;
   orderCode: string;
@@ -140,6 +146,13 @@ type OrderDetail = {
   paymentStatus?: string | null;
   fulfillmentStatus?: string | null;
   finalAmount?: number;
+  orderTotalWithServices?: number;
+  serviceTotal?: number;
+  confirmedServiceTotal?: number;
+  orderServices?: OrderServiceEntry[];
+  hasDraftFinancials?: boolean;
+  draftFinancials?: { payments?: Array<{ amount: number; paymentSourceId: string }>; services?: Array<{ amount: number; note: string; sourceId: string }> } | null;
+  draftServiceSources?: DraftServiceSource[];
   shopActualReceived?: number;
   effectiveCustomerCollection?: number;
   totalAmount?: number;
@@ -1575,6 +1588,74 @@ function upsertStructuredNotePart(
   return nextParts.join(" | ");
 }
 
+function getOrderServices(order?: OrderDetail | null): OrderServiceEntry[] {
+  if (Array.isArray(order?.orderServices)) return order.orderServices;
+  // Compatible with V2 for draft rows already saved before the V3 deploy.
+  return (order?.draftFinancials?.services || []).map((line, index) => ({
+    id: `draft-${index}`, index, amount: Number(line.amount || 0), note: line.note,
+    sourceId: line.sourceId, status: "DRAFT",
+  }));
+}
+
+function OrderServicesPanel({ order, canEdit, canApprove, saving, onSaveSources, onApprove }:
+  { order: OrderDetail; canEdit: boolean; canApprove: boolean; saving: boolean;
+    onSaveSources: (ids: string[]) => Promise<void>; onApprove: () => Promise<void> }) {
+  const lines = getOrderServices(order);
+  const pending = lines.filter(line => line.status === "DRAFT");
+  const options = order.draftServiceSources || [];
+  const stored = pending.map(line => line.sourceId || "");
+  const sourceKey = JSON.stringify(stored);
+  const [selectedSources, setSelectedSources] = useState<string[]>(stored);
+  useEffect(() => { setSelectedSources(JSON.parse(sourceKey)); }, [order.id, sourceKey]);
+  const dirty = JSON.stringify(selectedSources) !== sourceKey;
+  const missing = pending.some((line, i) => !selectedSources[i] ||
+    (Array.isArray(order.draftServiceSources) && !options.some(source => source.id === selectedSources[i])));
+  const total = lines.reduce((sum, line) => sum + Number(line.amount || 0), 0);
+  const plannedGoodsPaid = (order.draftFinancials?.payments || []).reduce((sum, line) => sum + Number(line.amount || 0), 0);
+  const isDraft = order.status === "NEW" && Boolean(order.hasDraftFinancials || order.draftFinancials);
+  if (!lines.length && !isDraft) return null;
+  return (
+    <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-3 space-y-2">
+      {lines.length > 0 ? <>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[12px] font-semibold text-neutral-900">Dịch vụ</p>
+          <p className="text-[12px] font-semibold">{currency(total)}</p>
+        </div>
+        {lines.map((line, index) => {
+          const draftIndex = pending.findIndex(row => row.id === line.id);
+          return <div key={line.id || index} className="rounded-xl bg-white px-3 py-2 text-[12px]">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0"><p className="font-medium break-words">{line.note || "Dịch vụ"}</p>
+                <p className={line.status === "CONFIRMED" ? "text-[10px] text-emerald-700" : "text-[10px] text-amber-700"}>{line.status === "CONFIRMED" ? "Đã ghi thu" : "Dự kiến · Chưa ghi sổ"}{line.sourceName ? ` · ${line.sourceName}` : ""}</p>
+              </div>
+              <b className="shrink-0">{currency(line.amount)}</b>
+            </div>
+            {isDraft && draftIndex >= 0 && canEdit ? (
+              <select aria-label={`Nguồn tiền dịch vụ ${index + 1}`} disabled={saving}
+                className="mt-2 w-full rounded-lg border border-neutral-200 bg-white px-2 py-1.5"
+                value={selectedSources[draftIndex] || ""}
+                onChange={e => setSelectedSources(prev => pending.map((_, i) => i === draftIndex ? e.target.value : (prev[i] || "")))}>
+                <option value="">Chọn nguồn tiền</option>
+                {selectedSources[draftIndex] && !options.some(source => source.id === selectedSources[draftIndex]) ?
+                  <option value={selectedSources[draftIndex]} disabled>{line.sourceName || "Nguồn cũ không còn trong danh sách"}</option> : null}
+                {options.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
+              </select>
+            ) : null}
+          </div>;
+        })}
+      </> : null}
+      {isDraft ? <div className="space-y-2">
+        {plannedGoodsPaid > 0 ? <div className="flex justify-between text-xs"><span>Tiền hàng dự kiến thu (chưa ghi sổ)</span><b>{currency(plannedGoodsPaid)}</b></div> : null}
+        {missing ? <p className="text-[11px] text-amber-700">Chọn nguồn tiền cho từng dịch vụ trước khi duyệt.</p> : null}
+        <div className="flex justify-end gap-2 flex-wrap">
+          {canEdit && dirty ? <button type="button" disabled={saving} className="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium disabled:opacity-50" onClick={() => void onSaveSources(selectedSources)}>Lưu nguồn tiền</button> : null}
+          {canApprove ? <button type="button" disabled={saving || dirty || missing} className="rounded-lg bg-neutral-900 text-white px-3 py-2 text-xs font-medium disabled:opacity-50" onClick={() => void onApprove()}>Duyệt đơn</button> : null}
+        </div>
+      </div> : null}
+    </div>
+  );
+}
+
 type MobileOrderDetailViewProps = {
   viewOrder: OrderDetail;
   meta: ReturnType<typeof parseStructuredNote>;
@@ -1588,6 +1669,7 @@ type MobileOrderDetailViewProps = {
   paymentsTotal: number;
   paymentLines: PaymentItem[];
   webQrConfirmation?: ReactNode;
+  servicePanel?: ReactNode;
   partialDelivery: boolean;
   saving: boolean;
   canEdit: boolean;
@@ -1653,6 +1735,7 @@ function MobileOrderDetailView({
   paymentsTotal,
   paymentLines,
   webQrConfirmation,
+  servicePanel,
   partialDelivery,
   saving,
   canEdit,
@@ -1866,7 +1949,7 @@ function MobileOrderDetailView({
         <MobileOrderCard title="Thanh toán">
           {webQrConfirmation}
           <MobileInfoLine
-            label="Tổng cần thu"
+            label="Tổng đơn hàng"
             value={currency(shownFinalAmount)}
           />
           <MobileInfoLine
@@ -1885,6 +1968,7 @@ function MobileOrderDetailView({
             value={`Tổng ${currency(paymentsTotal)}`}
           />
 
+          {servicePanel}
           {paymentLines.length ? (
             <div className="mt-3 space-y-2">
               {paymentLines.map((payment, index) => (
@@ -2141,6 +2225,7 @@ export default function OrderDetailPageClient({
   const router = useRouter();
   const currentUser = getCurrentUserFromStorage();
   const canEditOrderPermission = hasOrderPermission(currentUser, "orders.edit");
+  const canApproveOrderPermission = hasOrderPermission(currentUser, "orders.approve");
   const canCancelOrderPermission = hasOrderPermission(currentUser, "orders.cancel");
   const canPackShipOrderPermission = hasOrderPermission(currentUser, "orders.pack_ship");
   const canManualDeliverPermission = hasOrderPermission(currentUser, "orders.manual_deliver") &&
@@ -3171,8 +3256,14 @@ export default function OrderDetailPageClient({
   // Một số đơn cũ/backend đang trả finalAmount thiếu shippingFee,
   // nên màn chi tiết không được lấy thẳng viewOrder.finalAmount để hiển thị.
   const shownFinalAmount = computedFinalAmount;
+  const orderServiceLines = getOrderServices(viewOrder);
+  const serviceTotal = orderServiceLines.reduce((sum, line) => sum + Number(line.amount || 0), 0);
+  const confirmedServiceTotal = orderServiceLines.filter(line => line.status === "CONFIRMED").reduce((sum, line) => sum + Number(line.amount || 0), 0);
+  const pendingServiceTotal = Math.max(0, serviceTotal - confirmedServiceTotal);
+  const shownGrandTotal = shownFinalAmount + serviceTotal;
+  const hasDraftFinancials = viewOrder?.status === "NEW" && Boolean(viewOrder?.hasDraftFinancials || viewOrder?.draftFinancials);
 
-  const customerPaid = paymentLines.length
+  const customerPaid = hasDraftFinancials ? 0 : paymentLines.length
     ? paymentsTotal
     : isPOSOrder || isPaidOrder
       ? shownFinalAmount
@@ -3195,6 +3286,42 @@ export default function OrderDetailPageClient({
     ? Math.max(0, Number(settlement.remainingDuePreview))
     : amountDue;
   const settlementHasRefundWarning = Boolean(settlement?.confirmedRefundVouchers?.length);
+  const displayPaidTotal = customerPaid + confirmedServiceTotal;
+  const displayAmountDue = amountDue + pendingServiceTotal;
+  const displaySettlementDue = settlementAmountDue + pendingServiceTotal;
+
+  const saveDraftServiceSources = async (ids: string[]) => {
+    if (!order || !canEditOrderPermission || saving) return;
+    try {
+      setSaving(true); setMessage("");
+      const res = await apiFetch(`/orders/${order.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftServiceSources: ids }) });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json) throw new Error(json?.message || "Không lưu được nguồn tiền.");
+      setOrder(json); setDraftOrder(json);
+      setMessage("Đã lưu nguồn tiền dự kiến. Chưa ghi sổ.");
+    } catch (err) { setMessage(err instanceof Error ? err.message : "Không lưu được nguồn tiền."); }
+    finally { setSaving(false); }
+  };
+
+  const approveDraftFinancialOrder = async () => {
+    if (!order || !canApproveOrderPermission || saving) return;
+    const ok = await askConfirm({ title: "Duyệt đơn nháp?", description: "Chỉ duyệt khi các khoản dịch vụ và tiền hàng nhập vào đơn là tiền đã nhận thực tế. Các khoản này sẽ được ghi nhận một lần khi duyệt.", confirmText: "Duyệt đơn", tone: "default" });
+    if (!ok) return;
+    try {
+      setSaving(true); setMessage("");
+      const updated = await updateOrderStatus(order.id, "APPROVED");
+      const res = await apiFetch(`/orders/${order.id}`, { cache: "no-store" });
+      const json = await res.json().catch(() => null);
+      const next = res.ok && json ? json : updated;
+      setOrder(next as OrderDetail); setDraftOrder(next as OrderDetail);
+      setMessage("Đã duyệt đơn và ghi nhận khoản thu.");
+    } catch (err) { setMessage(err instanceof Error ? err.message : "Không duyệt được đơn."); }
+    finally { setSaving(false); }
+  };
+
+  const servicePanel = viewOrder ? <OrderServicesPanel order={viewOrder}
+    canEdit={canEditOrderPermission && !isEditing} canApprove={canApproveOrderPermission && !isEditing}
+    saving={saving} onSaveSources={saveDraftServiceSources} onApprove={approveDraftFinancialOrder} /> : null;
 
   const carrierShippingFee = getShipmentCarrierShippingFee(viewOrder?.shipment);
   const shopActualReceived = Number.isFinite(Number(viewOrder?.shopActualReceived))
@@ -3244,6 +3371,7 @@ export default function OrderDetailPageClient({
     canPackShipOrderPermission &&
     !!viewOrder &&
     !isPOSOrder &&
+    !hasDraftFinancials &&
     !viewOrder.shipment?.trackingCode &&
     String(viewOrder.status || "").toUpperCase() !== "CANCELLED" &&
     String(viewOrder.status || "").toUpperCase() !== "COMPLETED";
@@ -3967,6 +4095,7 @@ export default function OrderDetailPageClient({
 
   const handleCreateShipmentFromOrder = async (carrier: "ghn" | "ahamove" | "viettelpost") => {
     if (!order) return;
+    if (hasDraftFinancials) { setMessage("Duyệt đơn nháp trước khi gửi vận chuyển."); return; }
 
     const carrierLabel =
       carrier === "ahamove"
@@ -4276,13 +4405,14 @@ export default function OrderDetailPageClient({
         fullAddress={fullAddress}
         totalItems={totalItems}
         itemsSubtotal={itemsSubtotal}
-        shownFinalAmount={shownFinalAmount}
-        customerPaid={customerPaid}
-        amountDue={settlementAmountDue}
+        shownFinalAmount={shownGrandTotal}
+        customerPaid={displayPaidTotal}
+        amountDue={displaySettlementDue}
         settlement={settlement}
         paymentsTotal={paymentsTotal}
         paymentLines={paymentLines}
         webQrConfirmation={webQrConfirmation}
+        servicePanel={servicePanel}
         partialDelivery={partialDelivery}
         saving={saving}
         canEdit={canEdit}
@@ -4761,14 +4891,14 @@ export default function OrderDetailPageClient({
                 <div className="space-y-3 px-4 py-3">
                   <div className="flex items-center justify-between text-[12px]">
                     <span className="text-neutral-500">{settlement?.creditLines?.length ? "Còn phải thu (đối chiếu)" : "Nợ phải thu"}</span>
-                    <span className={settlementAmountDue > 0 ? "font-semibold text-red-600" : "font-semibold text-emerald-700"}>
-                      {currency(settlementAmountDue)}
+                    <span className={displaySettlementDue > 0 ? "font-semibold text-red-600" : "font-semibold text-emerald-700"}>
+                      {currency(displaySettlementDue)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-neutral-500">Tổng chi tiêu</span>
+                    <span className="text-neutral-500">Tổng đơn hàng</span>
                     <span className="font-semibold text-neutral-900">
-                      {currency(shownFinalAmount)}
+                      {currency(shownGrandTotal)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-[12px]">
@@ -4833,21 +4963,22 @@ export default function OrderDetailPageClient({
                     value={carrierShippingFee ? currency(carrierShippingFee) : "—"}
                   />
                   <MiniStat
-                    label="Shop thực thu"
+                    label={hasDraftFinancials ? "Shop dự kiến nhận (tiền hàng)" : serviceTotal > 0 ? "Shop thực thu (tiền hàng)" : "Shop thực thu"}
                     value={currency(shopActualReceived)}
                   />
+                  {serviceTotal > 0 ? <MiniStat label="Dịch vụ" value={currency(serviceTotal)} /> : null}
                   <MiniStat
-                    label="Tổng cần thu"
-                    value={currency(shownFinalAmount)}
+                    label="Tổng đơn hàng"
+                    value={currency(shownGrandTotal)}
                   />
                   <MiniStat
                     label="Đã thanh toán"
-                    value={currency(customerPaid)}
+                    value={currency(displayPaidTotal)}
                   />
                   <MiniStat
                     label={settlement?.creditLines?.length ? "Còn phải trả trước cấn trừ" : "Còn phải trả"}
-                    value={currency(amountDue)}
-                    tone={amountDue > 0 ? "danger" : undefined}
+                    value={currency(displayAmountDue)}
+                    tone={displayAmountDue > 0 ? "danger" : undefined}
                   />
                   {settlement?.creditLines?.length ? (
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
@@ -4882,6 +5013,7 @@ export default function OrderDetailPageClient({
                 </div>
 
                 {webQrConfirmation}
+                {servicePanel}
                 <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="text-[12px] font-semibold text-neutral-900">
