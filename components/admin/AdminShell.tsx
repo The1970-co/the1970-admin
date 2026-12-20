@@ -21,6 +21,7 @@ type MenuItem = {
 };
 
 const MENU: MenuItem[] = [
+  { href: "/control/music", label: "Âm nhạc", permission: PERMISSIONS.MENU_MUSIC, adminOnly: true },
   { href: "/control", label: "Tổng quan", permission: PERMISSIONS.MENU_DASHBOARD },
   {
     label: "Đơn hàng",
@@ -393,6 +394,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
   const requiredPermission = useMemo(() => getRequiredPermissionForPath(pathname), [pathname]);
   const websitePermission = getWebsiteMenuPermission(pathname);
   const adminOnlyRoute =
+    pathname === "/control/music" || pathname.startsWith("/control/music/") ||
     pathname === "/fabric-orders" ||
     pathname.startsWith("/fabric-orders/");
   // Website pages use their own permission, independent of the internal products menu.

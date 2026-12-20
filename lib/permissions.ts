@@ -1,4 +1,5 @@
 export const PERMISSIONS = {
+  MENU_MUSIC: "menu.music",
   MENU_DASHBOARD: "menu.dashboard",
   MENU_ORDERS: "menu.orders",
   MENU_CREATE_ORDER: "menu.create_order",

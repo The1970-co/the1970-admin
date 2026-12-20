@@ -1,5 +1,6 @@
 "use client";
 
+import MobileMusicStatus from "@/components/mobile/MobileMusicStatus";
 import MobileBottomNav from "@/components/mobile/MobileBottomNav";
 import { getCurrentUserFromStorage, getCurrentUserPermissions } from "@/lib/current-user";
 import { BarChart3, Bot, Boxes, ClipboardCheck, Factory, Layers3, PackageOpen, Ruler, Scissors, Shirt, ShoppingBag, ShoppingCart, WalletCards } from "lucide-react";
@@ -170,6 +171,8 @@ export default function MobileEntryPage() {
           <h1 className="mt-4 text-3xl font-bold leading-tight text-neutral-950">Bạn muốn xem gì hôm nay?</h1>
           <p className="mt-3 text-sm leading-6 text-neutral-500">Chọn một khu vực để xem nhanh tình hình vận hành, doanh thu, đơn hàng và kiểm kho.</p>
         </div>
+
+        {isOwnerOrAdmin(user) && <MobileMusicStatus />}
 
         <div className="flex flex-col gap-5">
           {can("mobile.home.reports") && (

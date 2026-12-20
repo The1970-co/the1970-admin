@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import MusicPlayerHost from "@/components/admin/music/MusicPlayerHost";
 import { usePathname, useRouter } from "next/navigation";
 import { apiJson } from "@/lib/api";
 import {
@@ -549,7 +550,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user, loading, checked, error, permissions, activeBranchId, setActiveBranchId, can, reloadAuth, logout],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>{children}<MusicPlayerHost user={user} activeBranchId={activeBranchId} pathname={pathname} checked={checked} /></AuthContext.Provider>;
 }
 
 export function useAuth() {
