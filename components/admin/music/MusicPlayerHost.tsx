@@ -1,22 +1,72 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { getPair, isAdmin, musicApi, MusicHttpError, PAIR_EVENT, Pair, statusLabel, storePath } from "@/lib/music/api";
+import { desktopDeviceInfo, getBrowserDeviceKey, getPair, isAdmin, musicApi, MusicHttpError, Pair, savePair, statusLabel, storePath, type DeviceRegistration } from "@/lib/music/api";
 
 type Intent={revision:number;playing:boolean;volume:number;track:{id:string;title:string;artist:string;duration:number}|null;url:string|null;leaseMs:number};
 const WATCHDOG=26000;
 const TICK=10000;
+const REGISTRY_TICK=20000;
 export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{user:any;activeBranchId:string;pathname:string;checked:boolean}){
   const [pair,setPair]=useState<Pair|null>(null);
   const [info,setInfo]=useState<{title:string;artist:string;volume:number;status:string;error:string}>({title:"",artist:"",volume:55,status:"STOPPED",error:""});
   const audioRef=useRef<HTMLAudioElement|null>(null);
   const controlRef=useRef<{wake:()=>void;unlock:()=>void;local:(a:string,v?:number)=>void}|null>(null);
-  useEffect(()=>{
-    const update=()=>setPair(getPair());
-    update();window.addEventListener(PAIR_EVENT,update);window.addEventListener("storage",update);
-    return()=>{window.removeEventListener(PAIR_EVENT,update);window.removeEventListener("storage",update);};
-  },[]);
+  const [registration,setRegistration]=useState<DeviceRegistration|null>(null);
   const sessionUser=String(user?.id||user?.sub||"");
-  const eligible=Boolean(checked&&sessionUser&&pair&&pathname&&!pathname.startsWith("/mobile")&&!pathname.startsWith("/login")&&(isAdmin(user)||activeBranchId===pair?.branchId));
+  const desktopRoute=Boolean(pathname&&!pathname.startsWith("/mobile")&&!pathname.startsWith("/login")&&!pathname.includes("/mobile/"));
+  const canRegister=Boolean(checked&&sessionUser&&desktopRoute);
+  // Keep registering even when a branch is disabled or this is NOT the chosen computer.
+  // No branch or staff identity is accepted from the browser request.
+  useEffect(()=>{
+    setPair(null);setRegistration(null);
+    if(!canRegister)return;
+    const client=desktopDeviceInfo(),key=getBrowserDeviceKey();
+    if(!client||!key)return;
+    let disposed=false,inFlight=false;
+    const choosePair=(p:Pair|null)=>setPair(previous=>previous?.branchId===p?.branchId&&previous?.deviceKey===p?.deviceKey?previous:p);
+    const sync=async()=>{
+      if(disposed||inFlight)return;
+      inFlight=true;
+      try{
+        const reg=await musicApi<DeviceRegistration>("/devices/heartbeat","POST",{deviceKey:key,...client});
+        if(disposed)return;
+        setRegistration(reg);
+        const old=getPair();
+        if(reg.selected&&reg.branchId){
+          const p={branchId:reg.branchId,deviceKey:key};
+          // Local marker also prevents accidental listening-preview on the
+          // machine assigned to the store, even while the store is disabled.
+          if(old?.branchId!==p.branchId||old?.deviceKey!==key)savePair(p);
+          choosePair(reg.enabled?p:null);
+        }else{
+          if(old&&(old.deviceKey===key||(old.branchId===reg.branchId&&!reg.legacy)))savePair(null);
+          // Preserve pre-existing legacy pairing during rollout, until an
+          // admin picks a registered machine. Never substitute a new key.
+          const legacy=old&&old.deviceKey!==key&&old.branchId===reg.branchId&&reg.legacy&&reg.enabled?old:null;
+          choosePair(legacy);
+        }
+      }catch(e){
+        if(disposed)return;
+        if(e instanceof MusicHttpError&&(e.status===401||e.status===403)){choosePair(null);setRegistration(null);}
+        // Preserve an existing, legacy grant if this frontend was deployed
+        // before the new heartbeat endpoint. The playback API still checks it.
+        else if(e instanceof MusicHttpError&&e.status===404){
+          const old=getPair();
+          choosePair(old&&old.deviceKey!==key&&(old.branchId===activeBranchId||isAdmin(user))?old:null);
+        }
+        // For transient network errors, the independent audio watchdog stops
+        // playback if the server can no longer renew the lease.
+      }finally{inFlight=false;}
+    };
+    const wake=()=>void sync();
+    // No event listener on PAIR_EVENT: our own savePair emits it; polling
+    // remains authoritative, so different tabs cannot grant themselves access.
+    void sync();const timer=window.setInterval(wake,REGISTRY_TICK);
+    window.addEventListener("focus",wake);window.addEventListener("online",wake);
+    document.addEventListener("visibilitychange",wake);
+    return()=>{disposed=true;clearInterval(timer);window.removeEventListener("focus",wake);window.removeEventListener("online",wake);document.removeEventListener("visibilitychange",wake);};
+  },[canRegister,sessionUser,activeBranchId]);
+  const eligible=Boolean(canRegister&&pair&&(isAdmin(user)||activeBranchId===pair.branchId||(!activeBranchId&&registration?.branchId===pair.branchId)));
   useEffect(()=>{
     if(!eligible||!pair)return;
     const a=new Audio();a.preload="auto";audioRef.current=a;
@@ -46,12 +96,13 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
     async function tick(){
       if(disposed||inFlight)return;
       inFlight=true;
-      const sentAdvance=advance;
+      const sentAdvance=advance;const started=Date.now();
       try{
         guard();
         const res=await musicApi<Intent>(storePath(pair!.branchId,"/tick"),"POST",{...creds,revision,loadedTrackId:loadedTrackId||null,status,position:a.currentTime||0,error,advance:sentAdvance,refreshUrl});
         if(disposed){void musicApi(storePath(pair!.branchId,"/release"),"POST",creds).catch(()=>{});return;}
-        const oldRev=revision; lastOk=Date.now();revision=res.revision;desired=res.playing;volume=res.volume;a.volume=volume/100;
+        if(Date.now()-started>WATCHDOG){desired=false;lastOk=0;safePause("OFFLINE","Phản hồi quá chậm.");return;}
+        const oldRev=revision; lastOk=started;revision=res.revision;desired=res.playing;volume=res.volume;a.volume=volume/100;
         title=res.track?.title||"";artist=res.track?.artist||"";
         const nextId=res.track?.id||"";
         if(nextId!==loadedTrackId){
@@ -90,13 +141,16 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
       void musicApi(storePath(pair.branchId,"/release"),"POST",creds).catch(()=>{});
     };
   },[eligible,sessionUser,pair?.branchId,pair?.deviceKey]);
-  if(!eligible)return null;
+  if(!eligible){
+    if(!canRegister||!registration?.machineCode)return null;
+    return <aside className="fixed bottom-2 right-3 z-20 rounded-md border border-neutral-200 bg-white/95 px-2 py-1 text-[10px] text-neutral-500 shadow-sm" title="Mã trình duyệt trong danh sách thiết bị âm nhạc của Admin">Máy · {registration.machineCode}{registration.selected?" · Nhạc tắt":""}</aside>;
+  }
   return <aside className="fixed bottom-3 right-3 z-30 w-[min(360px,calc(100vw-24px))] rounded-xl border border-neutral-200 bg-white/95 px-3 py-2 text-neutral-900 shadow-lg backdrop-blur" aria-label="Máy phát âm nhạc cửa hàng">
     <div className="flex items-center gap-2">
       <span className={"flex h-8 w-8 items-center justify-center rounded-lg bg-neutral-100 text-lg "+(info.status==="PLAYING"?"text-emerald-600":"text-neutral-500")}>♫</span>
-      <div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold">{info.title||"Âm nhạc cửa hàng"}</div><div className="truncate text-[10px] text-neutral-500">{info.artist?info.artist+" · ":""}{statusLabel(info.status)}</div></div>
-      {info.status==="BLOCKED"?<button onClick={()=>controlRef.current?.unlock()} className="rounded-md bg-neutral-900 px-2 py-1.5 text-xs text-white">Bật âm thanh</button>:<button onClick={()=>controlRef.current?.local(info.status==="PLAYING"?"PAUSE":"RESUME")} className="rounded-md border px-2 py-1 text-xs" title="Tạm dừng 10 phút / tiếp tục">{info.status==="PLAYING"?"Ⅱ":"▶"}</button>}
-      <button aria-label="Giảm âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume-5)))} className="rounded-md border px-2 py-1 text-xs">−</button><span className="text-[10px] tabular-nums">{info.volume}%</span><button aria-label="Tăng âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume+5)))} className="rounded-md border px-2 py-1 text-xs">+</button>
+      <div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold">{info.title||"Âm nhạc cửa hàng"}</div><div className="truncate text-[10px] text-neutral-500">{info.artist?info.artist+" · ":""}{statusLabel(info.status)}{registration?.machineCode?" · "+registration.machineCode:""}</div></div>
+      {info.status==="BLOCKED"?<button onClick={()=>controlRef.current?.unlock()} className="rounded-md bg-neutral-900 px-2 py-1.5 text-xs text-white">Bật âm thanh</button>:isAdmin(user)?<button onClick={()=>controlRef.current?.local(info.status==="PLAYING"?"PAUSE":"RESUME")} className="rounded-md border px-2 py-1 text-xs" title="Tạm dừng 10 phút / tiếp tục">{info.status==="PLAYING"?"Ⅱ":"▶"}</button>:null}
+      {isAdmin(user)&&<><button aria-label="Giảm âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume-5)))} className="rounded-md border px-2 py-1 text-xs">−</button><span className="text-[10px] tabular-nums">{info.volume}%</span><button aria-label="Tăng âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume+5)))} className="rounded-md border px-2 py-1 text-xs">+</button></>}
     </div>
     {info.error&&<p className="mt-1 truncate text-[10px] text-amber-700" title={info.error}>{info.error}</p>}
   </aside>;

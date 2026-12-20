@@ -3,9 +3,28 @@ import { apiFetch } from "@/lib/api";
 export type Track={id:string;title:string;artist:string;genre:string;source:"OWN"|"COLLECTION";license:string;sourceUrl:string|null;contentType:string;sizeBytes:number;duration:number;status:string;favorite:boolean;sha256:string};
 export type Playlist={id:string;name:string;description:string;shuffle:boolean;items:{id:string;trackId:string;position:number;track:Track}[]};
 export type Rule={days:number[];start:string;end:string;playlistId:string};
-export type Store={branchId:string;branchName:string;enabled:boolean;paired:boolean;deviceName:string|null;status:string;playlistId:string|null;playlistName:string|null;track:Pick<Track,"id"|"title"|"artist"|"duration">|null;position:number;volume:number;mode:"AUTO"|"MANUAL";manualPlaylistId:string|null;desiredPlaying:boolean;manualPlaying:boolean;schedule:Rule[];heartbeatAt:string|null;lastError:string|null;revision:number};
+export type Store={branchId:string;branchName:string;enabled:boolean;paired:boolean;deviceName:string|null;selectedDeviceId?:string|null;status:string;playlistId:string|null;playlistName:string|null;track:Pick<Track,"id"|"title"|"artist"|"duration">|null;position:number;volume:number;mode:"AUTO"|"MANUAL";manualPlaylistId:string|null;desiredPlaying:boolean;manualPlaying:boolean;schedule:Rule[];heartbeatAt:string|null;lastError:string|null;revision:number};
 export type Library={tracks:Track[];total:number;bytes:number;count:number;storageConfigured:boolean};
 export type Pair={branchId:string;deviceKey:string};
+export type MusicDevice={id:string;branchId:string;staffId:string;staffName:string;staffCode:string;staffRole:string;browser:string;platform:string;label:string;machineCode:string;lastSeenAt:string;createdAt:string;selected:boolean;online:boolean};
+export type DeviceRegistration={deviceId:string|null;branchId:string|null;label?:string;machineCode?:string;selected:boolean;enabled:boolean;legacy:boolean};
+const BROWSER_DEVICE_KEY="the1970.music.browser.v2";
+export function getBrowserDeviceKey():string|null{
+  try{
+    const current=localStorage.getItem(BROWSER_DEVICE_KEY);
+    if(current&&/^[a-f0-9]{64}$/.test(current))return current;
+    const random=crypto.getRandomValues(new Uint8Array(32));
+    const key=Array.from(random,n=>n.toString(16).padStart(2,"0")).join("");
+    localStorage.setItem(BROWSER_DEVICE_KEY,key);return key;
+  }catch{return null;}
+}
+export function desktopDeviceInfo(){
+  const ua=navigator.userAgent||"";
+  if(/Android|iPhone|iPad|iPod|Mobile/i.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1))return null;
+  const browser=/Edg\//i.test(ua)?"Edge":/OPR\//i.test(ua)?"Opera":/Chrome\//i.test(ua)?"Chrome":/Firefox\//i.test(ua)?"Firefox":/Safari\//i.test(ua)?"Safari":"Trình duyệt";
+  const platform=/Windows/i.test(ua)?"Windows":/Macintosh|Mac OS/i.test(ua)?"macOS":/Linux/i.test(ua)?"Linux":"Máy tính";
+  return {browser,platform};
+}
 export const PAIR_KEY="the1970.music.device.v1";
 export const PAIR_EVENT="the1970:music-device-changed";
 export function getPair():Pair|null{
