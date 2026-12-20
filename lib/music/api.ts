@@ -1,7 +1,10 @@
 import { apiFetch } from "@/lib/api";
 
 export type Track={id:string;title:string;artist:string;genre:string;source:"OWN"|"COLLECTION";license:string;sourceUrl:string|null;contentType:string;sizeBytes:number;duration:number;status:string;favorite:boolean;sha256:string};
-export type Playlist={id:string;name:string;description:string;shuffle:boolean;items:{id:string;trackId:string;position:number;track:Track}[]};
+export const OWN_PLAYLIST="system:own";
+export type Playlist={kind?:"OWN";id:string;name:string;description:string;shuffle:boolean;items:{id:string;trackId:string;position:number;track:Track}[]};
+export type RemotePlaySource={kind:"TRACK"|"PLAYLIST";id:string;name:string};
+export type RemotePlayResult={results:{branchId:string;ok:boolean;message?:string}[]};
 export type Rule={days:number[];start:string;end:string;playlistId:string};
 export type Store={branchId:string;branchName:string;enabled:boolean;paired:boolean;deviceName:string|null;selectedDeviceId?:string|null;status:string;playlistId:string|null;playlistName:string|null;track:Pick<Track,"id"|"title"|"artist"|"duration">|null;position:number;volume:number;mode:"AUTO"|"MANUAL";manualPlaylistId:string|null;desiredPlaying:boolean;manualPlaying:boolean;schedule:Rule[];heartbeatAt:string|null;lastError:string|null;revision:number};
 export type Library={tracks:Track[];total:number;bytes:number;count:number;storageConfigured:boolean};

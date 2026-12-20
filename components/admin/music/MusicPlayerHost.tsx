@@ -2,6 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { desktopDeviceInfo, getBrowserDeviceKey, getPair, isAdmin, musicApi, MusicHttpError, Pair, savePair, statusLabel, storePath, type DeviceRegistration } from "@/lib/music/api";
 
+import { StudioIcon, Vinyl } from "./MusicStudioControls";
+import styles from "./MusicStudio.module.css";
+
 type Intent={revision:number;playing:boolean;volume:number;track:{id:string;title:string;artist:string;duration:number}|null;url:string|null;leaseMs:number};
 const WATCHDOG=26000;
 const TICK=10000;
@@ -80,7 +83,7 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
     function tryPlay(force=false){
       if(disposed||!desired||!a.src||Date.now()-lastOk>WATCHDOG)return;
       if(!force&&status==="BLOCKED")return;
-      void a.play().then(()=>{if(disposed)return;if(!desired||Date.now()-lastOk>WATCHDOG){a.pause();return;}status="PLAYING";error="";publish();}).catch((e:any)=>{if(disposed||!desired)return;status=e?.name==="NotAllowedError"?"BLOCKED":"ERROR";error=status==="BLOCKED"?"Bấm Bật âm thanh một lần để trình duyệt cho phép phát.":"Không mở được âm thanh.";publish();});
+      void a.play().then(()=>{if(disposed)return;if(!desired||Date.now()-lastOk>WATCHDOG){a.pause();return;}status="PLAYING";error="";publish();}).catch((e:any)=>{if(disposed||!desired)return;status=e?.name==="NotAllowedError"?"BLOCKED":"ERROR";error=status==="BLOCKED"?"Bấm Bật âm thanh một lần để trình duyệt cho phép phát.":"Không mở được âm thanh ("+(e?.name||"không rõ")+").";if(status==="ERROR")refreshUrl=true;publish();});
     }
     function onPlaying(){if(!desired||Date.now()-lastOk>WATCHDOG){a.pause();return;}status="PLAYING";error="";lastProgress=Date.now();publish();}
     function onWaiting(){if(desired&&status!=="BLOCKED"){status="BUFFERING";publish();}}
@@ -111,7 +114,7 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
         if(res.url&&nextId){const previous=loadedTrackId===nextId?a.currentTime:0;a.src=res.url;loadedTrackId=nextId;refreshUrl=false;status="BUFFERING";error="";if(previous>0&&!sentAdvance){a.addEventListener("loadedmetadata",()=>{try{a.currentTime=Math.min(previous,Math.max(0,a.duration-0.1));}catch{}},{once:true});}}
         if(sentAdvance&&revision!==oldRev){advance=false;if(loadedTrackId===nextId&&a.ended){try{a.currentTime=0;}catch{}}}
         if(!desired){advance=false;safePause(res.track?"PAUSED":"STOPPED");}
-        else if(!advance&&a.paused&&loadedTrackId){tryPlay();}
+        else if(!advance&&a.paused&&loadedTrackId&&!refreshUrl){tryPlay();}
         if(desired&&!loadedTrackId){status="BUFFERING";}
         publish();
       }catch(e:any){
@@ -119,7 +122,8 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
         const msg=e?.message||"Mất kết nối.";
         if(e instanceof MusicHttpError&&(e.status===403||e.status===401||e.status===409)){
           desired=false;lastOk=0;safePause(e.status===409?"SYNCING":"OFFLINE",msg);
-        }else if(!lastOk||Date.now()-lastOk>WATCHDOG){safePause("OFFLINE",msg);}
+        }else if(e instanceof MusicHttpError&&e.status===503){desired=false;lastOk=0;refreshUrl=true;safePause("ERROR",msg);}
+        else if(!lastOk||Date.now()-lastOk>WATCHDOG){safePause("OFFLINE",msg);}
         else{error=msg;publish();}
       }finally{inFlight=false;}
     }
@@ -145,12 +149,12 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
     if(!canRegister||!registration?.machineCode)return null;
     return <aside className="fixed bottom-2 right-3 z-20 rounded-md border border-neutral-200 bg-white/95 px-2 py-1 text-[10px] text-neutral-500 shadow-sm" title="Mã trình duyệt trong danh sách thiết bị âm nhạc của Admin">Máy · {registration.machineCode}{registration.selected?" · Nhạc tắt":""}</aside>;
   }
-  return <aside className="fixed bottom-3 right-3 z-30 w-[min(360px,calc(100vw-24px))] rounded-xl border border-neutral-200 bg-white/95 px-3 py-2 text-neutral-900 shadow-lg backdrop-blur" aria-label="Máy phát âm nhạc cửa hàng">
+  return <aside className={styles.studio+" fixed bottom-3 right-3 z-30 w-[min(360px,calc(100vw-24px))] rounded-xl border border-neutral-200 bg-white/95 px-3 py-2 text-neutral-900 shadow-lg backdrop-blur"} aria-label="Máy phát âm nhạc cửa hàng">
     <div className="flex items-center gap-2">
-      <span className={"flex h-8 w-8 items-center justify-center rounded-lg bg-neutral-100 text-lg "+(info.status==="PLAYING"?"text-emerald-600":"text-neutral-500")}>♫</span>
+      <Vinyl playing={info.status==="PLAYING"} size={31}/>
       <div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold">{info.title||"Âm nhạc cửa hàng"}</div><div className="truncate text-[10px] text-neutral-500">{info.artist?info.artist+" · ":""}{statusLabel(info.status)}{registration?.machineCode?" · "+registration.machineCode:""}</div></div>
-      {info.status==="BLOCKED"?<button onClick={()=>controlRef.current?.unlock()} className="rounded-md bg-neutral-900 px-2 py-1.5 text-xs text-white">Bật âm thanh</button>:isAdmin(user)?<button onClick={()=>controlRef.current?.local(info.status==="PLAYING"?"PAUSE":"RESUME")} className="rounded-md border px-2 py-1 text-xs" title="Tạm dừng 10 phút / tiếp tục">{info.status==="PLAYING"?"Ⅱ":"▶"}</button>:null}
-      {isAdmin(user)&&<><button aria-label="Giảm âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume-5)))} className="rounded-md border px-2 py-1 text-xs">−</button><span className="text-[10px] tabular-nums">{info.volume}%</span><button aria-label="Tăng âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume+5)))} className="rounded-md border px-2 py-1 text-xs">+</button></>}
+      {info.status==="BLOCKED"?<button onClick={()=>controlRef.current?.unlock()} className="rounded-md bg-neutral-900 px-2 py-1.5 text-xs text-white">Bật âm thanh</button>:isAdmin(user)?<button onClick={()=>controlRef.current?.local(info.status==="PLAYING"?"PAUSE":"RESUME")} className="rounded-md border px-2 py-1 text-xs" title="Tạm dừng 10 phút / tiếp tục"><StudioIcon name={info.status==="PLAYING"?"pause":"play"} size={16}/></button>:null}
+      <span className="text-[10px] tabular-nums text-neutral-600">{info.volume}%</span>{isAdmin(user)&&<><button aria-label="Giảm âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume-5)))} className="rounded-md border px-2 py-1 text-xs">−</button><button aria-label="Tăng âm lượng" onClick={()=>controlRef.current?.local("VOLUME",Math.max(30,Math.min(75,info.volume+5)))} className="rounded-md border px-2 py-1 text-xs">+</button></>}
     </div>
     {info.error&&<p className="mt-1 truncate text-[10px] text-amber-700" title={info.error}>{info.error}</p>}
   </aside>;
