@@ -1177,7 +1177,30 @@ export default function MessagesPageClient({
   const sendQueueRef = useRef<SendQueueJob[]>([]);
   const sendQueueProcessingRef = useRef(false);
   const draftComposingRef = useRef(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftPreview] = useState("");
+  const draftValueRef = useRef("");
+  const composerResizeFrame = useRef<number | null>(null);
+  const resizeComposer = useCallback(() => {
+    if (composerResizeFrame.current !== null) return;
+    composerResizeFrame.current = requestAnimationFrame(() => {
+      composerResizeFrame.current = null;
+      const el = composerInputRef.current;
+      if (!el) return;
+      const max = Math.max(44, (inboxViewportRef.current?.clientHeight || window.innerHeight) * 0.4);
+      el.style.height = "auto";
+      const height = Math.min(max, Math.max(44, el.scrollHeight));
+      el.style.height = `${height}px`;
+      el.style.overflowY = el.scrollHeight > el.clientHeight ? "auto" : "hidden";
+    });
+  }, []);
+  const setDraft = useCallback((value: string | ((current: string) => string)) => {
+    const next = typeof value === "function" ? value(draftValueRef.current) : value;
+    draftValueRef.current = next;
+    const el = composerInputRef.current;
+    if (el && el.value !== next) el.value = next;
+    setDraftPreview(next);
+    resizeComposer();
+  }, [resizeComposer]);
   const [draftImageUrls, setDraftImageUrls] = useState<string[]>([]);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [appliedQuickReply, setAppliedQuickReply] = useState<{
@@ -2325,7 +2348,7 @@ export default function MessagesPageClient({
   function applyQuickReplyTemplate(template: OmniQuickReplyTemplate) {
     const meta = parseQuickReplyImportMeta(template.category);
     const text = replaceQuickReplyVariables(template.content || "");
-    const previousText = appliedQuickReply?.previousText ?? ((draft.trim().startsWith("/") || draft.trim().toLowerCase() === String(template.title || "").trim().toLowerCase()) ? "" : draft);
+    const previousText = appliedQuickReply?.previousText ?? ((draftValueRef.current.trim().startsWith("/") || draftValueRef.current.trim().toLowerCase() === String(template.title || "").trim().toLowerCase()) ? "" : draftValueRef.current);
     const previousImages = appliedQuickReply?.previousImages ?? draftImageUrls;
     setAppliedQuickReply({ title: template.title || "Mẫu trả lời", previousText, previousImages: [...previousImages], text, images: [...meta.imageUrls] });
     setDraft(text);
@@ -2746,7 +2769,7 @@ export default function MessagesPageClient({
   }, []);
 
   function handleSend() {
-    const text = draft.trim();
+    const text = draftValueRef.current.trim();
     const imageUrls = draftImageUrls.filter(Boolean);
     if (!activeConversation?.id || (!text && !imageUrls.length)) return;
 
@@ -4011,20 +4034,15 @@ export default function MessagesPageClient({
   }, [isInboxWorkspace, workspace, omniNavCollapsed]);
 
   React.useLayoutEffect(() => {
-    const el = composerInputRef.current;
-    if (!el || !isInboxWorkspace) return;
-    const resize = () => {
-      el.style.height = "auto";
-      const max = Math.max(44, (inboxViewportRef.current?.clientHeight || window.innerHeight) * 0.4);
-      el.style.height = `${Math.min(max, Math.max(44, el.scrollHeight))}px`;
-      el.style.overflowY = el.scrollHeight > el.clientHeight ? "auto" : "hidden";
+    if (!isInboxWorkspace) return;
+    resizeComposer();
+    window.addEventListener("resize", resizeComposer);
+    return () => {
+      window.removeEventListener("resize", resizeComposer);
+      if (composerResizeFrame.current !== null) cancelAnimationFrame(composerResizeFrame.current);
+      composerResizeFrame.current = null;
     };
-    resize();
-    window.addEventListener("resize", resize);
-    const observer = new ResizeObserver(resize);
-    if (el.parentElement) observer.observe(el.parentElement);
-    return () => { observer.disconnect(); window.removeEventListener("resize", resize); };
-  }, [draft, activeId, Boolean(activeConversation), isInboxWorkspace, omniNavCollapsed]);
+  }, [activeId, Boolean(activeConversation), isInboxWorkspace, omniNavCollapsed, resizeComposer]);
 
   return (
     <div className={cx("bg-[#f6f6f4] text-neutral-950", !isInboxWorkspace && "min-h-screen")}>
@@ -4841,11 +4859,17 @@ export default function MessagesPageClient({
                         )}
                         <textarea
                           ref={composerInputRef}
-                          value={draft}
+                          defaultValue={draftValueRef.current}
                           onChange={(event) => {
                             // Text và ảnh là 2 phần độc lập của draft:
                             // xoá hết chữ không được xoá ảnh đã đính kèm.
-                            setDraft(event.target.value);
+                            const next = event.currentTarget.value;
+                            draftValueRef.current = next;
+                            resizeComposer();
+                            // Native textarea paints immediately; only derived UI needs React.
+                            const preview = next.trim().startsWith("/") || appliedQuickReply ? next : next.trim() ? "_" : "";
+                            if (Boolean(draft.trim()) !== Boolean(next.trim())) setDraftPreview(preview);
+                            else React.startTransition(() => setDraftPreview(preview));
                           }}
                           onCompositionStart={() => {
                             draftComposingRef.current = true;
@@ -4870,13 +4894,21 @@ export default function MessagesPageClient({
                               return;
                             }
 
-                            if (event.key === "Backspace" && quickReplyIsPristine && !quickReplySuggestionsOpen && event.currentTarget.selectionStart === event.currentTarget.selectionEnd && event.currentTarget.selectionEnd === draft.length) {
+                            if (event.key === "Backspace" && quickReplyIsPristine && !quickReplySuggestionsOpen && event.currentTarget.selectionStart === event.currentTarget.selectionEnd && event.currentTarget.selectionEnd === draftValueRef.current.length && draftValueRef.current === appliedQuickReply?.text) {
                               event.preventDefault();
                               cancelAppliedQuickReply();
                               return;
                             }
 
-                            if (quickReplySuggestionsOpen) {
+                            if (draftValueRef.current.trim().startsWith("/") && draft !== draftValueRef.current && event.key === "Enter" && !event.shiftKey) {
+                              event.preventDefault();
+                              const query = draftValueRef.current.trim().slice(1).trim().toLowerCase();
+                              const exact = quickReplyTemplates.find(t => String(t.title || "").trim().toLowerCase().replace(/^\//, "") === query);
+                              if (exact) chooseQuickReplySuggestion(exact);
+                              else setDraftPreview(draftValueRef.current);
+                              return;
+                            }
+                            if (quickReplySuggestionsOpen && (quickReplyPickerOpen || draft === draftValueRef.current)) {
                               if (event.key === "ArrowDown") {
                                 event.preventDefault();
                                 setQuickReplySuggestionIndex((current) =>
@@ -4925,7 +4957,7 @@ export default function MessagesPageClient({
                               (event.key === "Enter" && !event.shiftKey);
 
                             if (keyTriggersExpansion) {
-                              const typedShortcut = draft.trim().toLowerCase();
+                              const typedShortcut = draftValueRef.current.trim().toLowerCase();
                               const matchedTemplate =
                                 quickReplyTemplates.find(
                                   (item) =>
