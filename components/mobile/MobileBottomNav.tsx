@@ -4,7 +4,7 @@ import { getCurrentUserFromStorage, getCurrentUserPermissions } from "@/lib/curr
 import { BarChart3, Bot, ClipboardCheck, ClipboardList, Home, ShoppingBag, User } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 const FULL_NAV_ITEMS = [
@@ -113,7 +113,7 @@ function isActive(pathname: string, item: (typeof FULL_NAV_ITEMS)[number]) {
 export default function MobileBottomNav() {
   const pathname = usePathname() || "";
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPortalTarget(document.getElementById("mobile-bottom-nav-host"));
   }, []);
   const user = typeof window === "undefined" ? null : getCurrentUserFromStorage();
@@ -140,7 +140,7 @@ export default function MobileBottomNav() {
   if (!items.length || !portalTarget) return null;
 
   return createPortal(
-    <nav className="mobile-app-bottom-nav z-50 border-t border-neutral-200 bg-white px-3 pb-[calc(10px+env(safe-area-inset-bottom))] pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.08)]">
+    <nav className="mobile-app-bottom-nav z-50 border-t border-neutral-200 bg-white px-3 pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.08)]">
       <div className={`mx-auto grid max-w-md ${gridCols} gap-1 rounded-[1.5rem] bg-neutral-100 p-1`}>
         {items.map((item) => {
           const active = isActive(pathname, item as any);

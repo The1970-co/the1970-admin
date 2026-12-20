@@ -3,6 +3,16 @@
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+/** Only text-editing fields may need a visual-viewport override for a soft keyboard.
+ * Native date/time pickers, select controls and normal navigation must not shrink the shell. */
+function isTextEditingField(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) return false;
+  if (element.isContentEditable) return true;
+  if (element instanceof HTMLTextAreaElement) return !element.disabled && !element.readOnly;
+  if (!(element instanceof HTMLInputElement) || element.disabled || element.readOnly) return false;
+  return ["text", "search", "email", "url", "tel", "password", "number"].includes(element.type);
+}
+
 export default function MobileViewportShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "";
   const shell = useRef<HTMLDivElement>(null);
@@ -13,33 +23,66 @@ export default function MobileViewportShell({ children }: { children: ReactNode 
     const vv = window.visualViewport;
     let frame = 0;
     let settle = 0;
-    const measure = () => {
-      // Do not resize the application to a user's intentional pinch zoom.
-      const normalScale = !vv || Math.abs(vv.scale - 1) < 0.02;
-      const height = normalScale && vv && vv.height > 0 ? vv.height : window.innerHeight;
-      const top = normalScale && vv ? Math.max(0, vv.offsetTop) : 0;
-      if (height > 0) el.style.setProperty("--mobile-viewport-height", `${Math.round(height)}px`);
-      el.style.setProperty("--mobile-viewport-top", `${Math.round(top)}px`);
+
+    const clearKeyboardViewport = () => {
+      el.style.removeProperty("--mobile-keyboard-height");
+      el.style.removeProperty("--mobile-keyboard-top");
+      el.removeAttribute("data-keyboard-open");
     };
+
+    const measure = () => {
+      // Normal app layout is anchored to all four viewport edges by CSS.
+      // Never reuse the smaller/stale visualViewport height after navigating away.
+      const active = document.activeElement;
+      if (
+        document.hidden ||
+        !vv ||
+        Math.abs(vv.scale - 1) >= 0.02 ||
+        !el.contains(active) ||
+        !isTextEditingField(active) ||
+        vv.height <= 0
+      ) {
+        clearKeyboardViewport();
+        return;
+      }
+
+      const layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+      // A small height difference (e.g. browser UI) is not a soft keyboard.
+      // If the platform already resizes the layout viewport, CSS handles it.
+      if (layoutHeight - vv.height < 120) {
+        clearKeyboardViewport();
+        return;
+      }
+
+      el.style.setProperty("--mobile-keyboard-height", `${Math.floor(vv.height)}px`);
+      el.style.setProperty("--mobile-keyboard-top", `${Math.max(0, Math.round(vv.offsetTop))}px`);
+      el.setAttribute("data-keyboard-open", "true");
+    };
+
     const schedule = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
+
     const remeasure = () => {
       schedule();
       window.clearTimeout(settle);
-      // WKWebView can report its old viewport during a route transition/resume.
       settle = window.setTimeout(schedule, 250);
     };
-    measure();
+
+    // Clear the previous route's keyboard override before paint.
+    clearKeyboardViewport();
     remeasure();
     window.addEventListener("resize", remeasure);
     window.addEventListener("orientationchange", remeasure);
     window.addEventListener("pageshow", remeasure);
     window.addEventListener("focus", remeasure);
     document.addEventListener("visibilitychange", remeasure);
+    document.addEventListener("focusin", remeasure);
+    document.addEventListener("focusout", remeasure);
     vv?.addEventListener("resize", remeasure);
     vv?.addEventListener("scroll", schedule);
+
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(settle);
@@ -48,8 +91,11 @@ export default function MobileViewportShell({ children }: { children: ReactNode 
       window.removeEventListener("pageshow", remeasure);
       window.removeEventListener("focus", remeasure);
       document.removeEventListener("visibilitychange", remeasure);
+      document.removeEventListener("focusin", remeasure);
+      document.removeEventListener("focusout", remeasure);
       vv?.removeEventListener("resize", remeasure);
       vv?.removeEventListener("scroll", schedule);
+      clearKeyboardViewport();
     };
   }, [pathname]);
 

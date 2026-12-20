@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
-import { command, durationText, getPair, isAdmin, Library, musicApi, Playlist, Rule, savePair, statusColor, statusLabel, Store, storePath, Track } from "@/lib/music/api";
+import { command, durationText, getPair, isAdmin, Library, musicApi, PAIR_EVENT, Playlist, Rule, savePair, statusColor, statusLabel, Store, storePath, Track } from "@/lib/music/api";
 import { acceptedMusic, CollectionRow, uploadTrack } from "@/lib/music/upload";
 
 const tabs=["Tổng quan","Thư viện","Playlist","Lịch phát","Thiết bị","Cài đặt"] as const;
@@ -60,11 +60,40 @@ export default function MusicDashboard(){
   const [library,setLibrary]=useState<Library|null>(null),[source,setSource]=useState(""),[query,setQuery]=useState(""),[offset,setOffset]=useState(0);
   const [selected,setSelected]=useState<string[]>([]),[targetPlaylist,setTargetPlaylist]=useState("");
   const [error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[progress,setProgress]=useState("");
-  const [rights,setRights]=useState(false),[license,setLicense]=useState("");
   const [editing,setEditing]=useState<Playlist|null>(null),[drag,setDrag]=useState(-1),[preview,setPreview]=useState<Track|null>(null),[previewUrl,setPreviewUrl]=useState("");
   const [scheduleBranch,setScheduleBranch]=useState("");
+  const [previewLoading,setPreviewLoading]=useState(false),[previewPlaying,setPreviewPlaying]=useState(false),[previewIssue,setPreviewIssue]=useState("");
+  const previewAudio=useRef<HTMLAudioElement>(null),previewRequest=useRef(0);
+  const closePreview=useCallback(()=>{
+    previewRequest.current++;
+    previewAudio.current?.pause();
+    setPreview(null);setPreviewUrl("");setPreviewLoading(false);setPreviewPlaying(false);setPreviewIssue("");
+  },[]);
+  const reportPlayFailure=useCallback((e:unknown)=>{
+    if(e instanceof DOMException&&e.name==="AbortError")return;
+    if(e instanceof DOMException&&e.name==="NotAllowedError"){
+      setPreviewIssue("Trình duyệt chặn tự phát. Bấm Play trên thanh nghe thử.");
+    }else{
+      setPreviewIssue("Không phát được bài này. Thử mở lại bài để lấy link mới hoặc kiểm tra định dạng/mạng.");
+    }
+  },[]);
+  useEffect(()=>{
+    const a=previewAudio.current;
+    if(!previewUrl||!a)return;
+    let active=true;
+    if(getPair()){closePreview();return;}
+    void a.play().catch(e=>{if(active)reportPlayFailure(e);});
+    return()=>{active=false;a.pause();};
+  },[previewUrl,closePreview,reportPlayFailure]);
+  useEffect(()=>{
+    const checkPair=()=>{if(getPair())closePreview();};
+    window.addEventListener(PAIR_EVENT,checkPair);
+    window.addEventListener("storage",checkPair);
+    return()=>{previewRequest.current++;window.removeEventListener(PAIR_EVENT,checkPair);window.removeEventListener("storage",checkPair);};
+  },[closePreview]);
   const input=useRef<HTMLInputElement>(null),folder=useRef<HTMLInputElement>(null),collection=useRef<HTMLInputElement>(null);
   const can=isAdmin(auth.user);
+  useEffect(()=>{if(!can)closePreview();},[can,closePreview]);
   const refreshStores=useCallback(async()=>{setStores(await musicApi<Store[]>("/status?all=1"));},[]);
   const refreshPlaylists=useCallback(async()=>setPlaylists(await musicApi<Playlist[]>("/playlists")),[]);
   const refreshLibrary=useCallback(async()=>setLibrary(await musicApi<Library>("/library?offset="+offset+"&limit=100&source="+encodeURIComponent(source)+"&q="+encodeURIComponent(query))),[source,query,offset]);
@@ -84,7 +113,6 @@ export default function MusicDashboard(){
   const addToPlaylist=()=>run(async()=>{const p=playlists.find(x=>x.id===targetPlaylist);if(!p||!selected.length)return;await updatePlaylist(p,[...new Set([...p.items.map(i=>i.trackId),...selected])]);setSelected([]);});
   async function uploadFiles(files:File[],isCollection=false){
     if(busy||!files.length)return;
-    if(!isCollection&&(!rights||!license.trim())){setError("Xác nhận quyền sử dụng và nhập thông tin giấy phép trước khi tải nhạc.");return;}
     setBusy(true);setError("");setNotice("");
     const failures:string[]=[];let count=0,duplicates=0;
     try{
@@ -101,7 +129,8 @@ export default function MusicDashboard(){
       const sets=new Map<string,string[]>();
       for(let i=0;i<files.length;i++){
         const f=files[i],row=isCollection?rows[i]:undefined;
-        try{const r=await uploadTrack(f,license,p=>setProgress(`${i+1}/${files.length} · ${f.name} · ${p}%`),row);count++;if(r.duplicate)duplicates++;
+        setProgress(`${i+1}/${files.length} · ${f.name} · Đang kiểm tra…`);
+        try{const r=await uploadTrack(f,"",p=>setProgress(`${i+1}/${files.length} · ${f.name} · ${p}%`),row);count++;if(r.duplicate)duplicates++;
           if(row)sets.set(row.playlist,[...(sets.get(row.playlist)||[]),r.id]);
         }catch(e){failures.push(f.name+": "+err(e));}
       }
@@ -118,14 +147,33 @@ export default function MusicDashboard(){
     }catch(e){setError(err(e));}
     finally{setProgress("");setBusy(false);await Promise.allSettled([refreshLibrary(),refreshPlaylists()]);}
   }
-  function choosePreview(t:Track){if(getPair()){setError("Không nghe thử trên trình duyệt đang ghép làm máy phát cửa hàng.");return;}void musicApi<{url:string}>("/tracks/"+encodeURIComponent(t.id)+"/preview").then(r=>{setPreview(t);setPreviewUrl(r.url);}).catch(e=>setError(err(e)));}
+  async function choosePreview(t:Track){
+    if(getPair()){closePreview();setError("Không nghe thử trên trình duyệt đang ghép làm máy phát cửa hàng.");return;}
+    const a=previewAudio.current;
+    if(preview?.id===t.id&&previewUrl&&a&&!a.error&&!previewLoading){
+      if(a.paused)void a.play().catch(reportPlayFailure);else a.pause();
+      return;
+    }
+    if(preview?.id===t.id&&previewLoading)return;
+    const request=++previewRequest.current;
+    a?.pause();
+    setPreview(t);setPreviewUrl("");setPreviewPlaying(false);setPreviewIssue("");setPreviewLoading(true);
+    try{
+      const r=await musicApi<{url:string}>("/tracks/"+encodeURIComponent(t.id)+"/preview");
+      if(request!==previewRequest.current)return;
+      if(getPair()){closePreview();return;}
+      if(!r?.url)throw new Error("Không nhận được link nghe thử.");
+      setPreviewUrl(r.url);
+    }catch(e){if(request===previewRequest.current)setPreviewIssue(err(e));}
+    finally{if(request===previewRequest.current)setPreviewLoading(false);}
+  }
   const saveEditing=()=>run(async()=>{if(!editing||!editing.name.trim())return;const body={name:editing.name,description:editing.description,shuffle:editing.shuffle,trackIds:editing.items.map(i=>i.trackId)};await musicApi(editing.id?"/playlists/"+editing.id:"/playlists",editing.id?"PATCH":"POST",body);setEditing(null);});
   const move=(from:number,to:number)=>setEditing(p=>{if(!p||to<0||to>=p.items.length||from<0||from>=p.items.length)return p;const items=[...p.items];items.splice(to,0,items.splice(from,1)[0]);return {...p,items};});
   const enabled=stores.filter(s=>s.enabled);
   if(!can)return <div className={panel+" text-sm text-neutral-500"}>Chỉ Admin/Owner được quản lý thư viện nhạc.</div>;
   return <div className="mx-auto max-w-[1450px] space-y-4 pb-20 text-neutral-900">
     <header className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#514c3e] text-xl text-white">♫</div><div><h1 className="text-xl font-semibold tracking-tight">Âm nhạc</h1><p className="text-xs text-neutral-500">The 1970 · Music Control</p></div></div><div className="flex gap-2"><span className="self-center text-xs text-neutral-500">{enabled.filter(s=>s.status==="PLAYING").length}/{enabled.length} đang phát</span><button className={btn} onClick={()=>run(async()=>{})} disabled={busy}>Làm mới</button></div></header>
-    <nav className="flex gap-1 overflow-x-auto rounded-xl border border-neutral-200 bg-white p-1">{tabs.map(t=><button key={t} onClick={()=>{setTab(t);setNotice("");}} className={"shrink-0 rounded-lg px-4 py-2 text-sm "+(tab===t?"bg-neutral-100 font-semibold text-neutral-900":"text-neutral-500 hover:bg-neutral-50")}>{t}</button>)}</nav>
+    <nav className="flex gap-1 overflow-x-auto rounded-xl border border-neutral-200 bg-white p-1">{tabs.map(t=><button key={t} onClick={()=>{if(t!=="Thư viện")closePreview();setTab(t);setNotice("");}} className={"shrink-0 rounded-lg px-4 py-2 text-sm "+(tab===t?"bg-neutral-100 font-semibold text-neutral-900":"text-neutral-500 hover:bg-neutral-50")}>{t}</button>)}</nav>
     {error&&<div role="alert" className="whitespace-pre-line rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}<button onClick={()=>setError("")} className="ml-3 underline">Đóng</button></div>}
     {(notice||progress)&&<div role="status" className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800">{progress||notice}</div>}
     {tab==="Tổng quan"&&<>
@@ -137,8 +185,7 @@ export default function MusicDashboard(){
     {tab==="Thư viện"&&<div className={panel+" space-y-3"}>
       <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex gap-1 rounded-lg bg-neutral-100 p-1">{[["","Tất cả"],["OWN","Nhạc của tôi"],["COLLECTION","1970 Collection"]].map(([v,n])=><button className={"rounded-md px-3 py-1.5 text-xs "+(source===v?"bg-white font-semibold shadow-sm":"text-neutral-500")} key={v} onClick={()=>{setSource(v);setOffset(0);setSelected([]);}}>{n}</button>)}</div><div className="flex gap-2"><input type="search" aria-label="Tìm bài hát" placeholder="Tên bài, nghệ sĩ…" className={field} value={query} onChange={e=>{setQuery(e.target.value);setOffset(0);}}/></div></div>
       <div className="rounded-lg border border-dashed border-neutral-300 p-3" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void uploadFiles(Array.from(e.dataTransfer.files));}}>
-        <div className="flex flex-wrap items-center gap-2"><input className={field+" min-w-48 flex-1"} value={license} placeholder="Giấy phép / quyền sử dụng nhạc của tôi" onChange={e=>setLicense(e.target.value)}/><label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)}/> Có quyền lưu trữ và phát thương mại</label></div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input hidden ref={input} type="file" multiple accept={acceptedMusic} onChange={e=>{void uploadFiles(Array.from(e.target.files||[]));e.target.value="";}}/>
           <input hidden ref={el=>{folder.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple onChange={e=>{void uploadFiles(Array.from(e.target.files||[]));e.target.value="";}}/>
           <input hidden ref={el=>{collection.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple onChange={e=>{void uploadFiles(Array.from(e.target.files||[]),true);e.target.value="";}}/>
@@ -147,11 +194,18 @@ export default function MusicDashboard(){
         </div>
       </div>
       {!library?.storageConfigured&&<p className="text-xs text-amber-700">Chưa cấu hình R2. Chức năng upload chỉ bật sau khi kết nối.</p>}
+      {preview&&<div className="sticky top-2 z-20 flex items-start gap-2 rounded-xl border border-neutral-200 bg-white p-2.5 shadow-sm">
+        <TrackIcon/><div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2"><p className="truncate text-xs font-semibold">{preview.title}</p><span className="text-[10px] text-neutral-500">{previewLoading?"Đang lấy link…":previewPlaying?"Đang phát nghe thử":previewUrl?"Nghe thử":"Chưa phát"}</span></div>
+          {previewUrl&&<audio ref={previewAudio} key={preview.id+previewUrl} controls preload="metadata" src={previewUrl} className="mt-1 h-9 w-full" onPlay={()=>{if(getPair())closePreview();}} onPlaying={()=>{setPreviewPlaying(true);setPreviewIssue("");}} onWaiting={()=>setPreviewPlaying(false)} onPause={()=>setPreviewPlaying(false)} onEnded={()=>setPreviewPlaying(false)} onError={e=>{setPreviewPlaying(false);setPreviewIssue("Lỗi phát âm thanh ("+(e.currentTarget.error?.code||"không rõ")+"). Kiểm tra định dạng hoặc kết nối R2.");}}/>}
+          {previewIssue&&<p role="alert" className="mt-1 text-[11px] text-amber-700">{previewIssue}</p>}
+        </div><button className={btn} onClick={closePreview}>Đóng</button>
+      </div>}
       {selected.length>0&&<div className="flex flex-wrap items-center gap-2 rounded-lg bg-neutral-50 p-2 text-xs"><b>{selected.length} đã chọn</b><select className={field} value={targetPlaylist} onChange={e=>setTargetPlaylist(e.target.value)}><option value="">Chọn playlist</option>{playlists.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className={btn} disabled={!targetPlaylist||busy} onClick={addToPlaylist}>Thêm vào playlist</button><button className={btn} disabled={busy} onClick={()=>run(async()=>{for(const id of selected)await musicApi("/tracks/"+id,"PATCH",{status:"HIDDEN"});setSelected([]);})}>Ẩn bài đã chọn</button><button className={btn} onClick={()=>setSelected([])}>Bỏ chọn</button></div>}
-      <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-xs"><thead className="border-b bg-neutral-50 text-neutral-500"><tr><th className="p-2"><input aria-label="Chọn trang" type="checkbox" checked={!!library?.tracks.length&&library.tracks.every(t=>selected.includes(t.id))} onChange={e=>setSelected(old=>e.target.checked?[...new Set([...old,...(library?.tracks.map(t=>t.id)||[])])]:old.filter(id=>!library?.tracks.some(t=>t.id===id)))}/></th><th className="p-2">Bài hát</th><th className="p-2">Thể loại</th><th className="p-2">Nguồn</th><th className="p-2 text-right">Thời lượng</th><th className="p-2 text-right">Thao tác</th></tr></thead><tbody>{library?.tracks.map(t=><tr key={t.id} className={"border-b border-neutral-100 "+(t.status==="HIDDEN"?"opacity-50":"")}><td className="p-2"><input aria-label={"Chọn "+t.title} type="checkbox" checked={selected.includes(t.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,t.id]:old.filter(id=>id!==t.id))}/></td><td className="p-2"><div className="flex items-center gap-2"><TrackIcon/><div><div className="font-medium">{t.title}</div><div className="text-neutral-500">{t.artist||"—"}</div></div></div></td><td className="p-2">{t.genre||"—"}</td><td className="p-2">{t.source==="COLLECTION"?"1970 Collection":"Nhạc của tôi"}<div className="text-[10px] text-neutral-500" title={t.license}>{t.license.slice(0,26)}</div>{t.sourceUrl&&<a href={t.sourceUrl} target="_blank" rel="noreferrer" className="text-[10px] text-neutral-500 underline">Nguồn</a>}</td><td className="p-2 text-right tabular-nums">{durationText(t.duration)}</td><td className="p-2"><div className="flex justify-end gap-1"><button className={btn} disabled={t.status!=="READY"} onClick={()=>choosePreview(t)} title="Nghe thử">▶</button><button className={btn} title="Yêu thích" onClick={()=>run(()=>musicApi("/tracks/"+t.id,"PATCH",{favorite:!t.favorite}))}>{t.favorite?"♥":"♡"}</button><button className={btn} onClick={()=>{const title=window.prompt("Tên bài hát",t.title);if(title?.trim()){const artist=window.prompt("Nghệ sĩ",t.artist);if(artist!==null)void run(()=>musicApi("/tracks/"+t.id,"PATCH",{title,artist}));}}}>Sửa</button><button className={btn} onClick={()=>run(()=>musicApi("/tracks/"+t.id,"PATCH",{status:t.status==="HIDDEN"?"READY":"HIDDEN"}))}>{t.status==="HIDDEN"?"Hiện":"Ẩn"}</button></div></td></tr>)}</tbody></table></div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-xs"><thead className="border-b bg-neutral-50 text-neutral-500"><tr><th className="p-2"><input aria-label="Chọn trang" type="checkbox" checked={!!library?.tracks.length&&library.tracks.every(t=>selected.includes(t.id))} onChange={e=>setSelected(old=>e.target.checked?[...new Set([...old,...(library?.tracks.map(t=>t.id)||[])])]:old.filter(id=>!library?.tracks.some(t=>t.id===id)))}/></th><th className="p-2">Bài hát</th><th className="p-2">Thể loại</th><th className="p-2">Nguồn</th><th className="p-2 text-right">Thời lượng</th><th className="p-2 text-right">Thao tác</th></tr></thead><tbody>{library?.tracks.map(t=><tr key={t.id} className={"border-b border-neutral-100 "+(t.status==="HIDDEN"?"opacity-50":"")}><td className="p-2"><input aria-label={"Chọn "+t.title} type="checkbox" checked={selected.includes(t.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,t.id]:old.filter(id=>id!==t.id))}/></td><td className="p-2"><div className="flex items-center gap-2"><TrackIcon/><div><div className="font-medium">{t.title}</div><div className="text-neutral-500">{t.artist||"—"}</div></div></div></td><td className="p-2">{t.genre||"—"}</td><td className="p-2">{t.source==="COLLECTION"?"1970 Collection":"Nhạc của tôi"}{t.license&&<div className="text-[10px] text-neutral-500" title={t.license}>{t.license.slice(0,26)}</div>}{t.sourceUrl&&<a href={t.sourceUrl} target="_blank" rel="noreferrer" className="text-[10px] text-neutral-500 underline">Nguồn</a>}</td><td className="p-2 text-right tabular-nums">{durationText(t.duration)}</td><td className="p-2"><div className="flex justify-end gap-1"><button className={btn+(preview?.id===t.id?" border-neutral-500":"")} disabled={t.status!=="READY"||(previewLoading&&preview?.id===t.id)} onClick={()=>void choosePreview(t)} title={preview?.id===t.id&&previewPlaying?"Tạm dừng nghe thử":"Nghe thử"} aria-label={(preview?.id===t.id&&previewPlaying?"Tạm dừng ":"Nghe thử ")+t.title}>{preview?.id===t.id?(previewLoading?"…":previewPlaying?"Ⅱ":"▶"):"▶"}</button><button className={btn} title="Yêu thích" onClick={()=>run(()=>musicApi("/tracks/"+t.id,"PATCH",{favorite:!t.favorite}))}>{t.favorite?"♥":"♡"}</button><button className={btn} onClick={()=>{const title=window.prompt("Tên bài hát",t.title);if(title?.trim()){const artist=window.prompt("Nghệ sĩ",t.artist);if(artist!==null)void run(()=>musicApi("/tracks/"+t.id,"PATCH",{title,artist}));}}}>Sửa</button><button className={btn} onClick={()=>run(()=>musicApi("/tracks/"+t.id,"PATCH",{status:t.status==="HIDDEN"?"READY":"HIDDEN"}))}>{t.status==="HIDDEN"?"Hiện":"Ẩn"}</button></div></td></tr>)}</tbody></table></div>
       {!library?.tracks.length&&<p className="py-8 text-center text-sm text-neutral-500">Chưa có bài hát phù hợp.</p>}
       <div className="flex items-center justify-between gap-2 text-xs text-neutral-500"><span>{library?.total??0} bài · {( (library?.bytes??0)/1024/1024).toFixed(1)} MB toàn thư viện</span><div className="flex gap-2"><button className={btn} disabled={offset<=0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Trước</button><button className={btn} disabled={offset+100>=(library?.total??0)} onClick={()=>setOffset(o=>o+100)}>Sau</button></div></div>
-      {preview&&previewUrl&&<div className="flex items-center gap-2 rounded-lg border p-2"><TrackIcon/><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{preview.title}</p><audio key={preview.id} controls src={previewUrl} className="mt-1 h-9 w-full"/></div><button className={btn} onClick={()=>{setPreview(null);setPreviewUrl("");}}>Đóng</button></div>}
+      
     </div>}
     {tab==="Playlist"&&<><div className="flex items-center justify-between"><h2 className="text-sm font-semibold">{playlists.length} playlist</h2><button className={primary} onClick={()=>setEditing({id:"",name:"",description:"",shuffle:true,items:[]})}>+ Playlist</button></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{playlists.map((p,i)=><button key={p.id} className={panel+" text-left hover:border-neutral-400"} onClick={()=>setEditing({...p,items:[...p.items]})}><div className="flex aspect-[2.5/1] items-center rounded-lg p-3 text-white" style={{background:["#675f4d","#566653","#4d5965","#705648"][i%4]}}><span className="text-3xl">◉</span><span className="ml-3 text-sm font-semibold">{p.name}</span></div><p className="mt-2 text-xs text-neutral-500">{p.items.length} bài · {p.shuffle?"Ngẫu nhiên":"Theo thứ tự"}</p></button>)}</div>{editing&&<div className={panel+" space-y-3"}><div className="flex flex-wrap gap-2"><input className={field+" min-w-48 flex-1"} placeholder="Tên playlist" value={editing.name} onChange={e=>setEditing(p=>p?{...p,name:e.target.value}:p)}/><input className={field+" flex-1"} placeholder="Mô tả" value={editing.description} onChange={e=>setEditing(p=>p?{...p,description:e.target.value}:p)}/><label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={editing.shuffle} onChange={e=>setEditing(p=>p?{...p,shuffle:e.target.checked}:p)}/> Phát ngẫu nhiên</label></div><p className="text-xs text-neutral-500">Thêm bài từ Thư viện → chọn bài → Thêm vào playlist. Kéo thả để đổi thứ tự.</p>{editing.items.map((i,n)=><div key={i.trackId} draggable onDragStart={()=>setDrag(n)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();move(drag,n);setDrag(-1);}} className="flex items-center gap-2 rounded-lg border p-2 text-xs"><span className="cursor-grab text-neutral-400">⠿</span><span className="w-5 text-neutral-400">{n+1}</span><div className="flex-1">{i.track.title} <span className="text-neutral-400">{i.track.artist}</span></div><button className={btn} onClick={()=>move(n,n-1)} disabled={n===0}>↑</button><button className={btn} onClick={()=>move(n,n+1)} disabled={n===editing.items.length-1}>↓</button><button className={btn} onClick={()=>setEditing(p=>p?{...p,items:p.items.filter(x=>x.trackId!==i.trackId)}:p)}>×</button></div>)}<div className="flex gap-2"><button className={primary} disabled={busy||!editing.name.trim()} onClick={saveEditing}>Lưu playlist</button><button className={btn} onClick={()=>setEditing(null)}>Đóng</button>{editing.id&&<button className={btn+" text-red-700"} onClick={()=>{if(window.confirm("Xóa playlist này? File nhạc không bị xóa."))void run(async()=>{await musicApi("/playlists/"+editing.id,"DELETE");setEditing(null);});}}>Xóa playlist</button>}</div></div>}</>}
     {tab==="Lịch phát"&&<><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Lịch theo chi nhánh · UTC+7</h2><select className={field} value={scheduleBranch} onChange={e=>setScheduleBranch(e.target.value)}><option value="">Tất cả điểm phát</option>{enabled.map(s=><option key={s.branchId} value={s.branchId}>{s.branchName}</option>)}</select></div>{enabled.filter(s=>!scheduleBranch||s.branchId===scheduleBranch).map(s=><ScheduleEditor key={s.branchId} store={s} playlists={playlists} run={run}/>)}{!enabled.length&&<p className="text-xs text-neutral-500">Bật điểm phát trong Thiết bị trước.</p>}</>}

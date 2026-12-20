@@ -35,21 +35,33 @@ body {
   overscroll-behavior-y: none;
 }
 
-/* One bounded mobile viewport; desktop body/layout remains unchanged. */
+/* Lock only mobile routes to one scrolling surface. The desktop remains unchanged. */
+html:has(.mobile-app-shell),
+body:has(.mobile-app-shell) {
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #f5f5f4;
+}
+
+/* Anchor to the layout viewport instead of storing the last visualViewport height. */
 .mobile-app-shell {
   position: fixed;
-  top: var(--mobile-viewport-top, 0px);
-  left: 0;
-  right: 0;
-  height: 100vh;
-  height: 100dvh;
-  height: var(--mobile-viewport-height, 100dvh);
+  inset: 0;
+  height: auto;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: #f5f5f4;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+
+/* Only a genuinely open text keyboard may temporarily change the viewport. */
+.mobile-app-shell[data-keyboard-open="true"] {
+  top: var(--mobile-keyboard-top, 0px);
+  bottom: auto;
+  height: var(--mobile-keyboard-height);
 }
 
 /* Reports previously had no safe-area top padding. Other routes may own it. */
@@ -69,7 +81,8 @@ body {
 
 .mobile-app-content {
   min-height: 100%;
-  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  /* Footer participates in flex layout; no global footer spacer is needed. */
+  padding-bottom: 0;
 }
 
 /* Avoid iOS auto-zoom on report date fields without disabling pinch zoom. */
@@ -77,9 +90,27 @@ body {
   font-size: max(16px, 1em);
 }
 
+/* Reserve exactly the measured height of the real footer, including safe area.
+   Pages without a nav (e.g. login) retain the entire viewport. */
+.mobile-app-shell > #mobile-bottom-nav-host {
+  position: relative;
+  z-index: 50;
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.mobile-app-shell > #mobile-bottom-nav-host:empty {
+  display: none;
+}
+
 .mobile-app-bottom-nav {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  padding-bottom: 10px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-app-shell[data-keyboard-open="true"] .mobile-app-bottom-nav {
+  padding-bottom: 10px;
 }
