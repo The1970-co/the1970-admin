@@ -1,7 +1,7 @@
 "use client";
 
 import { getCurrentUserFromStorage, getCurrentUserPermissions } from "@/lib/current-user";
-import { BarChart3, Bot, ClipboardCheck, ClipboardList, Home, ShoppingBag, User } from "lucide-react";
+import { BarChart3, Bot, ClipboardCheck, ClipboardList, Home, Music2, ShoppingBag, User } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useMemo, useState } from "react";
@@ -11,6 +11,7 @@ const FULL_NAV_ITEMS = [
   { label: "Home", href: "/mobile", icon: Home, match: ["/mobile"], permissionKey: "mobile.nav.home" },
   { label: "Báo cáo", href: "/mobile/reports/overview", icon: BarChart3, match: ["/mobile/reports"], permissionKey: "mobile.nav.reports" },
   { label: "Auto", href: "/mobile/autopilot", icon: Bot, match: ["/mobile/autopilot"], permissionKey: "mobile.nav.autopilot", autopilotOnly: true },
+  { label: "Music", href: "/mobile/music", icon: Music2, match: ["/mobile/music"], permissionKey: "menu.music", adminOnly: true },
   { label: "Đơn", href: "/mobile/orders", icon: ShoppingBag, match: ["/mobile/orders"], permissionKey: "mobile.nav.orders" },
   { label: "Kiểm", href: "/mobile/stocktake", icon: ClipboardCheck, match: ["/mobile/stocktake"], permissionKey: "mobile.nav.stocktake" },
   { label: "Lịch sử", href: "/mobile/stocktake-history", icon: ClipboardList, match: ["/mobile/stocktake-history"], permissionKey: "mobile.nav.history" },
@@ -51,20 +52,21 @@ function getMobileNavItems(user: any) {
   if (!user) return [];
   if (isOwnerOrAdmin(user)) return FULL_NAV_ITEMS;
 
+  const permittedItems=FULL_NAV_ITEMS.filter(item=>!item.adminOnly);
   const keys = getCurrentUserPermissions(user, user?.activeBranchId || user?.branchId);
-  if (keys.includes("*")) return FULL_NAV_ITEMS;
+  if (keys.includes("*")) return permittedItems;
 
   const hasExplicitMobileNavConfig = keys.some((key) => String(key).startsWith("mobile.nav."));
 
   // Backward compatible: tài khoản cũ chưa được gán bộ quyền mobile.nav.*
   // vẫn dùng menu cũ. Khi đã có ít nhất 1 mobile.nav.* thì chỉ hiện đúng các mục được cấp.
   if (!hasExplicitMobileNavConfig) {
-    return FULL_NAV_ITEMS.filter(
+    return permittedItems.filter(
       (item) => !item.autopilotOnly || canSeeAutopilot(user),
     );
   }
 
-  return FULL_NAV_ITEMS.filter((item) => {
+  return permittedItems.filter((item) => {
     if (!keys.includes(item.permissionKey)) return false;
     if (item.autopilotOnly && !canSeeAutopilot(user)) return false;
     return true;
@@ -113,10 +115,16 @@ function isActive(pathname: string, item: (typeof FULL_NAV_ITEMS)[number]) {
 export default function MobileBottomNav() {
   const pathname = usePathname() || "";
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  const [user,setUser]=useState<any>(null);
   useLayoutEffect(() => {
+    const syncUser=()=>setUser(getCurrentUserFromStorage());
     setPortalTarget(document.getElementById("mobile-bottom-nav-host"));
+    syncUser();
+    window.addEventListener("the1970:auth-changed",syncUser);
+    window.addEventListener("storage",syncUser);
+    window.addEventListener("focus",syncUser);
+    return()=>{window.removeEventListener("the1970:auth-changed",syncUser);window.removeEventListener("storage",syncUser);window.removeEventListener("focus",syncUser);};
   }, []);
-  const user = typeof window === "undefined" ? null : getCurrentUserFromStorage();
   const stocktakeOnly = useMemo(() => isStocktakeOnlyUser(user), [user]);
   const items = useMemo(
     () => (stocktakeOnly ? STOCKTAKE_ONLY_NAV_ITEMS : getMobileNavItems(user)),
@@ -135,13 +143,14 @@ export default function MobileBottomNav() {
               ? "grid-cols-5"
               : items.length === 6
                 ? "grid-cols-6"
-                : "grid-cols-7";
+                : items.length === 7 ? "grid-cols-7" : "grid-cols-8";
+  const compact=items.length>7;
 
   if (!items.length || !portalTarget) return null;
 
   return createPortal(
-    <nav className="mobile-app-bottom-nav z-50 border-t border-neutral-200 bg-white px-3 pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.08)]">
-      <div className={`mx-auto grid max-w-md ${gridCols} gap-1 rounded-[1.5rem] bg-neutral-100 p-1`}>
+    <nav aria-label="Điều hướng app" className={`mobile-app-bottom-nav z-50 border-t border-neutral-200 bg-white pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.08)] ${compact?"px-2":"px-3"}`}>
+      <div className={`mx-auto grid max-w-md ${gridCols} ${compact?"gap-0.5":"gap-1"} rounded-[1.5rem] bg-neutral-100 p-1`}>
         {items.map((item) => {
           const active = isActive(pathname, item as any);
           const Icon = item.icon;
@@ -150,12 +159,13 @@ export default function MobileBottomNav() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex min-h-[54px] flex-col items-center justify-center rounded-[1.15rem] px-0.5 text-[10px] font-bold transition active:scale-[0.96] ${
+              aria-current={active?"page":undefined}
+              className={`flex min-h-[54px] min-w-0 flex-col items-center justify-center rounded-[1.15rem] px-0.5 font-bold transition active:scale-[0.96] ${compact?"text-[9px]":"text-[10px]"} ${
                 active ? "bg-neutral-950 text-white shadow-sm" : "text-neutral-500"
               }`}
             >
-              <Icon className="mb-1 h-5 w-5" />
-              <span className="leading-none">{item.label}</span>
+              <Icon className={compact?"mb-1 h-[18px] w-[18px]":"mb-1 h-5 w-5"} />
+              <span className="whitespace-nowrap leading-none">{item.label}</span>
             </Link>
           );
         })}

@@ -142,7 +142,7 @@ export default function MusicDashboard(){
           else await musicApi("/playlists","POST",{name,description:"1970 Collection · WSOS CC0",shuffle:true,trackIds:ids});
         }
       }
-      setNotice(`Nhập thành công ${count}/${files.length} bài (${duplicates} trùng đã bỏ qua upload).`);
+      setNotice(count?`Nhập thành công ${count}/${files.length} bài (${duplicates} trùng đã bỏ qua upload).`:"");
       if(failures.length)setError(failures.slice(0,6).join("\n")+(failures.length>6?"\nCòn "+(failures.length-6)+" file lỗi.":""));
     }catch(e){setError(err(e));}
     finally{setProgress("");setBusy(false);await Promise.allSettled([refreshLibrary(),refreshPlaylists()]);}
@@ -190,7 +190,7 @@ export default function MusicDashboard(){
           <input hidden ref={el=>{folder.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple onChange={e=>{void uploadFiles(Array.from(e.target.files||[]));e.target.value="";}}/>
           <input hidden ref={el=>{collection.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple onChange={e=>{void uploadFiles(Array.from(e.target.files||[]),true);e.target.value="";}}/>
           <button className={primary} disabled={busy||!library?.storageConfigured} onClick={()=>input.current?.click()}>↑ Upload nhạc</button><button className={btn} disabled={busy||!library?.storageConfigured} onClick={()=>folder.current?.click()}>Chọn thư mục</button><button className={btn+" border-[#b9ac92] text-[#695b45]"} disabled={busy||!library?.storageConfigured} onClick={()=>collection.current?.click()}>Nhập 1970 Collection</button>
-          <span className="text-[11px] text-neutral-500">Kéo thả file · MP3, M4A, MP4, WEBM… · tối đa 80 MB/file</span>
+          <span className="text-[11px] text-neutral-500">Kéo thả file · MP3, M4A, MP4, WEBM… · tối đa 1 GB/file · 24 giờ</span>
         </div>
       </div>
       {!library?.storageConfigured&&<p className="text-xs text-amber-700">Chưa cấu hình R2. Chức năng upload chỉ bật sau khi kết nối.</p>}
