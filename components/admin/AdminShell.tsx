@@ -6,11 +6,10 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import WorkspaceTabs from "@/components/admin/layout/WorkspaceTabs";
 import BranchTransferNotifications from "@/components/admin/BranchTransferNotifications";
-import { getRoleLabel } from "@/lib/authz";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import { getRequiredPermissionForPath } from "@/lib/route-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
-import { getCurrentUserBranchOptions, getCurrentUserBranchRole } from "@/lib/current-user";
+import { getCurrentUserBranchOptions, getCurrentUserBranchLabel } from "@/lib/current-user";
 
 type MenuItem = {
   href?: string;
@@ -408,16 +407,15 @@ export default function AdminShell({ children, title }: { children: React.ReactN
     if (firstHref && pathname !== firstHref) router.replace(firstHref);
   }, [checked, loading, user, canAccessCurrentRoute, visibleMenu, pathname, router]);
 
-  const initials = useMemo(() => {
-    if (!user?.name) return "U";
-    return user.name.split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase();
-  }, [user]);
+  const staffName = normalizeDisplayName(user?.name) || "Tài khoản";
+  const initials = staffName.split(/\s+/).map((part: string) => part[0]).join("").slice(0, 2);
 
   const branchOptions = useMemo(() => getCurrentUserBranchOptions(user), [user]);
-  const activeBranchRole = useMemo(
-    () => getCurrentUserBranchRole(user, activeBranchId) || userRoles(user)[0],
-    [user, activeBranchId],
-  );
+  const selectedBranch = branchOptions.find((option) => option.branchId === activeBranchId)
+    || branchOptions[0];
+  const workingBranchName = selectedBranch?.branchName
+    || (activeBranchId ? getCurrentUserBranchLabel(user, activeBranchId) : "")
+    || (admin ? "Toàn hệ thống" : "Chưa chọn chi nhánh");
 
   if (!mounted || !checked || loading) {
     return (
@@ -486,42 +484,37 @@ export default function AdminShell({ children, title }: { children: React.ReactN
                 </div>
               </div>
 
-              {/* The global music host portals here; no floating overlay over POS. */}
-              <div id="ops-music-player-host" className="min-w-0 w-full max-w-[300px] md:min-w-[190px] md:w-auto md:flex-1 empty:hidden" />
+              {/* Keep the global music player beside the working-branch controls. */}
+              <div className="contents md:ml-auto md:flex md:min-w-0 md:max-w-full md:flex-wrap md:items-center md:justify-end md:gap-3">
+                <div id="ops-music-player-host" className="min-w-0 w-full max-w-[300px] empty:hidden md:w-[300px] md:text-right md:[&>aside]:text-left" />
 
-              <div className="hidden flex-col gap-3 md:flex md:flex-row md:items-center">
-                <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-2.5">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-900 text-sm font-semibold text-white">{initials}</div>
-                  <div className="leading-tight">
-                    <div className="text-sm font-medium text-neutral-900">{getHeaderStaffName(user)}</div>
-                    <div className="mt-1 text-xs text-neutral-500">Chi nhánh làm việc</div>
+                <div className="hidden min-w-0 max-w-full gap-2 md:flex md:flex-row md:flex-wrap md:items-center md:justify-end">
+                  <div className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-neutral-200 bg-white px-2.5 py-1.5">
+                    <div aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-xs font-semibold text-white">{initials}</div>
+                    <div className="min-w-0 max-w-[180px]">
+                      <div title={staffName} className="truncate text-xs font-semibold leading-4 text-neutral-900">{staffName}</div>
+                      {branchOptions.length > 1 ? (
+                        <select
+                          value={selectedBranch?.branchId || ""}
+                          onChange={(event) => setActiveBranchId(event.target.value)}
+                          className="block max-w-full cursor-pointer rounded border-0 bg-transparent py-0 pr-1 text-[11px] leading-4 text-neutral-500 focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-400"
+                          aria-label="Chi nhánh làm việc"
+                          title="Đổi chi nhánh làm việc"
+                        >
+                          {branchOptions.map((option) => (
+                            <option key={option.branchId} value={option.branchId}>{option.branchName}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div title={workingBranchName} className="truncate text-[11px] leading-4 text-neutral-500">{workingBranchName}</div>
+                      )}
+                    </div>
                   </div>
+
+                  <button type="button" onClick={logout} className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-medium text-neutral-600 transition hover:bg-neutral-50">
+                    Đăng xuất
+                  </button>
                 </div>
-
-                {branchOptions.length > 1 ? (
-                  <select
-                    value={activeBranchId || branchOptions[0]?.branchId || ""}
-                    onChange={(event) => setActiveBranchId(event.target.value)}
-                    className="max-w-[280px] rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm font-semibold text-neutral-800 outline-none transition hover:bg-neutral-50"
-                    title="Đổi chi nhánh làm việc"
-                  >
-                    {branchOptions.map((option) => (
-                      <option key={option.branchId} value={option.branchId}>
-                        {option.branchName} — {getRoleLabel(option.role)}
-                      </option>
-                    ))}
-                  </select>
-                ) : branchOptions.length === 1 ? (
-                  <div className="rounded-2xl bg-neutral-100 px-4 py-3 text-sm text-neutral-700">
-                    {branchOptions[0].branchName} — {getRoleLabel(branchOptions[0].role)}
-                  </div>
-                ) : userRoles(user).length ? (
-                  <div className="rounded-2xl bg-neutral-100 px-4 py-3 text-sm text-neutral-700">{getRoleLabel(activeBranchRole)}</div>
-                ) : null}
-
-                <button onClick={logout} className="rounded-2xl border border-neutral-300 bg-white px-4 py-3 text-sm text-neutral-700 transition hover:bg-neutral-50">
-                  Đăng xuất
-                </button>
               </div>
             </div>
           </header>
