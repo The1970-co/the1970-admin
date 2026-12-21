@@ -4677,7 +4677,47 @@ function getOrderExportRows(
   });
 }
 
+function downloadSalesSheet(orders: NormalizedOrder[]) {
+  const data: (string | number | null)[][] = [
+    ["Ngày/tháng/năm", "Tên khách", "SĐT", "Tên NV bán", "Tên sản phẩm", "Số lượng", "Đơn giá", "Tổng tiền đơn hàng"],
+  ];
+  const dateVN = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric",
+  });
+  for (const order of orders) {
+    const [day, month, year] = dateVN.format(new Date(order.createdAt)).split("/").map(Number);
+    const serial = Date.UTC(year, month - 1, day) / 86400000 + 25569;
+    const staff = order._assignedStaffRawName || order._createdByName || "";
+    const items = order.items?.length ? order.items : [null];
+    items.forEach((item: any, index: number) => {
+      data.push([
+        serial, order.customerName || "", String(order.customerPhone ?? ""), staff,
+        item ? getProductItemProductName(item) || item.sku || "" : "",
+        item ? getItemQuantity(item) : null,
+        item ? Number(item.unitPrice ?? item.price ?? getItemUnitPrice(item)) : null,
+        index === 0 ? orderGrandValue(order) : null,
+      ]);
+    });
+  }
+  const sheet = XLSX.utils.aoa_to_sheet(data);
+  sheet["!cols"] = [18, 28, 18, 26, 48, 12, 18, 24].map(wch => ({ wch }));
+  sheet["!autofilter"] = { ref: 'A1:H' + data.length };
+  for (let row = 2; row <= data.length; row++) {
+    sheet['A' + row].z = "dd/mm/yyyy";
+    for (const col of ["G", "H"]) {
+      const cell = sheet[col + row];
+      if (cell) cell.z = "#,##0";
+    }
+  }
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Chi tiết bán hàng");
+  XLSX.writeFile(workbook, "chi_tiet_ban_hang_" + Date.now() + ".xlsx");
+  return orders.length;
+}
+
+
 function exportOrdersExcel({
+  salesOnly,
   orders,
   branches,
   columns,
@@ -4686,6 +4726,7 @@ function exportOrdersExcel({
   includeItemSheet,
   sortMode,
 }: {
+  salesOnly: boolean;
   orders: NormalizedOrder[];
   branches: BranchItem[];
   columns: OrderExportColumnState;
@@ -4704,6 +4745,7 @@ function exportOrdersExcel({
     );
   });
 
+  if (salesOnly) return downloadSalesSheet(sortedOrders);
   const rows = getOrderExportRows(sortedOrders, branches, columns);
   const wb = XLSX.utils.book_new();
 
@@ -4886,6 +4928,7 @@ export default function OrdersPageClient() {
   const [assigningOrders, setAssigningOrders] = useState(false);
 
   const [exportOpen, setExportOpen] = useState(false);
+  const [salesOnly, setSalesOnly] = useState(true);
   const [exportScope, setExportScope] = useState<OrderExportScope>("filtered");
   const [exportBranchIds, setExportBranchIds] = useState<string[]>([]);
   const [exportColumns, setExportColumns] = useState<OrderExportColumnState>({
@@ -7735,6 +7778,7 @@ export default function OrdersPageClient() {
         : branches;
 
       const rowCount = exportOrdersExcel({
+        salesOnly,
         orders: sourceOrders,
         branches: branchListForExport.length ? branchListForExport : branches,
         columns: exportColumns,
@@ -10164,7 +10208,17 @@ getPaidRevenueAmount(o)
                 </div>
                 <div className="space-y-5">
                   <Panel className="bg-neutral-50 p-4">
-                    <div className="grid gap-3 md:grid-cols-5">
+                    <label className="flex items-center gap-2 text-sm font-semibold">
+                      <input type="checkbox" checked={salesOnly} onChange={e => setSalesOnly(e.target.checked)} />
+                      Chi tiết bán hàng · 1 sheet
+                    </label>
+                    {salesOnly && (
+                      <p className="mt-2 text-sm text-neutral-600">
+                        Ngày, tên khách, SĐT, NV bán, sản phẩm, số lượng, đơn giá và tổng đơn.
+                        Tổng tiền chỉ ghi ở dòng đầu mỗi đơn. Bỏ chọn để dùng mẫu khác.
+                      </p>
+                    )}
+                    <div className={salesOnly ? "hidden" : "mt-3 grid gap-3 md:grid-cols-5"}>
                       <Button
                         variant="secondary"
                         onClick={() => applyOrderExportPreset("management")}
@@ -10389,6 +10443,7 @@ getPaidRevenueAmount(o)
                         Sheet & sắp xếp
                       </p>
                       <div className="mt-3 space-y-2 text-sm">
+                        <div hidden={salesOnly} className="space-y-2">
                         <label className="flex items-center gap-2">
                           <input
                             type="checkbox"
@@ -10419,6 +10474,7 @@ getPaidRevenueAmount(o)
                           />
                           Sheet sản phẩm trong đơn
                         </label>
+                        </div>
                         <select
                           className="mt-2 w-full rounded-2xl border border-neutral-300 px-3 py-2 outline-none"
                           value={exportSortMode}
@@ -10438,6 +10494,7 @@ getPaidRevenueAmount(o)
                     </Panel>
                   </div>
 
+                  {!salesOnly && (
                   <Panel className="p-4">
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <p className="text-sm font-semibold text-neutral-900">
@@ -10503,6 +10560,7 @@ getPaidRevenueAmount(o)
                         ))}
                     </div>
                   </Panel>
+                  )}
 
                   <div className="flex flex-col gap-3 rounded-3xl border border-neutral-200 bg-neutral-50 p-4 md:flex-row md:items-center md:justify-between">
                     <div className="text-sm text-neutral-600">
