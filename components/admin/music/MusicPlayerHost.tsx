@@ -1,23 +1,45 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { desktopDeviceInfo, getBrowserDeviceKey, getPair, isAdmin, musicApi, MusicHttpError, Pair, savePair, statusLabel, storePath, type DeviceRegistration } from "@/lib/music/api";
+import { desktopDeviceInfo, getBrowserDeviceKey, getPair, isAdmin, musicApi, MusicHttpError, Pair, savePair, statusLabel, storePath, type DeviceRegistration, type StaffPlaylist } from "@/lib/music/api";
 
-import { Vinyl } from "./MusicStudioControls";
+import { StudioIcon, Vinyl } from "./MusicStudioControls";
 import styles from "./MusicStudio.module.css";
 
-type Intent={revision:number;playing:boolean;volume:number;track:{id:string;title:string;artist:string;duration:number}|null;url:string|null;leaseMs:number};
+type Intent={revision:number;playing:boolean;volume:number;playlistId?:string|null;localControl?:boolean;staffPaused?:boolean;track:{id:string;title:string;artist:string;duration:number}|null;url:string|null;leaseMs:number};
 const WATCHDOG=26000;
 const TICK=1500;
 const ACK_DELAY=60;
 const REGISTRY_TICK=10000;
 const SELECTED_DISABLED_TICK=2000;
 const VOLUME_DEBOUNCE=160;
+type LocalAction="PAUSE"|"RESUME"|"PLAYLIST";
+function StaffPicker({playlists,loading,issue,current,busy,onClose,onSelect,onRefresh}:{playlists:StaffPlaylist[];loading:boolean;issue:string;current:string|null;busy:boolean;onClose:()=>void;onSelect:(id:string)=>void;onRefresh:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [query,setQuery]=useState("");
+  useEffect(()=>{const el=dialog.current;if(!el)return;el.showModal();return()=>{if(el.open)el.close();};},[]);
+  const matches=playlists.filter(p=>p.name.toLocaleLowerCase("vi").includes(query.trim().toLocaleLowerCase("vi")));
+  return <dialog ref={dialog} className={styles.playlistDialog} aria-label="Playlist được Admin cấp quyền" onCancel={e=>{e.preventDefault();if(!busy)onClose();}} onClick={e=>{if(e.target===e.currentTarget&&!busy)onClose();}}>
+    <div className={styles.playlistPanel}>
+      <header className={styles.playlistPanelHead}><div><h2 className={styles.playlistPanelTitle}>Chọn playlist</h2><p className={styles.playlistPanelBranch}>Playlist được Admin cấp quyền</p></div><button type="button" className={styles.playlistClose} aria-label="Đóng" disabled={busy} onClick={onClose}><StudioIcon name="close" size={19}/></button></header>
+      <div className={styles.playlistSearchBox}><input type="search" value={query} onChange={e=>setQuery(e.target.value)} className={styles.playlistSearch} placeholder="Tìm playlist…" aria-label="Tìm playlist"/></div>
+      <div className={styles.playlistOptions}>
+        {loading?<p className={styles.playlistEmpty}>Đang tải playlist…</p>:!issue&&!matches.length?<p className={styles.playlistEmpty}>{query?"Không tìm thấy playlist.":"Admin chưa cấp playlist có bài sẵn sàng."}</p>:null}
+        {!loading&&matches.map(p=><button type="button" key={p.id} className={styles.playlistOption} disabled={busy} onClick={()=>onSelect(p.id)} aria-label={"Phát "+p.name}><span className={styles.playlistGlyph}><StudioIcon name="music" size={18}/></span><span className={styles.playlistOptionText}><span className={styles.playlistOptionName}>{p.name}</span>{p.id===current&&<span className={styles.playlistOptionMeta}>Hiện tại</span>}</span><StudioIcon name="play" size={18}/></button>)}
+      </div>
+      <footer className={styles.playlistPanelFoot}>{issue&&<p className={styles.playlistMessage} role="alert">{issue}</p>}<p className={styles.playlistMessage}>Chọn playlist sẽ phát tại máy này và chuyển sang chế độ thủ công.</p><button type="button" className={styles.playlistApply} disabled={busy||loading} onClick={onRefresh}><StudioIcon name="refresh" size={16}/>Làm mới danh sách</button></footer>
+    </div>
+  </dialog>;
+}
 export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{user:any;activeBranchId:string;pathname:string;checked:boolean}){
   const [pair,setPair]=useState<Pair|null>(null);
   const [info,setInfo]=useState<{title:string;artist:string;volume:number;status:string;error:string;ready:boolean}>({title:"",artist:"",volume:55,status:"STOPPED",error:"",ready:false});
+  const [localState,setLocalState]=useState({enabled:false,playing:false,paused:false,playlistId:null as string|null});
+  const [commandBusy,setCommandBusy]=useState(false),[commandError,setCommandError]=useState("");
+  const [pickerOpen,setPickerOpen]=useState(false),[pickerLoading,setPickerLoading]=useState(false),[staffPlaylists,setStaffPlaylists]=useState<StaffPlaylist[]>([]);
+  const pickerRequest=useRef(0);
   const audioRef=useRef<HTMLAudioElement|null>(null);
-  const controlRef=useRef<{adjust:(delta:number)=>void;setVolume:(value:number)=>void;commitVolume:()=>void}|null>(null);
+  const controlRef=useRef<{adjust:(delta:number)=>void;setVolume:(value:number)=>void;commitVolume:()=>void;localCommand:(action:LocalAction,playlistId?:string)=>Promise<void>;list:()=>Promise<StaffPlaylist[]>}|null>(null);
   const [header,setHeader]=useState<HTMLElement|null>(null);
   const [registration,setRegistration]=useState<DeviceRegistration|null>(null);
   const sessionUser=String(user?.id||user?.sub||"");
@@ -94,6 +116,8 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
     const leaseId=crypto.randomUUID();
     let disposed=false,inFlight=false,lastOk=0,revision=-1,loadedTrackId="",status="STOPPED",error="",desired=false,advance=false,refreshUrl=false,volume=55,title="",artist="",lastPos=0,lastProgress=0;
     const creds={deviceKey:pair.deviceKey,leaseId};
+    let localControl=false,staffPaused=false,localPlaylistId:string|null=null,localInFlight=false,localPendingRevision:number|null=null,localRefresh=false;
+    setLocalState({enabled:false,playing:false,paused:false,playlistId:null});setCommandBusy(false);setCommandError("");setPickerOpen(false);setStaffPlaylists([]);pickerRequest.current++;
     let playPending=false,sourceEpoch=0,serverVolume=55,volumeEpoch=0,queuedVolume:number|null=null,sendingVolume=false,volumeError="";
     let volumeTimer:ReturnType<typeof setTimeout>|null=null;
     let ackTimer:ReturnType<typeof setTimeout>|null=null;
@@ -110,7 +134,28 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
       },ACK_DELAY);
     }
     const leaseFresh=()=>Boolean(lastOk&&Date.now()-lastOk<=WATCHDOG);
-    const publish=()=>{if(!disposed)setInfo({title,artist,volume,status,error:volumeError||error,ready:leaseFresh()});};
+    const publish=()=>{if(!disposed){
+      setInfo({title,artist,volume,status,error:volumeError||error,ready:leaseFresh()});
+      setLocalState({enabled:localControl&&leaseFresh(),playing:desired,paused:staffPaused,playlistId:localPlaylistId});
+    }};
+    async function localCommand(action:LocalAction,playlistId?:string){
+      if(disposed||!localControl||!leaseFresh()||localInFlight||localPendingRevision!==null)return;
+      localInFlight=true;setCommandBusy(true);setCommandError("");
+      try{
+        const result=await musicApi<{ok:boolean;revision:number}>(storePath(pair!.branchId,"/local"),"POST",{...creds,action,...(playlistId?{playlistId}:{})});
+        if(disposed)return;
+        localPendingRevision=result.revision;
+        if(action==="PLAYLIST"){setPickerOpen(false);pickerRequest.current++;}
+        localRefresh=true;
+      }catch(e:any){if(!disposed){setCommandError(e?.message||"Không gửi được lệnh.");setCommandBusy(false);}}
+      finally{localInFlight=false;if(!disposed&&!inFlight&&localRefresh){localRefresh=false;void tick();}}
+    }
+    async function list(){
+      if(disposed||!localControl||!leaseFresh())throw Error("Máy phát chưa kết nối.");
+      const r=await musicApi<{playlists:StaffPlaylist[]}>(storePath(pair!.branchId,"/local"),"POST",{...creds,action:"PLAYLISTS"});
+      if(disposed)throw Error("Máy phát đã đổi.");
+      return r.playlists;
+    }
     function applyVolume(target:number){
       try{a.volume=Math.max(0,Math.min(1,target/100));}catch{}
       volume=Math.round(a.volume*100);
@@ -185,7 +230,7 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
     function onTime(){if(Math.abs(a.currentTime-lastPos)>0.05){lastProgress=Date.now();lastPos=a.currentTime;}guard();}
     function guard(){
       if(!a.paused&&(!desired||!lastOk||Date.now()-lastOk>WATCHDOG))safePause("OFFLINE","Mất kết nối điều khiển.");
-      else if(!leaseFresh()&&lastOk){lastOk=0;publish();}
+      else if(!leaseFresh()&&lastOk){lastOk=0;localPendingRevision=null;if(!disposed)setCommandBusy(false);publish();}
       else if(desired&&!a.paused&&!a.ended&&lastProgress&&Date.now()-lastProgress>5000&&status==="PLAYING"){status="BUFFERING";publish();}
     }
     a.addEventListener("playing",onPlaying);a.addEventListener("waiting",onWaiting);a.addEventListener("stalled",onWaiting);
@@ -202,6 +247,8 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
         if(disposed){void musicApi(storePath(pair!.branchId,"/release"),"POST",creds).catch(()=>{});return;}
         if(Date.now()-started>WATCHDOG){desired=false;lastOk=0;safePause("OFFLINE","Phản hồi quá chậm.");return;}
         const oldRev=revision; lastOk=started;revision=res.revision;desired=res.playing;
+        localControl=res.localControl===true;staffPaused=res.staffPaused===true;localPlaylistId=res.playlistId||null;
+        if(localPendingRevision!==null&&revision>=localPendingRevision){localPendingRevision=null;setCommandBusy(false);}
         if(sentVolumeEpoch===volumeEpoch&&!sendingVolume&&queuedVolume===null){
           serverVolume=res.volume;volumeError="";applyVolume(serverVolume);
         }
@@ -220,13 +267,13 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
         if(disposed)return;
         const msg=e?.message||"Mất kết nối.";
         if(e instanceof MusicHttpError&&(e.status===403||e.status===401||e.status===409)){
-          desired=false;lastOk=0;safePause(e.status===409?"SYNCING":"OFFLINE",msg);
+          desired=false;lastOk=0;localPendingRevision=null;setCommandBusy(false);safePause(e.status===409?"SYNCING":"OFFLINE",msg);
         }else if(e instanceof MusicHttpError&&e.status===503){desired=false;lastOk=0;refreshUrl=true;safePause("ERROR",msg);}
         else if(!lastOk||Date.now()-lastOk>WATCHDOG){safePause("OFFLINE",msg);}
         else{error=msg;publish();}
-      }finally{inFlight=false;if(accepted)queueAck();}
+      }finally{inFlight=false;if(!disposed&&localRefresh){localRefresh=false;void tick();}else if(accepted)queueAck();}
     }
-    controlRef.current={adjust,setVolume,commitVolume};
+    controlRef.current={adjust,setVolume,commitVolume,localCommand,list};
     // Capture trusted gestures before navigation or a form submit destroys
     // the activation. Don't consume clicks or create a synthetic gesture.
     document.addEventListener("click",onGesture,true);
@@ -239,12 +286,22 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
     const poll=window.setInterval(tick,TICK),watch=window.setInterval(guard,1000);
     publish();void tick();
     return()=>{
-      disposed=true;clearVolumeTimer();if(ackTimer!==null)clearTimeout(ackTimer);desired=false;a.pause();a.removeAttribute("src");a.load();audioRef.current=null;controlRef.current=null;
+      disposed=true;pickerRequest.current++;setPickerOpen(false);setCommandBusy(false);setLocalState({enabled:false,playing:false,paused:false,playlistId:null});clearVolumeTimer();if(ackTimer!==null)clearTimeout(ackTimer);desired=false;a.pause();a.removeAttribute("src");a.load();audioRef.current=null;controlRef.current=null;
       clearInterval(poll);clearInterval(watch);document.removeEventListener("click",onGesture,true);document.removeEventListener("pointerup",onGesture,true);document.removeEventListener("keydown",onGesture,true);window.removeEventListener("focus",handleResume);window.removeEventListener("online",handleResume);window.removeEventListener("pagehide",onPageHide);document.removeEventListener("visibilitychange",handleResume);
       // If logout revoked JWT or unpaired, lease expires automatically.
       void musicApi(storePath(pair.branchId,"/release"),"POST",creds).catch(()=>{});
     };
   },[eligible,sessionUser,pair?.branchId,pair?.deviceKey]);
+  async function openPicker(){
+    const control=controlRef.current;
+    if(!control||!localState.enabled)return;
+    const sequence=++pickerRequest.current;
+    setPickerOpen(true);setPickerLoading(true);setCommandError("");setStaffPlaylists([]);
+    try{const choices=await control.list();if(sequence===pickerRequest.current&&controlRef.current===control)setStaffPlaylists(choices);}
+    catch(e:any){if(sequence===pickerRequest.current)setCommandError(e?.message||"Không tải được playlist.");}
+    finally{if(sequence===pickerRequest.current)setPickerLoading(false);}
+  }
+  const closePicker=()=>{pickerRequest.current++;setPickerOpen(false);setCommandError("");};
   if(!header?.isConnected||!canRegister)return null;
   if(!eligible){
     if(!registration?.machineCode)return null;
@@ -254,9 +311,13 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
     <Vinyl playing={info.status==="PLAYING"} size={29}/>
     <div className={styles.headerPlayerText}>
       <div className={styles.headerTrack} title={info.title||"Âm nhạc cửa hàng"}>{info.title||"Âm nhạc cửa hàng"}</div>
-      <div className={styles.headerStatus} title={info.error||statusLabel(info.status)}>{statusLabel(info.status)}{registration?.machineCode?" · "+registration.machineCode:""}</div>
-      {info.error&&<span className={styles.headerError} role="status" title={info.error}>{info.error}</span>}
+      <div className={styles.headerStatus} title={commandError||info.error||statusLabel(info.status)}>{statusLabel(info.status)}{registration?.machineCode?" · "+registration.machineCode:""}</div>
+      {(commandError||info.error)&&!pickerOpen&&<span className={styles.headerError} role="status" title={commandError||info.error}>{commandError||info.error}</span>}
     </div>
+    {localState.enabled&&<div className={styles.headerLocalControls}>
+      <button type="button" className={styles.headerLocalPlay} disabled={commandBusy||(!localState.playing&&!localState.paused)} aria-label={localState.playing?"Tạm dừng nhạc":"Phát lại nhạc"} title={localState.playing?"Tạm dừng nhạc":"Phát lại nhạc đã tạm dừng"} onClick={()=>void controlRef.current?.localCommand(localState.playing?"PAUSE":"RESUME")}><StudioIcon name={localState.playing?"pause":"play"} size={15}/></button>
+      <button type="button" className={styles.headerLocalPicker} disabled={commandBusy} aria-label="Chọn playlist được cấp" title="Chọn playlist được Admin cấp" onClick={()=>void openPicker()}><StudioIcon name="music" size={15}/></button>
+    </div>}
     <div className={styles.headerVolume} aria-label="Âm lượng máy phát">
       <div className={styles.headerVolumeButtons}>
         <button type="button" disabled={!info.ready||info.volume===0} aria-label="Giảm âm lượng" title="Giảm âm lượng 5%" onClick={()=>controlRef.current?.adjust(-5)}>−</button>
@@ -272,5 +333,6 @@ export default function MusicPlayerHost({user,activeBranchId,pathname,checked}:{
         onBlur={()=>controlRef.current?.commitVolume()}
       />
     </div>
+    {pickerOpen&&localState.enabled&&<StaffPicker playlists={staffPlaylists} loading={pickerLoading} issue={commandError} current={localState.playlistId} busy={commandBusy} onClose={closePicker} onSelect={id=>void controlRef.current?.localCommand("PLAYLIST",id)} onRefresh={()=>void openPicker()}/>}
   </aside>,header);
 }

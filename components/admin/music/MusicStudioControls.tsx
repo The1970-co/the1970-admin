@@ -35,7 +35,7 @@ export function PowerSwitch({enabled,disabled=false,onChange,label,pending}:{ena
   </button>;
 }
 export function requestedPlaying(s:Store){
-  return s.mode==="MANUAL"?Boolean(s.manualPlaylistId&&s.manualPlaying):s.desiredPlaying;
+  return !s.staffPaused&&(s.mode==="MANUAL"?Boolean(s.manualPlaylistId&&s.manualPlaying):s.desiredPlaying);
 }
 export function TransportControls({playing,auto,disabled=false,playDisabled=false,onCommand}:{playing:boolean;auto:boolean;disabled?:boolean;playDisabled?:boolean;onCommand:(action:string)=>void}){
   return <div className={styles.transport}>
