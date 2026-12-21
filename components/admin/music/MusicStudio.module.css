@@ -127,3 +127,121 @@
   /* Keep actual text fields >=16px to avoid iOS keyboard auto-zoom. */
   .studio input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]), .studio textarea { font-size:16px; }
 }
+
+/* Store player is part of the Operations header, never fixed over POS. */
+.headerPlayer {
+  display:flex; align-items:center; gap:8px; min-width:0; max-width:300px;
+  min-height:44px; border-radius:11px; padding:6px 8px; border:1px solid #e5e5e5;
+  background:#fafafa; box-sizing:border-box;
+}
+.headerPlayerText { flex:1; min-width:0; overflow:hidden; }
+.headerTrack { font-size:11px; line-height:1.35; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.headerStatus { font-size:10px; color:#737373; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.headerError { display:block; font-size:10px; color:#696969; line-height:1.2; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.headerVolume { flex:none; display:flex; flex-direction:column; align-items:stretch; gap:1px; width:88px; }
+.headerVolumeButtons { display:flex; justify-content:space-between; align-items:center; gap:2px; }
+.headerVolume button {
+  display:inline-flex; align-items:center; justify-content:center; width:23px; height:20px; padding:0;
+  border:0; border-radius:7px; color:#171717; background:#ededed; font-size:17px; line-height:1; font-weight:500;
+}
+.headerVolume button:hover:not(:disabled) { background:#dedede; }
+.headerVolume button:disabled { opacity:.38; }
+.headerVolumeValue { font-variant-numeric:tabular-nums; width:30px; text-align:center; font-size:10px; color:#454545; font-weight:600; }
+.headerVolumeSlider {
+  display:block; box-sizing:border-box; width:100%; height:15px; margin:0;
+  padding:0; accent-color:#171717; cursor:pointer; touch-action:pan-y;
+}
+.headerVolumeSlider:focus-visible { outline:2px solid #737373; outline-offset:2px; border-radius:8px; }
+.headerVolumeSlider:disabled { opacity:.45; cursor:default; }
+.machineBadge { display:inline-block; white-space:nowrap; font-size:10px; color:#737373; }
+.volumeFeedback { color:#737373; font-size:10px; margin:3px 0 0 26px; line-height:1.3; }
+
+/* Home uses pt-14 (56px) inside the native edge-to-edge mobile shell.
+   Use the same minimum on narrow screens, with larger notch inset if needed. */
+.mobileMusicPage { padding-top:calc(env(safe-area-inset-top, 0px) + 12px); }
+@media (max-width:767px) {
+  .mobileMusicPage { padding-top:max(56px, calc(env(safe-area-inset-top, 0px) + 12px)); }
+}
+
+/* Playlist source: compact section in the player, not a native select. */
+.playlistTrigger {
+  display:flex; align-items:center; gap:10px; width:100%; min-width:0;
+  padding:9px 10px; text-align:left; background:#f7f7f7; color:#171717;
+  border:1px solid #ededed; border-radius:11px; box-sizing:border-box;
+  transition:background .15s,border-color .15s;
+}
+.playlistTrigger:hover:not(:disabled) { background:#f0f0f0; border-color:#d9d9d9; }
+.playlistTrigger:disabled { cursor:not-allowed; }
+.playlistTrigger:disabled .playlistTriggerAction { opacity:.45; }
+.playlistGlyph {
+  display:flex; flex:none; align-items:center; justify-content:center;
+  width:34px; height:34px; border-radius:9px; background:#e9e9e9; color:#343434;
+}
+.playlistGlyph[data-active="true"] { background:#171717; color:#fff; }
+.playlistTriggerText { display:flex; flex:1; min-width:0; flex-direction:column; gap:2px; }
+.playlistTriggerLabel { display:block; color:#737373; font-size:10px; line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.playlistTriggerName { display:block; color:#171717; font-size:12px; line-height:1.35; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.playlistTriggerAction { display:flex; align-items:center; gap:4px; flex:none; font-size:11px; font-weight:600; line-height:1.3; color:#444; }
+
+/* Native modal dialog's top layer keeps it above the POS/mobile navigation.
+   Its internal list scrolls independently, so card height never jumps. */
+.playlistDialog {
+  box-sizing:border-box; position:fixed; inset:0; margin:auto;
+  width:min(440px,calc(100% - 32px)); max-width:440px;
+  max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px);
+  padding:0; border:1px solid #e1e1e1; border-radius:18px;
+  background:#fff; color:#171717; overflow:hidden;
+  box-shadow:0 20px 70px #0003; text-align:left;
+}
+.playlistDialog::backdrop { background:rgba(20,20,20,.36); }
+.playlistPanel {
+  box-sizing:border-box; display:flex; flex-direction:column; min-height:0;
+  max-height:min(600px,calc(100vh - 32px)); max-height:min(600px,calc(100dvh - 32px));
+}
+.playlistPanelHead { display:flex; justify-content:space-between; align-items:center; flex:none; gap:12px; padding:17px 18px 13px; }
+.playlistPanelTitle { margin:0; font-size:17px; line-height:1.3; letter-spacing:-.025em; font-weight:650; }
+.playlistPanelBranch { margin:3px 0 0; font-size:11px; color:#737373; font-weight:550; overflow-wrap:anywhere; }
+.playlistClose { display:grid; place-items:center; width:32px; height:32px; padding:0; flex:none; border:0; border-radius:50%; background:#f3f3f3; color:#444; }
+.playlistClose:hover { background:#e9e9e9; }
+.playlistClose:disabled { opacity:.4; }
+.playlistSearchBox { flex:none; display:flex; align-items:center; gap:8px; padding:0 11px; margin:0 18px 10px; border:1px solid #e7e7e7; border-radius:10px; background:#f7f7f7; color:#777; }
+.playlistSearchBox:focus-within { border-color:#8d8d8d; }
+.playlistSearchIcon { flex:none; display:flex; align-items:center; }
+.playlistSearch { width:100%; min-width:0; height:37px; padding:0; border:0; background:transparent; color:#171717; font-size:13px; outline:none; }
+.playlistSearch:focus-visible { outline:none !important; }
+.playlistSearch::placeholder { color:#777; }
+.playlistOptions {
+  flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+  padding:0 12px 8px; scrollbar-width:thin;
+}
+.playlistOption {
+  display:flex; align-items:center; gap:11px; width:100%; min-width:0; min-height:57px; padding:8px 9px;
+  margin:0 0 3px; border:1px solid transparent; border-radius:10px; color:#171717; background:#fff; text-align:left;
+}
+.playlistOption:hover:not(:disabled) { background:#f6f6f6; }
+.playlistOption[data-selected="true"] { background:#f2f2f2; border-color:#e1e1e1; }
+.playlistOption:disabled { opacity:.5; }
+.playlistOptionText { display:flex; flex-direction:column; min-width:0; flex:1; gap:3px; }
+.playlistOptionName { color:#171717; font-size:13px; line-height:1.35; font-weight:600; display:block; overflow-wrap:anywhere; }
+.playlistOptionMeta { color:#737373; font-size:11px; line-height:1.3; display:block; overflow-wrap:anywhere; }
+.playlistChoice { display:grid; flex:none; place-items:center; width:19px; height:19px; border:1px solid #d6d6d6; border-radius:50%; color:white; background:#fff; }
+.playlistChoice[data-selected="true"] { background:#171717; border-color:#171717; }
+.playlistEmpty { color:#737373; padding:26px 12px; margin:0; text-align:center; font-size:12px; }
+.playlistPanelFoot { flex:none; display:flex; flex-direction:column; gap:9px; padding:12px 18px 17px; border-top:1px solid #eee; background:white; }
+.playlistMessage { color:#666; font-size:11px; line-height:1.45; margin:0; }
+.playlistMessage[role="alert"] { color:#171717; background:#f2f2f2; padding:8px; border-radius:8px; }
+.playlistApply { display:flex; align-items:center; justify-content:center; gap:6px; min-height:41px; width:100%; padding:8px 12px; border:0; border-radius:10px; color:white; background:#171717; font-size:13px; font-weight:600; }
+.playlistApply:hover:not(:disabled) { background:#333; }
+.playlistApply:disabled { opacity:.38; }
+@media (max-width:640px) {
+  .playlistDialog { width:calc(100% - 16px); margin:auto auto max(8px, env(safe-area-inset-bottom, 0px)); border-radius:18px; }
+  .playlistPanel { max-height:min(620px,82vh); max-height:min(620px,82dvh); }
+  .playlistOption { min-height:57px; }
+  .playlistSearch { font-size:16px; }
+  .studio .playlistApply { font-size:13px !important; }
+}
+
+/* Keep feedback within the affected branch, without a page-wide banner. */
+.power[data-pending="true"]:disabled { opacity:1; cursor:progress; }
+.branchFeedback { min-height:1.2em; margin:0; font-size:11px; line-height:1.35; color:#666; overflow-wrap:anywhere; }
+.branchFeedback:empty { visibility:hidden; }

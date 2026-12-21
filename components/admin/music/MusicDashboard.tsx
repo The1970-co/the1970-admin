@@ -14,34 +14,117 @@ const field="min-w-0 max-w-full rounded-lg border border-neutral-200 bg-white px
 const panel="rounded-xl border border-neutral-200 bg-white p-4";
 const days=["CN","T2","T3","T4","T5","T6","T7"];
 const err=(e:unknown)=>e instanceof Error?e.message:"Có lỗi xảy ra.";
+type BranchOptions={label?:string;power?:boolean;devices?:boolean};
+type BranchJob={pending:boolean;label:string;power?:boolean;error?:string};
+type BranchRun=(f:()=>Promise<any>,options?:BranchOptions)=>void;
+type BranchRunner=(id:string,f:()=>Promise<any>,options?:BranchOptions)=>Promise<void>;
+type Confirmation={message:string;action:()=>Promise<any>;branchId?:string;options?:BranchOptions};
+function BranchFeedback({job}:{job?:BranchJob}){
+  return <p className={styles.branchFeedback} role={job?.error?"alert":"status"}>{job?.error|| (job?.pending&&job.power===undefined?job.label:"")}</p>;
+}
 function TrackIcon(){return <Vinyl size={32}/>;}
 function BranchStatus({store}:{store:Store}){return <StudioStatus status={store.status}/>;}
-function StoreCard({s,playlists,device,run,locked=false}:{s:Store;playlists:Playlist[];device?:MusicDevice;run:(f:()=>Promise<any>)=>void;locked?:boolean}){
-  const [volume,setVolume]=useState(s.volume);
-  useEffect(()=>setVolume(s.volume),[s.volume]);
-  const chosen=s.mode==="MANUAL"?s.manualPlaylistId:s.playlistId;
+function playlistKey(s:Store){return s.mode==="MANUAL"?s.manualPlaylistId:s.playlistId;}
+function readyCount(p:Playlist){return p.items.filter(i=>i.track.status==="READY").length;}
+function currentPlaylistName(s:Store,playlists:Playlist[]){
+  const id=playlistKey(s);
+  if(!id)return s.mode==="AUTO"?"Chưa đến khung giờ phát":"Chưa chọn playlist";
+  if(id.startsWith("system:track:"))return "Phát một bài";
+  return playlists.find(p=>p.id===id)?.name||s.playlistName||"Playlist đã chọn";
+}
+function searchKey(value:string){
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d").trim();
+}
+function PlaylistGlyph({active=false}:{active?:boolean}){
+  return <span className={styles.playlistGlyph} data-active={active}><StudioIcon name="music" size={18}/></span>;
+}
+function PlaylistPicker({store,playlists,locked,busy,issue,onClose,onSelect}:{store:Store;playlists:Playlist[];locked:boolean;busy:boolean;issue:string;onClose:()=>void;onSelect:(id:string)=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [query,setQuery]=useState("");
+  const [selectedId,setSelectedId]=useState("");
+  const currentId=playlistKey(store);
+  const selected=playlists.find(p=>p.id===selectedId);
+  const available=selected&&readyCount(selected)>0;
+  const restarting=Boolean(selectedId&&selectedId===currentId&&store.mode==="MANUAL");
+  const filtered=playlists.filter(p=>searchKey(p.name).includes(searchKey(query))).sort((a,b)=>Number(b.id===currentId)-Number(a.id===currentId));
+  useEffect(()=>{
+    const el=dialog.current;if(!el)return;
+    el.showModal();
+    return()=>{if(el.open)el.close();};
+  },[]);
+  return <dialog ref={dialog} className={styles.playlistDialog} aria-label={"Chọn playlist · "+store.branchName}
+    onCancel={e=>{e.preventDefault();if(!busy)onClose();}}
+    onClick={e=>{if(e.target===e.currentTarget&&!busy)onClose();}}>
+    <div className={styles.playlistPanel}>
+      <header className={styles.playlistPanelHead}>
+        <div className="min-w-0"><h2 className={styles.playlistPanelTitle}>Chọn playlist</h2><p className={styles.playlistPanelBranch}>{store.branchName}</p></div>
+        <button type="button" className={styles.playlistClose} aria-label="Đóng bộ chọn playlist" autoFocus disabled={busy} onClick={onClose}><StudioIcon name="close" size={19}/></button>
+      </header>
+      <div className={styles.playlistSearchBox}>
+        <span className={styles.playlistSearchIcon} aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></span>
+        <input type="search" value={query} aria-label="Tìm playlist" placeholder="Tìm playlist…" className={styles.playlistSearch} onChange={e=>setQuery(e.target.value)}/>
+      </div>
+      <div className={styles.playlistOptions} aria-label="Danh sách playlist">
+        {!filtered.length&&<p className={styles.playlistEmpty}>{query.trim()?"Không tìm thấy playlist.":"Chưa có playlist. Tạo playlist trong mục Playlist trước."}</p>}
+        {filtered.map(p=>{
+          const count=readyCount(p),current=p.id===currentId,checked=selectedId===p.id;
+          return <button type="button" key={p.id} className={styles.playlistOption} aria-pressed={checked} data-selected={checked} disabled={busy||count===0} onClick={()=>setSelectedId(p.id)}>
+            <PlaylistGlyph active={checked}/>
+            <span className={styles.playlistOptionText}><span className={styles.playlistOptionName}>{p.name}</span><span className={styles.playlistOptionMeta}>{count?count+" bài · "+(p.shuffle?"Ngẫu nhiên":"Theo thứ tự"):"Chưa có bài sẵn sàng"}{current?" · Hiện tại":""}</span></span>
+            <span className={styles.playlistChoice} data-selected={checked} aria-hidden="true">{checked?<StudioIcon name="check" size={15}/>:null}</span>
+          </button>;
+        })}
+      </div>
+      <footer className={styles.playlistPanelFoot}>
+        {issue&&<p className={styles.playlistMessage} role="alert">{issue}</p>}
+        {locked&&!busy?<p className={styles.playlistMessage} role="status">Chưa thể gửi lệnh. Kiểm tra kết nối hoặc bật nhạc cho chi nhánh.</p>:<p className={styles.playlistMessage}>{store.mode==="AUTO"?"Phát playlist sẽ chuyển sang chế độ thủ công.":restarting?"Playlist sẽ phát lại từ đầu.":"Playlist được phát tại chi nhánh này, giữ nguyên âm lượng."}</p>}
+        <button type="button" className={styles.playlistApply} disabled={locked||busy||!available} onClick={()=>{if(available&&!locked&&!busy)onSelect(selectedId);}}>
+          <StudioIcon name="play" size={19}/>{busy?"Đang gửi…":restarting?"Phát lại từ đầu":"Phát playlist"}
+        </button>
+      </footer>
+    </div>
+  </dialog>;
+}
+function StoreCard({s,playlists,device,run,refreshStores,locked=false,busy=false,job}:{s:Store;playlists:Playlist[];device?:MusicDevice;run:BranchRun;refreshStores:()=>Promise<void>;locked?:boolean;busy?:boolean;job?:BranchJob}){
+  const [pickerOpen,setPickerOpen]=useState(false),[pickerIssue,setPickerIssue]=useState("");
+  const chosen=playlistKey(s);
   const playlist=playlists.find(p=>p.id===chosen);
-  const ready=playlist?.items.filter(i=>i.track.status==="READY").length;
+  const ready=playlist?readyCount(playlist):chosen?.startsWith("system:track:")?1:undefined;
+  const currentName=currentPlaylistName(s,playlists);
   const requested=requestedPlaying(s);
   const canPlay=!!chosen&&(ready===undefined||ready>0);
-  const hint=!s.enabled?"":s.status==="OFFLINE"?(device?.online?"Máy online nhưng trình phát chưa kết nối. Kiểm tra tab Operations.":"Máy phát chưa báo trạng thái. Kiểm tra kết nối máy đã chọn."):s.status==="BLOCKED"?"Bấm Bật âm thanh một lần trên máy phát.":s.status==="SYNCING"?"Đã gửi lệnh, đang đợi máy phát xác nhận.":ready===0?"Playlist chưa có bài sẵn sàng.":!chosen?"Chọn playlist để bắt đầu phát.":"";
+  const hint=!s.enabled?"":s.status==="OFFLINE"?(device?.online?"Máy online nhưng trình phát chưa kết nối. Kiểm tra tab Operations.":"Máy phát chưa báo trạng thái. Kiểm tra kết nối máy đã chọn."):s.status==="BLOCKED"?"Trình duyệt đang chặn tự phát. Nhạc sẽ thử lại khi nhân viên thao tác.":s.status==="SYNCING"?"Đã gửi lệnh, đang đợi máy phát xác nhận.":ready===0?"Playlist chưa có bài sẵn sàng.":!chosen?"Chọn playlist để bắt đầu phát.":"";
   return <section className={styles.storeCard}>
     <div className={styles.storeHead}><div className="min-w-0"><h3 className={styles.storeBranch}>{s.branchName}</h3><p className={styles.storeSub}>{s.deviceName||"Chưa gán máy phát"}{device?" · "+(device.online?"Online":"Offline"):""}</p></div>
-      <PowerSwitch enabled={s.enabled} disabled={locked||(!s.paired&&!s.enabled)} label={"Âm nhạc "+s.branchName} onChange={()=>run(()=>musicApi(storePath(s.branchId),"PATCH",{enabled:!s.enabled}))}/>
+      <PowerSwitch enabled={s.enabled} disabled={locked||(!s.paired&&!s.enabled)} label={"Âm nhạc "+s.branchName} pending={job?.pending?job.power:undefined} onChange={()=>run(()=>musicApi(storePath(s.branchId),"PATCH",{enabled:!s.enabled}),{power:!s.enabled})}/>
     </div>
     <div className={styles.storeNow}>
       <Vinyl size={42} playing={s.status==="PLAYING"}/>
-      <div className="min-w-0 flex-1"><p className={styles.storeSong} title={s.track?.title||""}>{s.track?.title||"Chưa có bài hát"}</p><p className={styles.storeMeta}>{[s.track?.artist,s.playlistName].filter(Boolean).join(" · ")||"Chưa chọn playlist"}</p></div>
+      <div className="min-w-0 flex-1"><p className={styles.storeSong} title={s.track?.title||""}>{s.track?.title||"Chưa có bài hát"}</p>{s.track?.artist&&<p className={styles.storeMeta}>{s.track.artist}</p>}</div>
       <div className={styles.storeReadouts}><VolumeReadout value={s.volume}/><BranchStatus store={s}/></div>
     </div>
     <div className="space-y-1.5"><StudioProgress store={s}/><div className={styles.timeRow}><span>{durationText(s.position)}</span><span>{durationText(s.track?.duration||0)}</span></div></div>
-    <TransportControls playing={requested} auto={s.mode==="AUTO"} disabled={locked||!s.enabled} playDisabled={!requested&&!canPlay} onCommand={action=>run(()=>command(s.branchId,action))}/>
-    <VolumeControl value={volume} committed={s.volume} disabled={locked} onValue={setVolume} onSave={()=>run(()=>command(s.branchId,"VOLUME",{volume}))}/>
-    <select aria-label="Đổi playlist" className={field+" w-full text-xs"} value="" disabled={locked||!s.enabled} onChange={e=>{if(e.target.value)run(()=>command(s.branchId,"PLAYLIST",{playlistId:e.target.value}));}}><option value="">Đổi playlist…</option>{playlists.map(p=><option key={p.id} value={p.id} disabled={!p.items.some(i=>i.track.status==="READY")}>{p.name} ({p.items.filter(i=>i.track.status==="READY").length})</option>)}</select>
-    {hint&&<p className={styles.detailError}>{hint}</p>}{s.lastError&&<p className={styles.detailError}>{s.lastError}</p>}
+    <TransportControls playing={requested} auto={s.mode==="AUTO"} disabled={locked||!s.enabled} playDisabled={!requested&&!canPlay} onCommand={action=>run(()=>command(s.branchId,action),{label:"Đang gửi lệnh…"})}/>
+    <VolumeControl committed={s.volume} disabled={locked} onSave={async volume=>{await command(s.branchId,"VOLUME",{volume});await refreshStores().catch(()=>{});}}/>
+    <button type="button" className={styles.playlistTrigger} aria-haspopup="dialog" aria-expanded={pickerOpen} aria-label={"Chọn playlist cho "+s.branchName} disabled={locked||!s.enabled} onClick={()=>{setPickerIssue("");setPickerOpen(true);}}>
+      <PlaylistGlyph/>
+      <span className={styles.playlistTriggerText}>
+        <span className={styles.playlistTriggerLabel}>{s.mode==="AUTO"?"Playlist theo lịch":"Playlist đã chọn"}{ready!==undefined?" · "+ready+" bài":""}</span>
+        <span className={styles.playlistTriggerName} title={currentName}>{currentName}</span>
+      </span>
+      <span className={styles.playlistTriggerAction}>{chosen?"Đổi":"Chọn"}<StudioIcon name="chevron" size={15}/></span>
+    </button>
+    {pickerOpen&&<PlaylistPicker store={s} playlists={playlists} locked={locked||!s.enabled} busy={busy} issue={pickerIssue} onClose={()=>setPickerOpen(false)} onSelect={id=>{
+      setPickerIssue("");
+      run(async()=>{
+        try{await command(s.branchId,"PLAYLIST",{playlistId:id});setPickerOpen(false);}
+        catch(e){setPickerIssue(err(e));throw e;}
+      },{label:"Đang đổi playlist…"});
+    }}/>}
+    <BranchFeedback job={job}/>{hint&&<p className={styles.detailError}>{hint}</p>}{s.lastError&&<p className={styles.detailError}>{s.lastError}</p>}
   </section>;
 }
-function ScheduleEditor({store,playlists,run,locked=false}:{store:Store;playlists:Playlist[];run:(f:()=>Promise<any>)=>void;locked?:boolean}){
+function ScheduleEditor({store,playlists,run,locked=false,job}:{store:Store;playlists:Playlist[];run:BranchRun;locked?:boolean;job?:BranchJob}){
   const [rules,setRules]=useState<Rule[]>(store.schedule);
   useEffect(()=>setRules(store.schedule),[store.branchId]); // don't overwrite unsaved drafts during heartbeat refresh
   const update=(i:number,patch:Partial<Rule>)=>setRules(old=>old.map((r,k)=>k===i?{...r,...patch}:r));
@@ -59,33 +142,35 @@ function ScheduleEditor({store,playlists,run,locked=false}:{store:Store;playlist
       <div className="flex gap-1">{days.map((d,j)=><button key={d} className={"rounded-md border px-1.5 py-1 text-[11px] "+(r.days.includes(j)?"border-neutral-900 bg-neutral-900 text-white":"border-neutral-200 text-neutral-500")} onClick={()=>update(i,{days:r.days.includes(j)?r.days.filter(n=>n!==j):[...r.days,j]})}>{d}</button>)}</div>
       <button className={btn+" text-neutral-700"} onClick={()=>setRules(old=>old.filter((_,k)=>k!==i))}>Xóa</button>
     </div>)}
-    <div className="flex flex-wrap gap-2"><button className={primary} disabled={locked} onClick={()=>run(()=>musicApi(storePath(store.branchId),"PATCH",{schedule:rules,mode:"AUTO"}))}>Lưu và bật Auto</button><button className={btn} disabled={locked} onClick={()=>run(()=>musicApi(storePath(store.branchId),"PATCH",{schedule:rules}))}>Chỉ lưu lịch</button></div>
+    <div className="flex flex-wrap gap-2"><button className={primary} disabled={locked} onClick={()=>run(()=>musicApi(storePath(store.branchId),"PATCH",{schedule:rules,mode:"AUTO"}))}>Lưu và bật Auto</button><button className={btn} disabled={locked} onClick={()=>run(()=>musicApi(storePath(store.branchId),"PATCH",{schedule:rules}))}>Chỉ lưu lịch</button></div><BranchFeedback job={job}/>
   </div>;
 }
 
-function DeviceManager({stores,devices,busy,loading,error,storeError,run,confirm}:{stores:Store[];devices:MusicDevice[];busy:boolean;loading:boolean;error:string;storeError:string;run:(f:()=>Promise<any>)=>void;confirm:(value:{message:string;action:()=>Promise<any>})=>void}){
+function DeviceManager({stores,devices,busy,loading,error,storeError,run,confirm,jobs={}}:{stores:Store[];devices:MusicDevice[];busy:boolean;loading:boolean;error:string;storeError:string;run:BranchRunner;confirm:(value:Confirmation)=>void;jobs?:Record<string,BranchJob>}){
   const [branch,setBranch]=useState("");
   const [showOffline,setShowOffline]=useState(false);
   const [rename,setRename]=useState<{id:string;label:string}|null>(null);
   const online=devices.filter(d=>d.online).length;
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Thiết bị âm nhạc</h2><p className="text-xs text-neutral-500">{loading?"Đang tải máy tính…":online+" máy online · "+devices.length+" đã đăng ký"}</p></div><select aria-label="Lọc chi nhánh" className={field} value={branch} onChange={e=>setBranch(e.target.value)}><option value="">Tất cả chi nhánh</option>{stores.map(s=><option key={s.branchId} value={s.branchId}>{s.branchName}</option>)}</select></div>
-    <p className="text-xs leading-5 text-neutral-500">Máy tính đăng nhập Operations tự xuất hiện theo chi nhánh đang làm việc. Chọn một máy phát; bật/tắt nhạc độc lập. Mã máy được hiển thị ở góc dưới của máy tính đó.</p>
+    <p className="text-xs leading-5 text-neutral-500">Máy tính đăng nhập Operations tự xuất hiện theo chi nhánh đang làm việc. Chọn một máy phát; bật/tắt nhạc độc lập. Mã máy được hiển thị trên header Operations của máy tính đó.</p>
     <label className="flex items-center gap-2 text-xs text-neutral-600"><input type="checkbox" checked={showOffline} onChange={e=>setShowOffline(e.target.checked)}/> Hiện cả máy offline</label>
     {error&&<div role="alert" className="rounded-lg bg-neutral-100 p-3 text-xs text-neutral-800">Chưa cập nhật thiết bị: {error}</div>}
     {stores.filter(s=>!branch||s.branchId===branch).map(s=>{
-      const all=devices.filter(d=>d.branchId===s.branchId).sort((a,b)=>Number(b.selected)-Number(a.selected)||Number(b.online)-Number(a.online)||b.lastSeenAt.localeCompare(a.lastSeenAt));
+      const job=jobs[s.branchId],branchBusy=busy||!!job?.pending;
+      const all=devices.filter(d=>d.branchId===s.branchId).sort((a,b)=>Number(b.selected)-Number(a.selected)||Number(b.online)-Number(a.online)||a.label.localeCompare(b.label,"vi")||a.id.localeCompare(b.id));
       const visible=all.filter(d=>showOffline||d.online||d.selected);
       const count=all.filter(d=>d.online).length;
       const selected=all.find(d=>d.id===s.selectedDeviceId||d.selected);
       return <section className={panel+" min-w-0 space-y-3"} key={s.branchId}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0"><h3 className="text-sm font-semibold">{s.branchName}</h3><p className="mt-1 text-xs text-neutral-500">{loading?"Đang tải…":error?"Chưa cập nhật":count+" online · "+all.length+" máy"}</p></div>
-          <div className="flex items-center gap-2"><BranchStatus store={s}/><PowerSwitch enabled={s.enabled} disabled={busy||!!storeError} label={"Âm nhạc "+s.branchName} onChange={()=>run(()=>musicApi(storePath(s.branchId),"PATCH",{enabled:!s.enabled}))}/></div>
+          <div className="flex items-center gap-2"><BranchStatus store={s}/><PowerSwitch enabled={s.enabled} disabled={branchBusy||!!storeError} label={"Âm nhạc "+s.branchName} pending={job?.pending?job.power:undefined} onChange={()=>void run(s.branchId,()=>musicApi(storePath(s.branchId),"PATCH",{enabled:!s.enabled}),{power:!s.enabled})}/></div>
         </div>
+        <BranchFeedback job={job}/>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-neutral-50 p-2.5">
           <div className="min-w-0 flex-1"><div className="text-[11px] text-neutral-500">Máy phát được chọn</div><p className="mt-0.5 break-words text-xs font-semibold">{selected?selected.label:s.paired?s.deviceName||"Máy đã ghép trước đây":"Chưa chọn máy"}</p>{selected&&<p className="text-[11px] text-neutral-500">{selected.staffName} · {selected.staffCode||selected.staffRole} · {selected.online?"Online":"Offline"}</p>}{s.paired&&!selected&&!s.selectedDeviceId&&<p className="text-[11px] text-neutral-500">Ghép cũ · chọn một máy trong danh sách để thay thế.</p>}</div>
-          {s.paired&&<button className={btn+" text-neutral-800"} disabled={busy||!!storeError} onClick={()=>confirm({message:"Thu hồi quyền máy phát tại "+s.branchName+"? Máy đang phát sẽ dừng.",action:()=>musicApi(storePath(s.branchId,"/unpair"),"POST")})}>Thu hồi</button>}
+          {s.paired&&<button className={btn+" text-neutral-800"} disabled={branchBusy||!!storeError} onClick={()=>confirm({branchId:s.branchId,options:{devices:true,label:"Đang thu hồi máy phát…"},message:"Thu hồi quyền máy phát tại "+s.branchName+"? Máy đang phát sẽ dừng.",action:()=>musicApi(storePath(s.branchId,"/unpair"),"POST")})}>Thu hồi</button>}
         </div>
         {!loading&&!visible.length&&<p className="py-2 text-xs text-neutral-500">{all.length?"Không có máy online. Bật Hiện cả máy offline để xem.":"Chưa thấy máy tính. Nhân viên chỉ cần đăng nhập Operations trên máy tính tại chi nhánh."}</p>}
         <div className="divide-y divide-neutral-100">{visible.map(d=><div key={d.id} className="space-y-2 py-3">
@@ -93,7 +178,7 @@ function DeviceManager({stores,devices,busy,loading,error,storeError,run,confirm
             <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-1.5"><span className="break-words text-xs font-semibold">{d.label}</span>{d.selected&&<span className="rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700">Được chọn</span>}</div><div className="mt-1 break-words text-xs text-neutral-700">{d.staffName}{d.staffCode?" · "+d.staffCode:""}{d.staffRole==="admin"?" · Admin":""}</div><div className="mt-1 text-[10px] text-neutral-500">{d.browser} · {d.platform} · Mã {d.machineCode}</div></div>
             <div className="shrink-0 text-right"><span className={"text-[11px] font-medium "+(d.online?"text-neutral-700":"text-neutral-500")}>{d.online?"● Online":"○ Offline"}</span><p className="mt-1 text-[10px] text-neutral-500">{new Date(d.lastSeenAt).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</p></div>
           </div>
-          {rename?.id===d.id?<form className="flex flex-wrap gap-1.5" onSubmit={e=>{e.preventDefault();if(!rename.label.trim())return;run(async()=>{await musicApi("/devices/"+encodeURIComponent(d.id),"PATCH",{label:rename.label});setRename(null);});}}><input aria-label="Tên máy tính" className={field+" flex-1 min-w-0"} value={rename.label} maxLength={100} onChange={e=>setRename({id:d.id,label:e.target.value})}/><button type="submit" className={primary} disabled={busy||!rename.label.trim()}>Lưu</button><button type="button" className={btn} onClick={()=>setRename(null)}>Hủy</button></form>:<div className="flex flex-wrap items-center justify-end gap-1.5"><button className={btn} disabled={busy} onClick={()=>setRename({id:d.id,label:d.label})}>Đổi tên máy</button><button className={d.selected?btn:primary} disabled={busy||!!error||!d.online||d.selected} onClick={()=>confirm({message:"Chọn "+d.label+" ("+d.staffName+") làm máy phát của "+s.branchName+"? Máy cũ mất quyền phát; trạng thái bật/tắt nhạc được giữ nguyên.",action:()=>musicApi(storePath(s.branchId,"/device"),"POST",{deviceId:d.id})})}>{d.selected?"Máy được chọn":"Chọn làm máy phát"}</button></div>}
+          {rename?.id===d.id?<form className="flex flex-wrap gap-1.5" onSubmit={e=>{e.preventDefault();if(!rename.label.trim())return;void run(s.branchId,async()=>{await musicApi("/devices/"+encodeURIComponent(d.id),"PATCH",{label:rename.label});setRename(old=>old?.id===d.id?null:old);},{devices:true,label:"Đang lưu tên máy…"});}}><input aria-label="Tên máy tính" className={field+" flex-1 min-w-0"} value={rename.label} maxLength={100} onChange={e=>setRename({id:d.id,label:e.target.value})}/><button type="submit" className={primary} disabled={branchBusy||!rename.label.trim()}>Lưu</button><button type="button" className={btn} onClick={()=>setRename(null)}>Hủy</button></form>:<div className="flex flex-wrap items-center justify-end gap-1.5"><button className={btn} disabled={branchBusy} onClick={()=>setRename({id:d.id,label:d.label})}>Đổi tên máy</button><button className={d.selected?btn:primary} disabled={branchBusy||!!error||!d.online||d.selected} onClick={()=>confirm({branchId:s.branchId,options:{devices:true,label:"Đang đổi máy phát…"},message:"Chọn "+d.label+" ("+d.staffName+") làm máy phát của "+s.branchName+"? Máy cũ mất quyền phát; trạng thái bật/tắt nhạc được giữ nguyên.",action:()=>musicApi(storePath(s.branchId,"/device"),"POST",{deviceId:d.id})})}>{d.selected?"Máy được chọn":"Chọn làm máy phát"}</button></div>}
         </div>)}</div>
       </section>;
     })}
@@ -147,12 +232,18 @@ export function MusicDashboardContent({user,mobile=false}:{user:any;mobile?:bool
   const [scheduleBranch,setScheduleBranch]=useState("");
   const [linkOpen,setLinkOpen]=useState(false),[link,setLink]=useState(""),[linkTitle,setLinkTitle]=useState(""),[linkPlaylist,setLinkPlaylist]=useState("");
   const [editTrack,setEditTrack]=useState<Track|null>(null);
-  const [confirmation,setConfirmation]=useState<{message:string;action:()=>Promise<any>}|null>(null);
+  const [confirmation,setConfirmation]=useState<Confirmation|null>(null);
+  const [branchJobs,setBranchJobs]=useState<Record<string,BranchJob>>({});
+  const branchInFlight=useRef(new Set<string>());
   const operation=useRef(false),linkAbort=useRef<AbortController|null>(null);
   useEffect(()=>()=>linkAbort.current?.abort(),[]);
   const [storeError,setStoreError]=useState("");
   const [storeLoaded,setStoreLoaded]=useState(false);
   const libraryRequest=useRef(0),storeRequest=useRef(0);
+  const lastGoodStore=useRef<number|null>(null),lastGoodDevice=useRef<number|null>(null);
+  const latestStoreTask=useRef<Promise<void>|null>(null),latestDeviceTask=useRef<Promise<void>|null>(null);
+  const fastUntil=useRef(0),lastStoreCall=useRef(0),activeStoreCalls=useRef(0);
+  const fastRefresh=()=>{fastUntil.current=Date.now()+10000;};
   const currentLibraryRefresh=useRef<()=>Promise<void>>(async()=>{});
   const [previewLoading,setPreviewLoading]=useState(false),[previewPlaying,setPreviewPlaying]=useState(false),[previewIssue,setPreviewIssue]=useState("");
   const [previewQueue,setPreviewQueue]=useState<Track[]>([]),[previewIndex,setPreviewIndex]=useState(0),[previewPlaylist,setPreviewPlaylist]=useState("");
@@ -187,33 +278,80 @@ export function MusicDashboardContent({user,mobile=false}:{user:any;mobile?:bool
   const input=useRef<HTMLInputElement>(null),folder=useRef<HTMLInputElement>(null),collection=useRef<HTMLInputElement>(null);
   const can=isAdmin(user);
   useEffect(()=>{if(!can)closePreview();},[can,closePreview]);
-  const refreshStores=useCallback(async()=>{
-    const seq=++storeRequest.current;
-    try{const data=await musicApi<Store[]>("/status?all=1");if(seq===storeRequest.current){setStores(data);setStoreError("");setStoreLoaded(true);}}
-    catch(e){if(seq===storeRequest.current){setStoreError(err(e));setStoreLoaded(true);}throw e;}
+  // A forced refresh after a command must not be replaced by older polling data.
+  // Concurrent callers follow the newest request before releasing their local lock.
+  const refreshStores=useCallback(()=>{
+    const seq=++storeRequest.current;lastStoreCall.current=Date.now();activeStoreCalls.current++;
+    let task!:Promise<void>;task=(async()=>{
+      try{
+        const data=await musicApi<Store[]>("/status?all=1");
+        if(seq===storeRequest.current){lastGoodStore.current=Date.now();setStores(data);setStoreError("");setStoreLoaded(true);}
+        else if(seq<storeRequest.current&&latestStoreTask.current&&latestStoreTask.current!==task)await latestStoreTask.current;
+      }catch(e){
+        if(seq===storeRequest.current&&(lastGoodStore.current===null||Date.now()-lastGoodStore.current>=15000)){setStoreError(err(e));setStoreLoaded(true);}
+        throw e;
+      }finally{activeStoreCalls.current--;}
+    })();
+    latestStoreTask.current=task;return task;
   },[]);
-  const refreshDevices=useCallback(async()=>{
+  const refreshDevices=useCallback(()=>{
     const seq=++devicesRequest.current;
-    try{const d=await musicApi<MusicDevice[]>("/devices");if(seq===devicesRequest.current){setDevices(d);setDeviceError("");setDevicesLoaded(true);}}
-    catch(e){if(seq===devicesRequest.current){setDeviceError(err(e));setDevicesLoaded(true);}throw e;}
+    let task!:Promise<void>;task=(async()=>{
+      try{
+        const d=await musicApi<MusicDevice[]>("/devices");
+        if(seq===devicesRequest.current){lastGoodDevice.current=Date.now();setDevices(d);setDeviceError("");setDevicesLoaded(true);}
+        else if(seq<devicesRequest.current&&latestDeviceTask.current&&latestDeviceTask.current!==task)await latestDeviceTask.current;
+      }catch(e){
+        if(seq===devicesRequest.current&&(lastGoodDevice.current===null||Date.now()-lastGoodDevice.current>=15000)){setDeviceError(err(e));setDevicesLoaded(true);}
+        throw e;
+      }
+    })();
+    latestDeviceTask.current=task;return task;
   },[]);
   const refreshPlaylists=useCallback(async()=>{const seq=++playlistRequest.current;const data=await musicApi<Playlist[]>("/playlists");if(seq===playlistRequest.current)setPlaylists(data);},[]);
   const refreshLibrary=useCallback(async()=>{const seq=++libraryRequest.current;const result=await musicApi<Library>("/library?offset="+offset+"&limit=100&source="+encodeURIComponent(source)+"&q="+encodeURIComponent(query));if(seq===libraryRequest.current)setLibrary(result);},[source,query,offset]);
   useEffect(()=>{currentLibraryRefresh.current=refreshLibrary;libraryRequest.current++;},[refreshLibrary]);
   useEffect(()=>{
-    if(!can)return;let alive=true;let running=false;
-    const load=async()=>{if(running||document.hidden)return;running=true;try{await Promise.allSettled([refreshStores(),refreshDevices()]);}finally{running=false;}};
-    void load();const timer=window.setInterval(load,12000);void refreshPlaylists().catch(e=>{if(alive)setError(err(e));});
-    window.addEventListener("focus",load);document.addEventListener("visibilitychange",load);
-    return()=>{alive=false;storeRequest.current++;devicesRequest.current++;clearInterval(timer);window.removeEventListener("focus",load);document.removeEventListener("visibilitychange",load);};
+    if(!can)return;let alive=true;let devicesRunning=false;
+    const loadStores=(force=false)=>{
+      if(document.hidden||activeStoreCalls.current)return;
+      const interval=Date.now()<fastUntil.current?1000:4000;
+      if(force||Date.now()-lastStoreCall.current>=interval-50)void refreshStores().catch(()=>{});
+    };
+    const loadDevices=async()=>{if(devicesRunning||document.hidden)return;devicesRunning=true;try{await refreshDevices();}catch{}finally{devicesRunning=false;}};
+    const wake=()=>{loadStores(true);void loadDevices();};
+    wake();const timer=window.setInterval(()=>loadStores(),1000),deviceTimer=window.setInterval(loadDevices,6000);
+    void refreshPlaylists().catch(e=>{if(alive)setError(err(e));});
+    window.addEventListener("focus",wake);document.addEventListener("visibilitychange",wake);
+    return()=>{alive=false;storeRequest.current++;devicesRequest.current++;latestStoreTask.current=null;latestDeviceTask.current=null;clearInterval(timer);clearInterval(deviceTimer);window.removeEventListener("focus",wake);document.removeEventListener("visibilitychange",wake);};
   },[can,refreshStores,refreshDevices,refreshPlaylists]);
   useEffect(()=>{if(!can)return;const t=setTimeout(()=>void refreshLibrary().catch(e=>setError(err(e))),250);return()=>clearTimeout(t);},[can,refreshLibrary]);
   useEffect(()=>{if(!can)return;const refresh=()=>void refreshPlaylists().catch(e=>setError(err(e)));window.addEventListener("focus",refresh);return()=>window.removeEventListener("focus",refresh);},[can,refreshPlaylists]);
   useEffect(()=>{if(can&&(tab==="Playlist"||tab==="Tổng quan"||tab==="Lịch phát"))void refreshPlaylists().catch(e=>setError(err(e)));},[can,tab,refreshPlaylists]);
   const run=async(f:()=>Promise<any>)=>{
     if(operation.current)return;operation.current=true;setBusy(true);setError("");setNotice("");
-    try{await f();setNotice("Đã gửi / lưu thành công.");const checks=await Promise.allSettled([refreshStores(),refreshDevices(),refreshPlaylists(),currentLibraryRefresh.current()]);if(checks.some(r=>r.status==="rejected"))setError("Lệnh đã được gửi; chưa làm mới đầy đủ dữ liệu. Bấm Làm mới để kiểm tra.");}
+    try{await f();fastRefresh();setNotice("Đã gửi / lưu thành công.");const checks=await Promise.allSettled([refreshStores(),refreshDevices(),refreshPlaylists(),currentLibraryRefresh.current()]);if(checks.some(r=>r.status==="rejected"))setError("Lệnh đã được gửi; chưa làm mới đầy đủ dữ liệu. Bấm Làm mới để kiểm tra.");}
     catch(e){setError(err(e));}finally{operation.current=false;setBusy(false);}
+  };
+  // Commands on different branches can run concurrently. A single branch is
+  // serialized until its configuration refresh completes; unrelated UI stays active.
+  const runBranch:BranchRunner=async(id,f,options={})=>{
+    if(operation.current||branchInFlight.current.has(id))return;
+    branchInFlight.current.add(id);
+    setBranchJobs(old=>({...old,[id]:{pending:true,power:options.power,label:options.label||"Đang gửi lệnh…"}}));
+    let issue="";
+    try{
+      await f();fastRefresh();
+      const checks=await Promise.allSettled([refreshStores(),...(options.devices?[refreshDevices()]:[])]);
+      if(checks.some(r=>r.status==="rejected"))issue="Đã gửi lệnh; chưa cập nhật được trạng thái. Bấm Làm mới để kiểm tra.";
+    }catch(e){issue=err(e);fastRefresh();void refreshStores().catch(()=>{});}
+    finally{
+      branchInFlight.current.delete(id);
+      setBranchJobs(old=>{const next={...old};if(issue)next[id]={pending:false,label:"",error:issue};else delete next[id];return next;});
+    }
+  };
+  const allTransport=async(action:"AUTO"|"PAUSE")=>{
+    await Promise.all(stores.filter(s=>s.enabled).map(s=>runBranch(s.branchId,()=>command(s.branchId,action))));
   };
   const appendTracks=(id:string,ids:string[])=>musicApi("/playlists/"+encodeURIComponent(id)+"/append","POST",{trackIds:[...new Set(ids)]});
   const customPlaylists=playlists.filter(p=>p.id!==OWN_PLAYLIST&&!p.kind);
@@ -228,13 +366,13 @@ export function MusicDashboardContent({user,mobile=false}:{user:any;mobile?:bool
     closePreview();setRemote(source);setRemoteSelected([]);setRemoteIssue("");void refreshRemote();
   }
   async function submitRemote(ids:string[]){
-    if(!remote||!ids.length||operation.current||remoteChecking||storeError||deviceError)return;
+    if(!remote||!ids.length||operation.current||remoteChecking||storeError||deviceError||ids.some(id=>branchInFlight.current.has(id)))return;
     operation.current=true;setBusy(true);setNotice("");setRemoteIssue("");setError("");
     try{
       const response=await musicApi<RemotePlayResult>("/play-at-branches","POST",{kind:remote.kind,id:remote.id,branchIds:ids,enableDisabled:true},30000);
       const ok=response.results.filter(r=>r.ok),failed=response.results.filter(r=>!r.ok);
       const names=(id:string)=>stores.find(s=>s.branchId===id)?.branchName||id;
-      if(ok.length)setNotice("Đã gửi lệnh phát cho "+ok.map(r=>names(r.branchId)).join(", ")+". Đợi máy xác nhận phát.");
+      if(ok.length){fastRefresh();setNotice("Đã gửi lệnh phát cho "+ok.map(r=>names(r.branchId)).join(", ")+". Đợi máy xác nhận phát.");}
       if(failed.length){setRemoteIssue(failed.map(r=>names(r.branchId)+": "+(r.message||"Chưa gửi được lệnh")).join("\n"));setRemoteSelected(failed.map(r=>r.branchId));}
       else setRemote(null);
       await Promise.allSettled([refreshStores(),refreshDevices()]);
@@ -360,11 +498,11 @@ export function MusicDashboardContent({user,mobile=false}:{user:any;mobile?:bool
       </div>}
     {tab==="Tổng quan"&&<>
       <div className={styles.stats}>{[["Điểm phát",enabled.length],["Đang phát",enabled.filter(s=>s.status==="PLAYING").length],["Cần kiểm tra",enabled.filter(s=>["OFFLINE","ERROR","BLOCKED","UNPAIRED"].includes(s.status)).length],["Thư viện",library?.count??"—"]].map(([n,v])=><div className={styles.stat} key={n}><div className={styles.statName}>{n}</div><div className={styles.statValue}>{storeError&&n!=="Thư viện"?"—":v}</div></div>)}</div>
-      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Cửa hàng <button className="ml-1 text-[11px] font-normal text-neutral-500 underline" onClick={()=>setTab("Thiết bị")}>{devicesLoaded&&!deviceError?devices.filter(d=>d.online).length+" máy online":"Thiết bị"}</button></h2><div className="flex gap-2"><button className={btn} disabled={busy||!!storeError||!enabled.length} onClick={()=>run(async()=>{for(const s of enabled)await command(s.branchId,"AUTO");})}>Auto tất cả</button><button className={btn} disabled={busy||!!storeError||!enabled.length} onClick={()=>run(async()=>{for(const s of enabled)await command(s.branchId,"PAUSE");})}>Dừng tất cả</button></div></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Cửa hàng <button className="ml-1 text-[11px] font-normal text-neutral-500 underline" onClick={()=>setTab("Thiết bị")}>{devicesLoaded&&!deviceError?devices.filter(d=>d.online).length+" máy online":"Thiết bị"}</button></h2><div className="flex gap-2"><button className={btn} disabled={busy||!!storeError||!enabled.length||enabled.some(s=>branchJobs[s.branchId]?.pending)} onClick={()=>void allTransport("AUTO")}>Auto tất cả</button><button className={btn} disabled={busy||!!storeError||!enabled.length||enabled.some(s=>branchJobs[s.branchId]?.pending)} onClick={()=>void allTransport("PAUSE")}>Dừng tất cả</button></div></div>
       {!storeLoaded&&!storeError&&<div className={panel+" text-sm text-neutral-500"}>Đang tải điểm phát…</div>}
       {storeLoaded&&!storeError&&!enabled.length&&<div className={panel+" text-sm text-neutral-500"}>Chưa có điểm phát. <button className="font-semibold text-neutral-900 underline" onClick={()=>setTab("Thiết bị")}>Bật điểm phát trong Thiết bị</button>.</div>}
       {mobile&&stores.some(s=>!s.enabled&&!s.paired)&&<div className="rounded-xl border border-neutral-200 bg-white p-3"><div className="mb-1 flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Chi nhánh chưa bật</h3><button className="text-xs underline" onClick={()=>setTab("Thiết bị")}>Quản lý</button></div>{stores.filter(s=>!s.enabled&&!s.paired).map(s=><div key={s.branchId} className="flex justify-between border-t border-neutral-100 py-2 text-xs"><span>{s.branchName}</span><span className="text-neutral-500">Chưa bật</span></div>)}</div>}
-      <div className="grid gap-3 xl:grid-cols-3 md:grid-cols-2">{visibleStores.map(s=><StoreCard key={s.branchId} s={s} playlists={playlists} device={devices.find(d=>d.id===s.selectedDeviceId)} run={run} locked={busy||!!storeError}/>)}</div>
+      <div className="grid gap-3 xl:grid-cols-3 md:grid-cols-2">{visibleStores.map(s=><StoreCard key={s.branchId} s={s} playlists={playlists} device={devices.find(d=>d.id===s.selectedDeviceId)} run={(f,o)=>runBranch(s.branchId,f,o)} refreshStores={async()=>{fastRefresh();await refreshStores();}} job={branchJobs[s.branchId]} locked={busy||!!storeError||!!branchJobs[s.branchId]?.pending} busy={busy||!!branchJobs[s.branchId]?.pending}/>)}</div>
     </>}
     {tab==="Thư viện"&&<div className={(mobile?"rounded-xl border border-neutral-200 bg-white p-2.5":panel)+" space-y-3"}>
       <div className="flex flex-wrap items-center justify-between gap-2"><div className={mobile?"grid w-full grid-cols-3 gap-0.5 rounded-lg bg-neutral-100 p-1":"flex gap-1 rounded-lg bg-neutral-100 p-1"}>{[["","Tất cả"],["OWN","Nhạc của tôi"],["COLLECTION","1970 Collection"]].map(([v,n])=><button className={"rounded-md px-1.5 py-2 text-xs "+(source===v?"bg-white font-semibold shadow-sm":"text-neutral-500")} key={v} onClick={()=>{setSource(v);setOffset(0);setSelected([]);}}>{n}</button>)}</div><div className={mobile?"w-full":"flex gap-2"}><input type="search" aria-label="Tìm bài hát" placeholder="Tên bài, nghệ sĩ…" className={field+(mobile?" w-full":"")} value={query} onChange={e=>{setQuery(e.target.value);setOffset(0);}}/></div></div>
@@ -400,11 +538,11 @@ export function MusicDashboardContent({user,mobile=false}:{user:any;mobile?:bool
       
     </div>}
     {tab==="Playlist"&&<><div className="flex items-center justify-between"><h2 className="text-sm font-semibold">{playlists.length} playlist</h2><button className={primary} onClick={()=>setEditing({id:"",name:"",description:"",shuffle:true,items:[]})}>+ Playlist</button></div><div className={mobile?"grid grid-cols-1 gap-2 sm:grid-cols-2":"grid gap-3 sm:grid-cols-2 xl:grid-cols-4"}>{playlists.map(p=><div key={p.id} className="min-w-0 rounded-xl border border-neutral-200 bg-white p-2.5"><button className={mobile?"flex w-full min-w-0 items-center gap-3 text-left":"w-full text-left"} onClick={()=>setEditing({...p,items:[...p.items]})}><div className={mobile?"flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-white":"flex aspect-[2.5/1] items-center rounded-lg p-3 text-white"} style={{background:"#eeeeee",color:"#171717"}}><Vinyl size={mobile?30:42}/>{!mobile&&<span className="ml-3 text-sm font-semibold">{p.name}</span>}</div><div className="min-w-0 flex-1">{mobile&&<p className="break-words text-sm font-semibold">{p.name}</p>}<p className={(mobile?"mt-1":"mt-2")+" text-xs text-neutral-500"}>{p.items.length} bài · {p.kind==="OWN"?"Tự động cập nhật":p.shuffle?"Ngẫu nhiên":"Theo thứ tự"}</p></div></button><div className="mt-2 flex flex-col gap-1.5"><button className={primary+" w-full"} disabled={busy||!p.items.some(i=>i.track.status==="READY")} onClick={()=>openRemote({kind:"PLAYLIST",id:p.id,name:p.name})}><span className="flex items-center justify-center gap-1.5"><StudioIcon name="play" size={15}/>Phát tại chi nhánh</span></button><div className="flex gap-1.5"><button className={btn+" flex-1"} disabled={!p.items.some(i=>i.track.status==="READY")||previewLoading} onClick={()=>testPlaylist(p)}>Nghe thử</button><button className={btn} onClick={()=>setEditing({...p,items:[...p.items]})}>{p.kind==="OWN"?"Xem":"Sửa"}</button></div></div></div>)}</div>{editing?.kind==="OWN"&&<div className={panel+" space-y-2"}><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Nhạc của tôi · {editing.items.length} bài</h3><button className={btn} onClick={()=>setEditing(null)}>Đóng</button></div><p className="text-xs text-neutral-500">Tự cập nhật tất cả nhạc riêng sẵn sàng phát. Ẩn bài trong Thư viện để loại khỏi playlist.</p>{(playlists.find(p=>p.id===OWN_PLAYLIST)?.items||editing.items).map(i=><div key={i.trackId} className="flex items-center gap-2 border-t py-2 text-xs"><div className="min-w-0 flex-1 break-words">{i.track.title}</div><button className={btn} disabled={busy} onClick={()=>openRemote({kind:"TRACK",id:i.trackId,name:i.track.title})}>Phát tại CN</button></div>)}</div>}{editing&&editing.kind!=="OWN"&&<div className={panel+" space-y-3"}><div className="flex flex-wrap gap-2"><input className={field+" min-w-0 flex-1 basis-40"} placeholder="Tên playlist" value={editing.name} onChange={e=>setEditing(p=>p?{...p,name:e.target.value}:p)}/><input className={field+" min-w-0 flex-1 basis-40"} placeholder="Mô tả" value={editing.description} onChange={e=>setEditing(p=>p?{...p,description:e.target.value}:p)}/><label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={editing.shuffle} onChange={e=>setEditing(p=>p?{...p,shuffle:e.target.checked}:p)}/> Phát ngẫu nhiên</label></div><p className="text-xs text-neutral-500">Thêm bài từ Thư viện → chọn bài → Thêm vào playlist. {mobile?"Dùng ↑ ↓ để đổi thứ tự.":"Kéo thả để đổi thứ tự."}</p>{editing.items.map((i,n)=><div key={i.trackId} draggable onDragStart={()=>setDrag(n)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();move(drag,n);setDrag(-1);}} className="flex items-center gap-2 rounded-lg border p-2 text-xs"><span className="cursor-grab text-neutral-400">⠿</span><span className="w-5 text-neutral-400">{n+1}</span><div className="min-w-0 flex-1 break-words">{i.track.title} <span className="text-neutral-400">{i.track.artist}</span></div><button className={btn} onClick={()=>move(n,n-1)} disabled={n===0}>↑</button><button className={btn} onClick={()=>move(n,n+1)} disabled={n===editing.items.length-1}>↓</button><button className={btn} onClick={()=>setEditing(p=>p?{...p,items:p.items.filter(x=>x.trackId!==i.trackId)}:p)}>×</button></div>)}<div className="flex flex-wrap gap-2"><button className={primary} disabled={busy||!editing.name.trim()} onClick={saveEditing}>Lưu playlist</button><button className={btn} onClick={()=>setEditing(null)}>Đóng</button>{editing.id&&<button className={btn+" text-neutral-800"} disabled={busy} onClick={()=>setConfirmation({message:"Xóa playlist này? File nhạc không bị xóa.",action:async()=>{await musicApi("/playlists/"+editing.id,"DELETE");setEditing(null);}})}>Xóa playlist</button>}</div></div>}</>}
-    {tab==="Lịch phát"&&<><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Lịch theo chi nhánh · UTC+7</h2><select className={field} value={scheduleBranch} onChange={e=>setScheduleBranch(e.target.value)}><option value="">Tất cả điểm phát</option>{enabled.map(s=><option key={s.branchId} value={s.branchId}>{s.branchName}</option>)}</select></div>{enabled.filter(s=>!scheduleBranch||s.branchId===scheduleBranch).map(s=><ScheduleEditor key={s.branchId} store={s} playlists={playlists} run={run} locked={busy||!!storeError}/>)}{!enabled.length&&<p className="text-xs text-neutral-500">Bật điểm phát trong Thiết bị trước.</p>}</>}
-    {tab==="Thiết bị"&&<DeviceManager stores={stores} devices={devices} busy={busy} loading={!devicesLoaded||!storeLoaded} error={deviceError||storeError} storeError={storeError} run={run} confirm={setConfirmation}/>}
-    {tab==="Cài đặt"&&<div className={panel+" divide-y divide-neutral-100"}>{[["Lưu trữ Cloudflare R2",library?.storageConfigured?"Đã có cấu hình":"Chưa cấu hình"],["Dung lượng thư viện",((library?.bytes||0)/1024/1024).toFixed(1)+" MB"],["Múi giờ","Việt Nam (UTC+7)"],["Tự động phát","Trên máy được Admin chọn; cần bật âm thanh lần đầu"],["Phân quyền","Admin chọn máy, bật/tắt, điều khiển; nhân viên chỉ mở khóa âm thanh"],["Đồng bộ","20 giây / đăng ký máy · 10 giây / máy phát · 12 giây / giám sát"],["An toàn khi mất mạng","Dừng nếu mất liên lạc quá 26 giây"],["Chuyển đổi file","Công cụ FFmpeg cục bộ trong ZIP Backend"]].map(([n,v])=><div key={n} className="flex flex-wrap justify-between gap-2 py-3 text-xs"><span className="font-medium">{n}</span><span className="text-neutral-500">{v}</span></div>)}</div>}
-    {remote&&<RemotePlayDialog source={remote} stores={stores} devices={devices} busy={busy} loading={remoteChecking} usable={devicesLoaded&&storeLoaded&&!storeError&&!deviceError} error={remoteIssue||storeError||deviceError} selected={remoteSelected} onSelected={setRemoteSelected} onClose={()=>setRemote(null)} onSubmit={ids=>void submitRemote(ids)} onRefresh={()=>void refreshRemote()} onDevices={()=>{setRemote(null);setTab("Thiết bị");}}/>}
+    {tab==="Lịch phát"&&<><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Lịch theo chi nhánh · UTC+7</h2><select className={field} value={scheduleBranch} onChange={e=>setScheduleBranch(e.target.value)}><option value="">Tất cả điểm phát</option>{enabled.map(s=><option key={s.branchId} value={s.branchId}>{s.branchName}</option>)}</select></div>{enabled.filter(s=>!scheduleBranch||s.branchId===scheduleBranch).map(s=><ScheduleEditor key={s.branchId} store={s} playlists={playlists} run={(f,o)=>runBranch(s.branchId,f,{label:"Đang lưu lịch…",...o})} job={branchJobs[s.branchId]} locked={busy||!!storeError||!!branchJobs[s.branchId]?.pending}/>)}{!enabled.length&&<p className="text-xs text-neutral-500">Bật điểm phát trong Thiết bị trước.</p>}</>}
+    {tab==="Thiết bị"&&<DeviceManager stores={stores} devices={devices} busy={busy} loading={!devicesLoaded||!storeLoaded} error={deviceError||storeError} storeError={storeError} run={runBranch} jobs={branchJobs} confirm={setConfirmation}/>}
+    {tab==="Cài đặt"&&<div className={panel+" divide-y divide-neutral-100"}>{[["Lưu trữ Cloudflare R2",library?.storageConfigured?"Đã có cấu hình":"Chưa cấu hình"],["Dung lượng thư viện",((library?.bytes||0)/1024/1024).toFixed(1)+" MB"],["Múi giờ","Việt Nam (UTC+7)"],["Tự động phát","Tự phát trên máy Admin chọn; thử lại khi có thao tác nếu trình duyệt chặn"],["Phân quyền","Admin chọn máy, bật/tắt và điều khiển; nhân viên chỉnh âm lượng trên máy phát"],["Đồng bộ","1,5 giây / máy phát · báo ngay khi đổi trạng thái · giám sát 1 giây sau lệnh, bình thường 4 giây"],["An toàn khi mất mạng","Dừng nếu mất liên lạc quá 26 giây"],["Chuyển đổi file","Công cụ FFmpeg cục bộ trong ZIP Backend"]].map(([n,v])=><div key={n} className="flex flex-wrap justify-between gap-2 py-3 text-xs"><span className="font-medium">{n}</span><span className="text-neutral-500">{v}</span></div>)}</div>}
+    {remote&&<RemotePlayDialog source={remote} stores={stores} devices={devices.filter(d=>!branchJobs[d.branchId]?.pending)} busy={busy} loading={remoteChecking} usable={devicesLoaded&&storeLoaded&&!storeError&&!deviceError} error={remoteIssue||storeError||deviceError} selected={remoteSelected} onSelected={setRemoteSelected} onClose={()=>setRemote(null)} onSubmit={ids=>void submitRemote(ids)} onRefresh={()=>void refreshRemote()} onDevices={()=>{setRemote(null);setTab("Thiết bị");}}/>}
     {editTrack&&<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="Sửa thông tin bài hát"><form className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-4 shadow-xl" onSubmit={e=>{e.preventDefault();void run(async()=>{await musicApi("/tracks/"+editTrack.id,"PATCH",{title:editTrack.title,artist:editTrack.artist,genre:editTrack.genre});setEditTrack(null);});}}><h2 className="text-sm font-semibold">Sửa bài hát</h2><label className="block text-xs text-neutral-500">Tên bài<input required className={field+" mt-1 w-full"} value={editTrack.title} onChange={e=>setEditTrack(t=>t?{...t,title:e.target.value}:t)}/></label><label className="block text-xs text-neutral-500">Nghệ sĩ<input className={field+" mt-1 w-full"} value={editTrack.artist} onChange={e=>setEditTrack(t=>t?{...t,artist:e.target.value}:t)}/></label><label className="block text-xs text-neutral-500">Thể loại<input className={field+" mt-1 w-full"} value={editTrack.genre} onChange={e=>setEditTrack(t=>t?{...t,genre:e.target.value}:t)}/></label>{error&&<p role="alert" className="text-xs text-neutral-800">{error}</p>}<div className="flex gap-2"><button type="button" className={btn+" flex-1"} disabled={busy} onClick={()=>setEditTrack(null)}>Đóng</button><button className={primary+" flex-1"} disabled={busy||!editTrack.title.trim()}>Lưu</button></div></form></div>}
-    {confirmation&&<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="Xác nhận"><div className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-4 shadow-xl"><p className="text-sm font-medium">{confirmation.message}</p><div className="flex gap-2"><button className={btn+" flex-1"} onClick={()=>setConfirmation(null)}>Hủy</button><button className={primary+" flex-1"} disabled={busy} onClick={()=>{const action=confirmation.action;setConfirmation(null);void run(action);}}>Xác nhận</button></div></div></div>}
+    {confirmation&&<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-label="Xác nhận"><div className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-4 shadow-xl"><p className="text-sm font-medium">{confirmation.message}</p><div className="flex gap-2"><button className={btn+" flex-1"} onClick={()=>setConfirmation(null)}>Hủy</button><button className={primary+" flex-1"} disabled={busy||!!(confirmation.branchId&&branchJobs[confirmation.branchId]?.pending)} onClick={()=>{const value=confirmation;setConfirmation(null);if(value.branchId)void runBranch(value.branchId,value.action,value.options);else void run(value.action);}}>Xác nhận</button></div></div></div>}
   </div>;
 }

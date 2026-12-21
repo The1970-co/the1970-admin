@@ -1,5 +1,5 @@
 "use client";
-import type { CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { statusLabel, type Store } from "@/lib/music/api";
 import styles from "./MusicStudio.module.css";
 
@@ -28,9 +28,10 @@ export function Vinyl({playing=false,size=32}:{playing?:boolean;size?:number}){
 export function StudioStatus({status}:{status:string}){
   return <span className={styles.status} data-playing={status==="PLAYING"}><span className={styles.statusDot}/>{statusLabel(status)||"—"}</span>;
 }
-export function PowerSwitch({enabled,disabled=false,onChange,label}:{enabled:boolean;disabled?:boolean;onChange:()=>void;label:string}){
-  return <button type="button" role="switch" aria-checked={enabled} aria-label={label} className={styles.power} disabled={disabled} onClick={onChange}>
-    <span>{enabled?"Đang bật":"Đang tắt"}</span><span aria-hidden="true" className={styles.switchTrack} data-on={enabled}><span className={styles.switchThumb}/></span>
+export function PowerSwitch({enabled,disabled=false,onChange,label,pending}:{enabled:boolean;disabled?:boolean;onChange:()=>void;label:string;pending?:boolean}){
+  const sending=pending!==undefined;
+  return <button type="button" role="switch" aria-checked={enabled} aria-label={label} aria-busy={sending} data-pending={sending} className={styles.power} disabled={disabled||sending} onClick={onChange}>
+    <span>{sending?(pending?"Đang bật…":"Đang tắt…"):(enabled?"Đang bật":"Đang tắt")}</span><span aria-hidden="true" className={styles.switchTrack} data-on={pending??enabled}><span className={styles.switchThumb}/></span>
   </button>;
 }
 export function requestedPlaying(s:Store){
@@ -47,12 +48,46 @@ export function TransportControls({playing,auto,disabled=false,playDisabled=fals
 export function VolumeReadout({value}:{value:number}){
   return <span className={styles.volumeReadout} aria-label={"Âm lượng "+value+" phần trăm"}><StudioIcon name="volume" size={14}/>{value}%</span>;
 }
-export function VolumeControl({value,committed,disabled=false,onValue,onSave}:{value:number;committed:number;disabled?:boolean;onValue:(n:number)=>void;onSave:()=>void}){
-  return <div className={styles.volumeLine}>
-    <StudioIcon name="volume" size={18}/>
-    <input aria-label="Âm lượng" type="range" min={0} max={100} value={value} disabled={disabled} style={{"--volume":value+"%"} as CSSProperties} onChange={e=>onValue(Number(e.target.value))}/>
-    <span className={styles.volumeValue}>{value}%</span>
-    <button type="button" className={styles.saveVolume} disabled={disabled||committed===value} onClick={onSave}>Lưu</button>
+export function VolumeControl({committed,disabled=false,onSave}:{committed:number;disabled?:boolean;onSave:(value:number)=>Promise<unknown>}){
+  const [value,setValue]=useState(committed),[feedback,setFeedback]=useState("");
+  const latest=useRef(committed),pending=useRef<number|null>(null),saving=useRef(false),mounted=useRef(true),timer=useRef<ReturnType<typeof setTimeout>|null>(null),save=useRef(onSave);
+  save.current=onSave;latest.current=committed;
+  useEffect(()=>{if(!saving.current&&pending.current===null)setValue(committed);},[committed]);
+  async function flush(){
+    if(timer.current!==null){clearTimeout(timer.current);timer.current=null;}
+    if(saving.current||pending.current===null)return;
+    saving.current=true;
+    while(pending.current!==null){
+      const target=pending.current;pending.current=null;
+      if(mounted.current)setFeedback("Đang gửi…");
+      try{
+        await save.current(target);
+        if(mounted.current&&pending.current===null){setValue(target);setFeedback("");}
+      }catch(e){
+        if(mounted.current&&pending.current===null){
+          setValue(latest.current);
+          setFeedback(e instanceof Error?e.message:"Không gửi được âm lượng. Thử lại.");
+        }
+      }
+    }
+    saving.current=false;
+  }
+  useEffect(()=>{
+    mounted.current=true;
+    return()=>{mounted.current=false;if(timer.current!==null)clearTimeout(timer.current);void flush();};
+  },[]);
+  function change(target:number){
+    setValue(target);pending.current=target;setFeedback("Đang gửi…");
+    if(timer.current!==null)clearTimeout(timer.current);
+    timer.current=setTimeout(()=>void flush(),350);
+  }
+  return <div>
+    <div className={styles.volumeLine}>
+      <StudioIcon name="volume" size={18}/>
+      <input aria-label="Âm lượng" type="range" min={0} max={100} value={value} disabled={disabled} style={{"--volume":value+"%"} as CSSProperties} onChange={e=>change(Number(e.target.value))} onPointerUp={()=>void flush()} onBlur={()=>void flush()} onKeyUp={()=>void flush()}/>
+      <span className={styles.volumeValue}>{value}%</span>
+    </div>
+    {feedback&&<p className={styles.volumeFeedback} role="status">{feedback}</p>}
   </div>;
 }
 export function StudioProgress({store,valid=true}:{store:Store;valid?:boolean}){

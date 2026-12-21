@@ -453,7 +453,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <header data-ops-top="" className="shrink-0 border-b border-neutral-200 bg-white px-3 py-3 md:px-6 md:py-4">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
               <div className="flex min-w-0 items-start gap-3">
                 <button type="button" onClick={() => setMobileMenuOpen(true)} className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-lg text-neutral-900 lg:hidden" aria-label="Mở menu">
                   ☰
@@ -485,6 +485,9 @@ export default function AdminShell({ children, title }: { children: React.ReactN
                   <h2 className="mt-1 truncate text-[18px] font-semibold tracking-tight text-neutral-900 md:text-[18px]">{title || "Admin System"}</h2>
                 </div>
               </div>
+
+              {/* The global music host portals here; no floating overlay over POS. */}
+              <div id="ops-music-player-host" className="min-w-0 w-full max-w-[300px] md:min-w-[190px] md:w-auto md:flex-1 empty:hidden" />
 
               <div className="hidden flex-col gap-3 md:flex md:flex-row md:items-center">
                 <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-2.5">
