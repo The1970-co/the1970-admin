@@ -38,48 +38,80 @@ function searchKey(value:string){
 function PlaylistGlyph({active=false}:{active?:boolean}){
   return <span className={styles.playlistGlyph} data-active={active}><StudioIcon name="music" size={18}/></span>;
 }
-function PlaylistPicker({store,playlists,locked,busy,issue,onClose,onSelect}:{store:Store;playlists:Playlist[];locked:boolean;busy:boolean;issue:string;onClose:()=>void;onSelect:(id:string)=>void}){
+function PlaylistPicker({store,playlists,locked,busy,issue,onClose,onSelect}:{store:Store;playlists:Playlist[];locked:boolean;busy:boolean;issue:string;onClose:()=>void;onSelect:(id:string,trackId?:string)=>void}){
   const dialog=useRef<HTMLDialogElement>(null);
+  const list=useRef<HTMLDivElement>(null);
   const [query,setQuery]=useState("");
   const [selectedId,setSelectedId]=useState("");
+  const [trackId,setTrackId]=useState("");
+  const [trackQuery,setTrackQuery]=useState("");
   const currentId=playlistKey(store);
   const selected=playlists.find(p=>p.id===selectedId);
-  const available=selected&&readyCount(selected)>0;
-  const restarting=Boolean(selectedId&&selectedId===currentId&&store.mode==="MANUAL");
+  const track=selected?.items.find(i=>i.track.id===trackId)?.track;
+  const available=Boolean(selected&&(trackId?track?.status==="READY":readyCount(selected)>0));
+  const restarting=Boolean(selectedId&&!trackId&&selectedId===currentId&&store.mode==="MANUAL");
   const filtered=playlists.filter(p=>searchKey(p.name).includes(searchKey(query))).sort((a,b)=>Number(b.id===currentId)-Number(a.id===currentId));
+  const filteredTracks=selected?.items.filter(i=>searchKey([i.track.title,i.track.artist].filter(Boolean).join(" ")).includes(searchKey(trackQuery)))||[];
+  const openPlaylist=(id:string)=>{setSelectedId(id);setTrackId("");setTrackQuery("");};
+  const goBack=()=>{setSelectedId("");setTrackId("");setTrackQuery("");};
+  useEffect(()=>{if(list.current)list.current.scrollTop=0;},[selectedId]);
   useEffect(()=>{
     const el=dialog.current;if(!el)return;
     el.showModal();
     return()=>{if(el.open)el.close();};
   },[]);
-  return <dialog ref={dialog} className={styles.playlistDialog} aria-label={"Chọn playlist · "+store.branchName}
+  return <dialog ref={dialog} className={styles.playlistDialog} aria-label={selected?"Chọn bài hát · "+store.branchName:"Chọn playlist · "+store.branchName}
     onCancel={e=>{e.preventDefault();if(!busy)onClose();}}
     onClick={e=>{if(e.target===e.currentTarget&&!busy)onClose();}}>
     <div className={styles.playlistPanel}>
       <header className={styles.playlistPanelHead}>
-        <div className="min-w-0"><h2 className={styles.playlistPanelTitle}>Chọn playlist</h2><p className={styles.playlistPanelBranch}>{store.branchName}</p></div>
+        <div className={styles.pickerHeading}>
+          {selectedId&&<button type="button" className={styles.playlistBack} aria-label="Quay lại danh sách playlist" disabled={busy} onClick={goBack}><span className={styles.playlistBackIcon}><StudioIcon name="chevron" size={18}/></span></button>}
+          <div className="min-w-0"><h2 className={styles.playlistPanelTitle} title={selected?.name}>{selected?.name||"Chọn playlist"}</h2><p className={styles.playlistPanelBranch}>{store.branchName}{selected?" · "+readyCount(selected)+" bài":""}</p></div>
+        </div>
         <button type="button" className={styles.playlistClose} aria-label="Đóng bộ chọn playlist" autoFocus disabled={busy} onClick={onClose}><StudioIcon name="close" size={19}/></button>
       </header>
+      {selected&&<div className={styles.playlistWholeWrap}>
+        <button type="button" className={styles.playlistWhole} data-selected={!trackId} aria-pressed={!trackId} disabled={busy||readyCount(selected)===0} onClick={()=>setTrackId("")}>
+          <PlaylistGlyph active={!trackId}/>
+          <span className={styles.playlistOptionText}><span className={styles.playlistOptionName}>Phát cả playlist</span><span className={styles.playlistOptionMeta}>{selected.shuffle?"Ngẫu nhiên":"Theo thứ tự"} · {readyCount(selected)} bài</span></span>
+          <span className={styles.playlistChoice} data-selected={!trackId} aria-hidden="true">{!trackId?<StudioIcon name="check" size={15}/>:null}</span>
+        </button>
+      </div>}
       <div className={styles.playlistSearchBox}>
         <span className={styles.playlistSearchIcon} aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></span>
-        <input type="search" value={query} aria-label="Tìm playlist" placeholder="Tìm playlist…" className={styles.playlistSearch} onChange={e=>setQuery(e.target.value)}/>
+        <input type="search" value={selected?trackQuery:query} aria-label={selected?"Tìm bài hát":"Tìm playlist"} placeholder={selected?"Tìm bài hát, nghệ sĩ…":"Tìm playlist…"} className={styles.playlistSearch} onChange={e=>selected?setTrackQuery(e.target.value):setQuery(e.target.value)}/>
       </div>
-      <div className={styles.playlistOptions} aria-label="Danh sách playlist">
-        {!filtered.length&&<p className={styles.playlistEmpty}>{query.trim()?"Không tìm thấy playlist.":"Chưa có playlist. Tạo playlist trong mục Playlist trước."}</p>}
-        {filtered.map(p=>{
-          const count=readyCount(p),current=p.id===currentId,checked=selectedId===p.id;
-          return <button type="button" key={p.id} className={styles.playlistOption} aria-pressed={checked} data-selected={checked} disabled={busy||count===0} onClick={()=>setSelectedId(p.id)}>
-            <PlaylistGlyph active={checked}/>
-            <span className={styles.playlistOptionText}><span className={styles.playlistOptionName}>{p.name}</span><span className={styles.playlistOptionMeta}>{count?count+" bài · "+(p.shuffle?"Ngẫu nhiên":"Theo thứ tự"):"Chưa có bài sẵn sàng"}{current?" · Hiện tại":""}</span></span>
-            <span className={styles.playlistChoice} data-selected={checked} aria-hidden="true">{checked?<StudioIcon name="check" size={15}/>:null}</span>
-          </button>;
-        })}
+      <div ref={list} className={styles.playlistOptions} aria-label={selected?"Danh sách bài hát":"Danh sách playlist"}>
+        {selected?<><p className={styles.playlistTrackHeading}>Chọn một bài để phát riêng</p>
+          {!filteredTracks.length&&<p className={styles.playlistEmpty}>{trackQuery.trim()?"Không tìm thấy bài hát.":"Playlist chưa có bài hát."}</p>}
+          {filteredTracks.map(i=>{
+            const t=i.track,checked=trackId===t.id,playing=store.status==="PLAYING"&&store.track?.id===t.id;
+            return <button type="button" key={i.id||t.id} className={styles.playlistTrackOption} aria-pressed={checked} data-selected={checked} disabled={busy||t.status!=="READY"} onClick={()=>setTrackId(t.id)}>
+              <span className={styles.playlistTrackGlyph} data-playing={playing}><StudioIcon name="music" size={17}/></span>
+              <span className={styles.playlistOptionText}><span className={styles.playlistOptionName} title={t.title}>{t.title}</span><span className={styles.playlistOptionMeta}>{[t.artist,t.status!=="READY"?"Chưa sẵn sàng":playing?"Đang phát":""].filter(Boolean).join(" · ")||"Bài hát"}</span></span>
+              <span className={styles.playlistTrackTime}>{durationText(t.duration)}</span>
+              <span className={styles.playlistChoice} data-selected={checked} aria-hidden="true">{checked?<StudioIcon name="check" size={15}/>:null}</span>
+            </button>;
+          })}
+        </>:<>
+          {selectedId&&<p className={styles.playlistEmpty}>Playlist không còn tồn tại. Chọn playlist khác.</p>}
+          {!filtered.length&&<p className={styles.playlistEmpty}>{query.trim()?"Không tìm thấy playlist.":"Chưa có playlist. Tạo playlist trong mục Playlist trước."}</p>}
+          {filtered.map(p=>{
+            const count=readyCount(p),current=p.id===currentId;
+            return <button type="button" key={p.id} className={styles.playlistOption} aria-label={"Mở "+p.name} disabled={busy||count===0} onClick={()=>openPlaylist(p.id)}>
+              <PlaylistGlyph active={current}/>
+              <span className={styles.playlistOptionText}><span className={styles.playlistOptionName}>{p.name}</span><span className={styles.playlistOptionMeta}>{count?count+" bài · "+(p.shuffle?"Ngẫu nhiên":"Theo thứ tự"):"Chưa có bài sẵn sàng"}{current?" · Hiện tại":""}</span></span>
+              <span className={styles.playlistOpenChevron}><StudioIcon name="chevron" size={18}/></span>
+            </button>;
+          })}
+        </>}
       </div>
       <footer className={styles.playlistPanelFoot}>
         {issue&&<p className={styles.playlistMessage} role="alert">{issue}</p>}
-        {locked&&!busy?<p className={styles.playlistMessage} role="status">Chưa thể gửi lệnh. Kiểm tra kết nối hoặc bật nhạc cho chi nhánh.</p>:<p className={styles.playlistMessage}>{store.mode==="AUTO"?"Phát playlist sẽ chuyển sang chế độ thủ công.":restarting?"Playlist sẽ phát lại từ đầu.":"Playlist được phát tại chi nhánh này, giữ nguyên âm lượng."}</p>}
-        <button type="button" className={styles.playlistApply} disabled={locked||busy||!available} onClick={()=>{if(available&&!locked&&!busy)onSelect(selectedId);}}>
-          <StudioIcon name="play" size={19}/>{busy?"Đang gửi…":restarting?"Phát lại từ đầu":"Phát playlist"}
+        {locked&&!busy?<p className={styles.playlistMessage} role="status">Chưa thể gửi lệnh. Kiểm tra kết nối hoặc bật nhạc cho chi nhánh.</p>:<p className={styles.playlistMessage}>{!selected?"Mở một playlist để chọn bài hoặc phát toàn bộ.":trackId?"Chỉ phát bài đã chọn và lặp lại, không chuyển sang bài khác.":store.mode==="AUTO"?"Phát playlist sẽ chuyển sang chế độ thủ công.":restarting?"Playlist sẽ phát lại từ đầu.":"Playlist được phát tại chi nhánh này, giữ nguyên âm lượng."}</p>}
+        <button type="button" className={styles.playlistApply} disabled={locked||busy||!available} onClick={()=>{if(available&&!locked&&!busy)onSelect(selectedId,trackId||undefined);}}>
+          <StudioIcon name="play" size={19}/>{busy?"Đang gửi…":trackId?"Phát bài này":restarting?"Phát lại từ đầu":"Phát cả playlist"}
         </button>
       </footer>
     </div>
@@ -90,7 +122,10 @@ function StoreCard({s,playlists,device,run,refreshStores,locked=false,busy=false
   const chosen=playlistKey(s);
   const playlist=playlists.find(p=>p.id===chosen);
   const ready=playlist?readyCount(playlist):chosen?.startsWith("system:track:")?1:undefined;
-  const currentName=currentPlaylistName(s,playlists);
+  const singleTrackId=chosen?.startsWith("system:track:")?chosen.slice("system:track:".length):null;
+  const currentName=singleTrackId
+    ?(s.track?.id===singleTrackId?s.track.title:playlists.flatMap(p=>p.items).find(i=>i.track.id===singleTrackId)?.track.title)||"Phát một bài"
+    :currentPlaylistName(s,playlists);
   const requested=requestedPlaying(s);
   const canPlay=!!chosen&&(ready===undefined||ready>0);
   const hint=!s.enabled?"":s.status==="OFFLINE"?(device?.online?"Máy online nhưng trình phát chưa kết nối. Kiểm tra tab Operations.":"Máy phát chưa báo trạng thái. Kiểm tra kết nối máy đã chọn."):s.status==="BLOCKED"?"Trình duyệt đang chặn tự phát. Nhạc sẽ thử lại khi nhân viên thao tác.":s.status==="SYNCING"?"Đã gửi lệnh, đang đợi máy phát xác nhận.":ready===0?"Playlist chưa có bài sẵn sàng.":!chosen?"Chọn playlist để bắt đầu phát.":"";
@@ -109,17 +144,25 @@ function StoreCard({s,playlists,device,run,refreshStores,locked=false,busy=false
     <button type="button" className={styles.playlistTrigger} aria-haspopup="dialog" aria-expanded={pickerOpen} aria-label={"Chọn playlist cho "+s.branchName} disabled={locked||!s.enabled} onClick={()=>{setPickerIssue("");setPickerOpen(true);}}>
       <PlaylistGlyph/>
       <span className={styles.playlistTriggerText}>
-        <span className={styles.playlistTriggerLabel}>{s.mode==="AUTO"?"Playlist theo lịch":"Playlist đã chọn"}{ready!==undefined?" · "+ready+" bài":""}</span>
+        <span className={styles.playlistTriggerLabel}>{singleTrackId?"Phát một bài · Lặp lại":s.mode==="AUTO"?"Playlist theo lịch":"Playlist đã chọn"}{!singleTrackId&&ready!==undefined?" · "+ready+" bài":""}</span>
         <span className={styles.playlistTriggerName} title={currentName}>{currentName}</span>
       </span>
       <span className={styles.playlistTriggerAction}>{chosen?"Đổi":"Chọn"}<StudioIcon name="chevron" size={15}/></span>
     </button>
-    {pickerOpen&&<PlaylistPicker store={s} playlists={playlists} locked={locked||!s.enabled} busy={busy} issue={pickerIssue} onClose={()=>setPickerOpen(false)} onSelect={id=>{
+    {pickerOpen&&<PlaylistPicker store={s} playlists={playlists} locked={locked||!s.enabled} busy={busy} issue={pickerIssue} onClose={()=>setPickerOpen(false)} onSelect={(id,trackId)=>{
       setPickerIssue("");
       run(async()=>{
-        try{await command(s.branchId,"PLAYLIST",{playlistId:id});setPickerOpen(false);}
-        catch(e){setPickerIssue(err(e));throw e;}
-      },{label:"Đang đổi playlist…"});
+        try{
+          if(trackId){
+            // Use the existing single-track endpoint. A 200 response alone is
+            // not sufficient: the requested branch must accept the command.
+            const result=await musicApi<RemotePlayResult>("/play-at-branches","POST",{kind:"TRACK",id:trackId,branchIds:[s.branchId],enableDisabled:false},30000);
+            const branch=result?.results?.find(r=>r.branchId===s.branchId);
+            if(!branch?.ok)throw new Error(branch?.message||"Chi nhánh chưa nhận được lệnh phát.");
+          }else await command(s.branchId,"PLAYLIST",{playlistId:id});
+          setPickerOpen(false);
+        }catch(e){setPickerIssue(err(e));throw e;}
+      },{label:trackId?"Đang gửi bài hát…":"Đang đổi playlist…"});
     }}/>}
     <BranchFeedback job={job}/>{hint&&<p className={styles.detailError}>{hint}</p>}{s.lastError&&<p className={styles.detailError}>{s.lastError}</p>}
   </section>;
