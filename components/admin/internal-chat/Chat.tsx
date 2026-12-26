@@ -2,9 +2,29 @@
 import { useCallback, useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
+  BellOff,
+  Store,
+  Users,
+  Wallet,
+  Package,
+  ShoppingBag,
+  Megaphone,
+  Building2,
+  Star,
+  SquarePen,
+  ChevronDown,
+  Info,
+  Ellipsis,
+  Smile,
+  Mic,
+  Send,
+  ThumbsUp,
+  Image as ImageIcon,
+  ClipboardList,
+  FileText,
+  ArrowDown,
   MessageCircle,
   Paperclip,
-  ArrowUp,
   ArrowLeft,
   Pin,
   Reply,
@@ -19,6 +39,12 @@ import { useAuth } from "@/components/admin/auth/AuthProvider";
 import Link from "next/link";
 type Person = { id: string; name: string };
 type Room = {
+  branch?: string;
+  preview?: string;
+  sender?: string;
+  at?: string;
+  lastId?: number;
+  cursor?: number;
   id: string;
   title: string;
   kind: string;
@@ -35,6 +61,12 @@ type State = {
   assign: boolean;
 };
 type Message = {
+  meta?: {
+    reactions?: Record<string, string>;
+    ack?: string[];
+    edited?: boolean;
+    removed?: boolean;
+  };
   id: number;
   author: string;
   name: string;
@@ -148,10 +180,22 @@ function useRooms() {
           }
           if (!res.ok || !res.body) throw Error();
           const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
           while (live) {
             const part = await reader.read();
             if (part.done) break;
-            void load();
+            buf += decoder.decode(part.value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() || "";
+            for (const line of lines) {
+              const signal = line.replace(/^data:\s*/, "").trim();
+              if (signal.startsWith("typing:"))
+                window.dispatchEvent(
+                  new CustomEvent("ops:typing", { detail: signal.slice(7) }),
+                );
+              else if (signal === "sync") void load();
+            }
           }
         } catch {}
         if (live) await new Promise((resolve) => setTimeout(resolve, 4000));
@@ -178,7 +222,22 @@ function refreshAll() {
 export function ChatButton() {
   const model = useRooms(),
     [open, show] = useState(false);
-  const n = model.data?.rooms.reduce((s, r) => s + r.unread, 0) || 0;
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const run = () => bump((x) => x + 1);
+    window.addEventListener("ops:pref", run);
+    window.addEventListener("storage", run);
+    return () => {
+      window.removeEventListener("ops:pref", run);
+      window.removeEventListener("storage", run);
+    };
+  }, []);
+  const muted = preferences(model.data?.me || "").mute;
+  const n =
+    model.data?.rooms.reduce(
+      (s, r) => s + (muted.includes(r.id) ? 0 : r.unread),
+      0,
+    ) || 0;
   return (
     <>
       <button
@@ -229,117 +288,395 @@ export default function Chat() {
 function Full() {
   const model = useRooms();
   return (
-    <div className="flex h-[calc(100dvh-165px)] min-h-[410px] flex-col">
+    <div className="flex h-[calc(100dvh-155px)] min-h-[410px] flex-col">
       <Panel model={model} />
     </div>
   );
 }
+function preferences(id: string): { mute: string[]; archive: string[] } {
+  try {
+    const p = JSON.parse(localStorage.getItem("ops.chat.pref." + id) || "null");
+    if (Array.isArray(p?.mute) && Array.isArray(p?.archive)) return p;
+  } catch {}
+  return { mute: [], archive: [] };
+}
+const reactions = ["❤️", "👍", "😆", "😮", "😢", "😡", "✅", "🔥"];
+const vn = (v: string) =>
+  v
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase();
+const day = (v: string) =>
+  new Date(v).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+const clock = (v: string) =>
+  new Date(v).toLocaleTimeString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Asia/Ho_Chi_Minh",
+  });
+function avatarName(n: string) {
+  return n
+    .trim()
+    .split(/\s+/)
+    .slice(-2)
+    .map((x) => x[0])
+    .join("")
+    .toUpperCase();
+}
+function Face({
+  name,
+  kind = "",
+  small = false,
+}: {
+  name: string;
+  kind?: string;
+  small?: boolean;
+}) {
+  const Icon = (
+    {
+      branch: Store,
+      all: Users,
+      notice: Megaphone,
+      dept: Building2,
+      finance: Wallet,
+      orders: ShoppingBag,
+      stock: Package,
+      group: Users,
+    } as Record<string, typeof Users>
+  )[kind];
+  const colors = [
+    "#e0edff",
+    "#e5f4eb",
+    "#fbe7d5",
+    "#ece6fb",
+    "#dff2f6",
+    "#fbe5ee",
+  ];
+  const index =
+    Array.from(name).reduce((a, c) => a + c.charCodeAt(0), 0) % colors.length;
+  return (
+    <span
+      className={
+        "inline-flex shrink-0 items-center justify-center rounded-full font-semibold " +
+        (small ? "size-7 text-[10px]" : "size-10 text-[13px]")
+      }
+      style={{
+        background:
+          kind === "notice"
+            ? "#fff0d8"
+            : kind === "all"
+              ? "#202328"
+              : colors[index],
+        color:
+          kind === "all" ? "white" : kind === "notice" ? "#a96606" : "#37445b",
+      }}
+    >
+      {Icon ? <Icon size={small ? 14 : 19} /> : avatarName(name)}
+    </span>
+  );
+}
 function Panel({ model }: { model: ReturnType<typeof useRooms> }) {
   const { data, error } = model;
-  const [id, choose] = useState(""),
+  return data ? (
+    <Inbox key={data.me} data={data} error={error} />
+  ) : (
+    <div className="p-5 text-sm">
+      {error || "Đang kết nối…"}
+      {error && (
+        <button className={btn} onClick={refreshAll}>
+          Thử lại
+        </button>
+      )}
+    </div>
+  );
+}
+function Inbox({ data, error }: { data: State; error: string }) {
+  const [id, choose] = useState(selected.get(data.me) || ""),
     [filter, find] = useState(""),
     [creating, edit] = useState(""),
-    [list, back] = useState(true);
-  if (!data)
-    return (
-      <div className="p-5 text-sm">
-        {error || "Đang kết nối…"}{" "}
-        {error && (
-          <button className={btn} onClick={refreshAll}>
-            Thử lại
-          </button>
-        )}
-      </div>
-    );
+    [list, back] = useState(true),
+    [tab, setTab] = useState("Tất cả"),
+    [expanded, toggle] = useState<string[]>([]);
+  const [prefs, savePrefs] = useState(() => preferences(data.me));
+  function changePref(k: "mute" | "archive", room: string) {
+    const next = {
+      ...prefs,
+      [k]: prefs[k].includes(room)
+        ? prefs[k].filter((x) => x !== room)
+        : [...prefs[k], room],
+    };
+    savePrefs(next);
+    try {
+      localStorage.setItem("ops.chat.pref." + data.me, JSON.stringify(next));
+      window.dispatchEvent(new Event("ops:pref"));
+    } catch {}
+  }
+  const prefKey = "ops.chat.star." + data.me;
+  const [stars, star] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(prefKey) || "[]") || [];
+    } catch {
+      return [];
+    }
+  });
+  function favorite(room: string) {
+    const next = stars.includes(room)
+      ? stars.filter((x) => x !== room)
+      : [...stars, room];
+    star(next);
+    try {
+      localStorage.setItem(prefKey, JSON.stringify(next));
+    } catch {}
+  }
   const rooms = data.rooms
-    .slice()
+    .map((r) =>
+      r.branch || !["branch", "finance", "orders", "stock"].includes(r.kind)
+        ? r
+        : { ...r, branch: r.title.split(" · ").at(-1) },
+    )
     .sort(
       (a, b) =>
-        Object.keys(types).indexOf(a.kind) -
-          Object.keys(types).indexOf(b.kind) ||
+        Number(stars.includes(b.id)) - Number(stars.includes(a.id)) ||
+        (b.lastId || 0) - (a.lastId || 0) ||
         a.title.localeCompare(b.title, "vi"),
     );
   const current =
-    rooms.find((x) => x.id === (id || selected.get(data.me))) ||
-    rooms.find((x) => x.kind === "all");
+    rooms.find((x) => x.id === id) ||
+    rooms.find((r) => r.lastId && !prefs.archive.includes(r.id)) ||
+    rooms.find((r) => r.kind === "all");
+  useEffect(() => {
+    if (current && (!id || rooms.some((r) => r.id === id))) {
+      selected.set(data.me, current.id);
+      if (!id) choose(current.id);
+    }
+  }, [id, current?.id, data.me]);
   function select(v: string) {
     choose(v);
-    selected.set(data!.me, v);
+    selected.set(data.me, v);
     edit("");
     back(false);
   }
-  let previous = "";
+  function row(r: Room, nested = false) {
+    const active = current?.id === r.id;
+    return (
+      <button
+        key={r.id}
+        onClick={() => select(r.id)}
+        className={
+          "flex w-full items-center gap-2.5 rounded-xl px-2.5 text-left transition " +
+          (nested ? " py-1.5 " : " py-2.5 ") +
+          (active ? "bg-[#eaf2ff] text-[#154b9e]" : "hover:bg-neutral-100")
+        }
+      >
+        <Face name={r.title} kind={r.kind} small={nested} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1">
+            <span
+              className={
+                "flex-1 truncate " + (r.unread ? "font-bold" : "font-semibold")
+              }
+            >
+              {nested
+                ? r.kind === "branch"
+                  ? "Trao đổi chung"
+                  : types[r.kind]
+                : r.title}
+            </span>
+            {prefs.mute.includes(r.id) && <BellOff size={12} />}
+            {stars.includes(r.id) && (
+              <Star size={12} fill="#f1b54c" stroke="#e4a033" />
+            )}
+            {r.at && (
+              <span className="text-[11px] font-normal text-neutral-500">
+                {day(r.at) === day(new Date().toISOString())
+                  ? clock(r.at)
+                  : day(r.at).split("/").slice(0, 2).join("/")}
+              </span>
+            )}
+          </span>
+          {(!nested || r.preview) && (
+            <span
+              className={
+                "mt-0.5 block truncate text-xs " +
+                (r.unread
+                  ? "font-semibold text-neutral-800"
+                  : "text-neutral-500")
+              }
+            >
+              {r.preview
+                ? (r.kind === "dm" && r.sender !== "Bạn"
+                    ? ""
+                    : r.sender + " · ") + r.preview
+                : r.kind === "notice"
+                  ? "Thông tin từ Admin"
+                  : r.kind === "all"
+                    ? "Trao đổi giữa các cửa hàng"
+                    : types[r.kind]}
+            </span>
+          )}
+        </span>
+        {!!r.unread && (
+          <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            {r.unread > 99 ? "99+" : r.unread}
+          </span>
+        )}
+      </button>
+    );
+  }
+  const match = rooms.filter(
+    (r) =>
+      vn(r.title + " " + (r.preview || "")).includes(vn(filter)) &&
+      (tab === "Tất cả" ||
+        (tab === "Chưa đọc"
+          ? r.unread
+          : tab === "Cá nhân"
+            ? r.kind === "dm"
+            : tab === "Lưu trữ"
+              ? prefs.archive.includes(r.id)
+              : stars.includes(r.id))),
+  );
+  const recent = rooms.filter(
+    (r) =>
+      !prefs.archive.includes(r.id) &&
+      (r.lastId ||
+        stars.includes(r.id) ||
+        ["all", "notice", "dm", "group"].includes(r.kind)),
+  );
+  function section(s: string) {
+    return (
+      <div className="px-3 pb-1 pt-4 text-[10px] font-bold uppercase tracking-[.14em] text-neutral-500">
+        {s}
+      </div>
+    );
+  }
   return (
-    <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-xl border border-neutral-200 bg-white text-[13px] text-neutral-900">
+    <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-neutral-200 bg-white text-[13px] text-neutral-900 [&_button]:cursor-pointer [&_button:disabled]:cursor-default">
+      <div
+        className={
+          (list ? "flex" : "hidden") +
+          " w-full shrink-0 flex-col border-r border-neutral-200 sm:flex sm:w-[32%] sm:min-w-[232px] sm:max-w-[330px]"
+        }
+      >
+        <div className="px-4 pb-2 pt-3">
+          <div className="mb-3 flex items-center justify-between">
+            <strong className="text-[19px] tracking-tight">Đoạn chat</strong>
+            {data.rooms.some((r) => r.send) && (
+              <button
+                title="Tin nhắn mới"
+                className="rounded-full bg-neutral-100 p-2 hover:bg-neutral-200"
+                onClick={() => edit("new")}
+              >
+                <SquarePen size={17} />
+              </button>
+            )}
+          </div>
+          <label className="flex items-center gap-2 rounded-full bg-[#f2f4f7] px-3 py-2 text-neutral-500">
+            <Search size={15} />
+            <input
+              type="search"
+              className="min-w-0 flex-1 outline-none"
+              placeholder="Tìm cuộc trò chuyện"
+              value={filter}
+              onChange={(e) => find(e.target.value)}
+            />
+          </label>
+          <div className="mt-3 flex flex-wrap gap-1 text-xs">
+            {[
+              "Tất cả",
+              "Chưa đọc",
+              "Cá nhân",
+              "Ưu tiên",
+              ...(prefs.archive.length ? ["Lưu trữ"] : []),
+            ].map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={
+                  "rounded-full px-2 py-1.5 " +
+                  (t === tab
+                    ? "bg-blue-50 font-semibold text-blue-700"
+                    : "text-neutral-600 hover:bg-neutral-100")
+                }
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+        <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          {filter || tab !== "Tất cả" ? (
+            match.length ? (
+              match.map((x) => row(x))
+            ) : (
+              <div className="p-5 text-neutral-500">
+                Không có hội thoại phù hợp.
+              </div>
+            )
+          ) : (
+            <>
+              {recent.map((r) => row(r))}
+              {rooms.some((r) => r.branch) && section("Chi nhánh")}
+              {Array.from(new Set(rooms.map((r) => r.branch).filter(Boolean)))
+                .sort()
+                .map((name) => {
+                  const group = rooms
+                      .filter((r) => r.branch === name)
+                      .sort(
+                        (a, b) =>
+                          Object.keys(types).indexOf(a.kind) -
+                          Object.keys(types).indexOf(b.kind),
+                      ),
+                    open = expanded.includes(name!),
+                    n = group.reduce((sum, r) => sum + r.unread, 0);
+                  return (
+                    <div key={name}>
+                      <button
+                        aria-expanded={open}
+                        onClick={() =>
+                          toggle(
+                            open
+                              ? expanded.filter((x) => x !== name)
+                              : [...expanded, name!],
+                          )
+                        }
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left hover:bg-neutral-50"
+                      >
+                        <Store size={16} className="text-neutral-500" />
+                        <span className="min-w-0 flex-1 truncate font-medium">
+                          {name}
+                        </span>
+                        {n > 0 && <b className="text-xs text-blue-600">{n}</b>}
+                        <ChevronDown
+                          size={15}
+                          className={open ? "" : "-rotate-90"}
+                        />
+                      </button>
+                      {open && (
+                        <div className="ml-3 border-l border-neutral-200 pl-1">
+                          {group.map((x) => row(x, true))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              {rooms.some((r) => r.kind === "dept" && !recent.includes(r)) &&
+                section("Phòng ban")}
+              {rooms
+                .filter((r) => r.kind === "dept" && !recent.includes(r))
+                .map((r) => row(r))}
+            </>
+          )}
+        </nav>
+      </div>
       {error && (
         <button
           onClick={refreshAll}
-          className="absolute right-2 top-2 z-20 rounded-lg bg-amber-100 p-2"
+          className="absolute right-3 top-2 z-20 bg-amber-100 p-2"
         >
           Mất kết nối · Thử lại
         </button>
       )}
-      <div
-        className={
-          (list ? "flex" : "hidden") +
-          " w-full shrink-0 flex-col border-r border-neutral-200 bg-neutral-50 sm:flex sm:w-[31%] sm:max-w-[285px]"
-        }
-      >
-        <div className="flex items-center gap-1 p-3">
-          <input
-            className={field + " flex-1"}
-            placeholder="Tìm kênh…"
-            value={filter}
-            onChange={(e) => find(e.target.value)}
-          />
-          <button
-            className={btn}
-            title="Tạo hội thoại"
-            onClick={() => edit("new")}
-          >
-            <Plus size={18} />
-          </button>
-        </div>
-        <nav className="flex-1 overflow-y-auto px-2 pb-6">
-          {rooms
-            .filter((r) => r.title.toLowerCase().includes(filter.toLowerCase()))
-            .map((r) => {
-              const group = types[r.kind],
-                head = previous !== group;
-              previous = group;
-              return (
-                <div key={r.id}>
-                  {head && (
-                    <div className="px-2 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
-                      {group}
-                    </div>
-                  )}
-                  <button
-                    className={
-                      "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left " +
-                      (current?.id === r.id
-                        ? "bg-neutral-900 text-white"
-                        : "hover:bg-neutral-200")
-                    }
-                    onClick={() => select(r.id)}
-                  >
-                    <span className="opacity-60">
-                      {r.kind === "dm" ? "@" : "#"}
-                    </span>
-                    <span className="flex-1 truncate">
-                      {r.title.split(" · ").slice(-1)}
-                    </span>
-                    {!!r.unread && (
-                      <b className="rounded-full bg-blue-600 px-1.5 text-[11px] text-white">
-                        {r.unread}
-                      </b>
-                    )}
-                  </button>
-                </div>
-              );
-            })}
-        </nav>
-      </div>
       {creating && (
         <Group
           data={data}
@@ -351,7 +688,8 @@ function Panel({ model }: { model: ReturnType<typeof useRooms> }) {
       {current && (
         <div
           className={
-            (list ? "hidden" : "flex") + " min-w-0 flex-1 flex-col sm:flex"
+            (list ? "hidden" : "flex") +
+            " relative min-w-0 flex-1 flex-col sm:flex"
           }
         >
           <Thread
@@ -360,6 +698,11 @@ function Panel({ model }: { model: ReturnType<typeof useRooms> }) {
             data={data}
             back={() => back(true)}
             edit={() => edit("edit")}
+            favorite={() => favorite(current.id)}
+            starred={stars.includes(current.id)}
+            muted={prefs.mute.includes(current.id)}
+            archived={prefs.archive.includes(current.id)}
+            pref={(k) => changePref(k, current.id)}
           />
         </div>
       )}
@@ -377,8 +720,11 @@ function Group({
   close: () => void;
   select: (id: string) => void;
 }) {
+  const [term, setTerm] = useState("");
   const [title, set] = useState(room?.title || ""),
-    [members, change] = useState(room?.members || []),
+    [members, change] = useState(
+      room?.members.filter((id) => data.people.some((x) => x.id === id)) || [],
+    ),
     [group, toggle] = useState(!!room),
     [error, fail] = useState("");
   async function save(ids: string[]) {
@@ -420,9 +766,15 @@ function Group({
             <small>Thành viên mới xem được cả lịch sử nhóm.</small>
           </>
         )}
+        <input
+          className={field}
+          value={term}
+          placeholder="Tìm nhân viên"
+          onChange={(e) => setTerm(e.target.value)}
+        />
         <div className="overflow-auto">
           {data.people
-            .filter((x) => x.id !== data.me)
+            .filter((x) => x.id !== data.me && vn(x.name).includes(vn(term)))
             .map((x) => (
               <button
                 className="flex w-full gap-2 border-b border-neutral-100 p-2 hover:bg-neutral-50"
@@ -455,15 +807,28 @@ function Thread({
   room: r,
   data,
   back,
+  favorite,
+  starred,
+  muted,
+  archived,
+  pref,
   edit,
 }: {
   room: Room;
   data: State;
   back: () => void;
+  favorite: () => void;
+  starred: boolean;
+  muted: boolean;
+  archived: boolean;
+  pref: (k: "mute" | "archive") => void;
   edit: () => void;
 }) {
   const path = "/" + r.id,
     key = data.me + "/" + r.id;
+  const [receipts, setReceipts] = useState<{ staffId: string; last: number }[]>(
+    [],
+  );
   const [items, put] = useState<Message[]>([]),
     [more, setMore] = useState(false),
     [mode, filter] = useState(""),
@@ -472,7 +837,6 @@ function Thread({
     [busy, wait] = useState(false),
     [reply, quote] = useState<Message>(),
     [body, type] = useState(drafts.get(key) || ""),
-    [file, attach] = useState<File>(),
     [ref, share] = useState(""),
     [task, assign] = useState(false),
     [assignee, who] = useState(""),
@@ -495,11 +859,16 @@ function Thread({
     async (before?: number) => {
       const token = ++version.current;
       try {
-        const page = await apiJson<{ items: Message[]; more: boolean }>(
+        const page = await apiJson<{
+          items: Message[];
+          more: boolean;
+          receipts?: { staffId: string; last: number }[];
+        }>(
           root + path + "/posts" + query + (before ? "&before=" + before : ""),
           { timeoutMs: 15000 },
         );
         if (token !== version.current) return;
+        setReceipts(page.receipts || []);
         const el = list.current,
           h = el?.scrollHeight || 0;
         if (before) {
@@ -515,22 +884,14 @@ function Thread({
             el.scrollHeight - el.clientHeight - el.scrollTop < 65;
           put((old) => {
             const first = page.items[0]?.id;
-            if (
-              !current ||
-              !first ||
-              !page.more ||
-              !old.some((x) => x.id === first)
-            )
+            if (!first || !page.more || !old.some((x) => x.id === first))
               return page.items;
-            return [...old.filter((x) => x.id < first), ...page.items].slice(
-              -600,
-            );
+            return [...old.filter((x) => x.id < first), ...page.items];
           });
           setMore(
             (old) =>
               page.more &&
-              (!current ||
-                old ||
+              (old ||
                 !itemsRef.current.some((x) => x.id === page.items[0]?.id)),
           );
           if (stick)
@@ -595,56 +956,225 @@ function Thread({
     };
   }, [latest, current, path, data]);
   function changed(v: string) {
+    if (v && Date.now() - typingAt.current > 3500) {
+      typingAt.current = Date.now();
+      void post(path + "/typing", {}).catch(() => {});
+    }
     type(v);
     drafts.set(key, v);
     nonce.current = "";
   }
-  async function send() {
-    if (busy || (!body.trim() && !file && !ref)) return;
-    if (task && (!assignee || !due || !body.trim())) {
+  const [menu, show] = useState(""),
+    [target, focus] = useState<Message>(),
+    [editing, setEdit] = useState(""),
+    [typing, setTyping] = useState(false),
+    [files, setFiles] = useState<File[]>([]),
+    [recording, record] = useState(false),
+    [searching, setSearching] = useState(false),
+    [far, setFar] = useState(false),
+    [notice, tell] = useState("");
+  const recorder = useRef<MediaRecorder | null>(null),
+    typingAt = useRef(0),
+    live = useRef(true),
+    notes = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    picker = useRef<HTMLInputElement>(null),
+    images = useRef<HTMLInputElement>(null),
+    lock = useRef(false);
+  const readers = (id: number) =>
+    receipts.filter((x) => x.last >= id).map((x) => x.staffId);
+  const name = (id: string) =>
+    data.people.find((x) => x.id === id)?.name || "Tài khoản cũ";
+  const personIds = (
+    r.members.length
+      ? data.people.filter((p) => r.members.includes(p.id))
+      : data.people
+  ).filter((p) => p.id !== data.me);
+  const mention = body.match(/(?:^|\s)@([^@\s]{0,30})$/);
+  const selectedMessage = items.find((x) => x.id === target?.id);
+  function toast(s: string) {
+    tell(s);
+    clearTimeout(notes.current);
+    notes.current = setTimeout(() => tell(""), 2200);
+  }
+  useEffect(() => {
+    live.current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const event = (e: Event) => {
+      if ((e as CustomEvent).detail === r.id) {
+        setTyping(true);
+        clearTimeout(timer);
+        timer = setTimeout(() => setTyping(false), 4500);
+      }
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        show("");
+        quote(undefined);
+      }
+    };
+    window.addEventListener("ops:typing", event);
+    window.addEventListener("keydown", esc);
+    return () => {
+      live.current = false;
+      clearTimeout(timer);
+      clearTimeout(notes.current);
+      window.removeEventListener("ops:typing", event);
+      window.removeEventListener("keydown", esc);
+      recorder.current?.stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [r.id]);
+  useEffect(() => {
+    if (input.current) {
+      input.current.style.height = "auto";
+      input.current.style.height =
+        Math.min(input.current.scrollHeight, 120) + "px";
+    }
+  }, [body]);
+  function add(fs: File[]) {
+    if (!fs.length || lock.current) return;
+    if (
+      fs.length + files.length > 8 ||
+      fs.some(
+        (f) =>
+          !f.size ||
+          f.size > 25 * 1024 * 1024 ||
+          !/[.](png|jpe?g|webp|pdf|xlsx?|docx|mp4|mov|webm|m4a|mp3)$/i.test(
+            f.name,
+          ),
+      )
+    ) {
+      fail(
+        "Tối đa 8 tệp, mỗi tệp 25 MB. Hỗ trợ ảnh JPG, PNG, WebP, PDF, Word, Excel, MP4, MOV, WebM, M4A, MP3.",
+      );
+      return;
+    }
+    nonce.current = "";
+    setFiles((old) => [...old, ...fs]);
+    show("");
+  }
+  async function voice() {
+    if (recording) {
+      recorder.current?.stop();
+      return;
+    }
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      fail("Trình duyệt chưa hỗ trợ ghi âm.");
+      return;
+    }
+    let stream: MediaStream | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!live.current || recorder.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const mimeType = ["audio/webm", "audio/mp4"].find((m) =>
+        MediaRecorder.isTypeSupported(m),
+      );
+      if (!mimeType) throw Error();
+      const rec = new MediaRecorder(stream, { mimeType });
+      recorder.current = rec;
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      const timer = setTimeout(() => {
+        if (rec.state === "recording") rec.stop();
+      }, 120000);
+      rec.onstop = () => {
+        clearTimeout(timer);
+        rec.stream.getTracks().forEach((t) => t.stop());
+        recorder.current = null;
+        if (live.current) {
+          record(false);
+          add([
+            new File(
+              chunks,
+              "Ghi-am-" +
+                Date.now() +
+                (mimeType === "audio/webm" ? ".webm" : ".m4a"),
+              { type: mimeType },
+            ),
+          ]);
+        }
+      };
+      rec.start();
+      record(true);
+    } catch {
+      stream?.getTracks().forEach((t) => t.stop());
+      recorder.current = null;
+      record(false);
+      fail("Không ghi được âm thanh. Kiểm tra quyền micro.");
+    }
+  }
+  async function send(quick = false) {
+    const text = quick ? "👍" : body.trim();
+    if (recording || lock.current || (!text && !files.length && !ref)) return;
+    if (task && (!assignee || !due || !text)) {
       fail("Chọn người nhận, nhập việc và thời hạn.");
       return;
     }
+    lock.current = true;
     wait(true);
     fail("");
+    show("");
     try {
-      const f = new FormData();
-      f.set("nonce", (nonce.current ||= crypto.randomUUID()));
-      f.set("body", body);
-      f.set("ref", ref);
-      if (reply) f.set("reply", String(reply.id));
-      if (file) f.set("file", file);
-      if (task) {
-        f.set("assignee", assignee);
-        f.set("due", new Date(due + ":00+07:00").toISOString());
+      const batch = files.length ? files : [undefined];
+      for (let i = 0; i < batch.length; i++) {
+        const f = new FormData();
+        f.set("nonce", (nonce.current ||= crypto.randomUUID()));
+        if (i === 0) {
+          f.set("body", text);
+          f.set("ref", ref);
+          if (reply) f.set("reply", String(reply.id));
+          if (task) {
+            f.set("assignee", assignee);
+            f.set("due", new Date(due + ":00+07:00").toISOString());
+          }
+        }
+        const part = batch[i];
+        if (part) f.set("file", part);
+        await post(path + "/posts", f);
+        nonce.current = "";
+        if (part) setFiles((old) => old.slice(1));
+        if (!i) {
+          changed("");
+          quote(undefined);
+          share("");
+          assign(false);
+          who("");
+          when("");
+          filter("");
+          search("");
+          setSearching(false);
+        }
+        jump.current = true;
       }
-      await post(path + "/posts", f);
-      changed("");
-      attach(undefined);
-      quote(undefined);
-      share("");
-      assign(false);
-      who("");
-      when("");
-      filter("");
-      search("");
-      jump.current = true;
-      refreshAll();
     } catch (e) {
       fail((e as Error).message);
     } finally {
+      refreshAll();
+      lock.current = false;
       wait(false);
       requestAnimationFrame(() => input.current?.focus());
     }
   }
-  async function update(id: number, action: string, value: boolean) {
+  async function update(id: number, action: string, value: boolean | string) {
+    show("");
     try {
-      await post(path + "/change", { id, action, value });
+      const result = await post(path + "/change", { id, action, value });
       put((old) =>
         old.map((x) =>
-          x.id !== id
-            ? x
-            : { ...x, [action === "pin" ? "pinned" : "done"]: value },
+          x.id === id
+            ? { ...x, ...result }
+            : action === "recall" &&
+                x.quote &&
+                (x as Message & { reply: number }).reply === id
+              ? { ...x, quote: undefined }
+              : x,
         ),
       );
       refreshAll();
@@ -660,43 +1190,137 @@ function Thread({
       fail((e as Error).message);
     }
   }
+  function answer(m: Message) {
+    quote(m);
+    nonce.current = "";
+    show("");
+    input.current?.focus();
+  }
+  function setMode(v: string) {
+    filter(v === mode ? "" : v);
+    show("");
+  }
+  const quick = !body.trim() && !files.length && !ref && !task;
+  const actions = [
+    ["pin", "Đã ghim"],
+    ["task", "Công việc"],
+    ["files", "Ảnh và tệp"],
+  ];
+  const canForward = (m: Message) =>
+    !m.card &&
+    !m.filename &&
+    !m.assignee &&
+    !["finance", "stock", "orders", "notice"].includes(r.kind);
+  const ack = (m: Message) => m.meta?.ack || [];
+  const handleReaction = (m: Message, emoji: string) =>
+    update(m.id, "react", emoji);
+  const showActions = (m: Message) => {
+    focus(m);
+    show("actions");
+  };
+  const memberLabel =
+    r.kind === "notice"
+      ? "Chỉ Admin đăng thông báo"
+      : r.kind === "dm"
+        ? "Tin nhắn riêng"
+        : r.kind === "group"
+          ? r.members.length + " thành viên"
+          : r.kind === "branch"
+            ? "Trao đổi chi nhánh"
+            : r.branch
+              ? "Kênh chi nhánh"
+              : types[r.kind];
   return (
     <>
-      <header className="flex flex-wrap items-center gap-2 border-b border-neutral-200 px-3 py-2">
-        <button className="sm:hidden" onClick={back}>
-          <ArrowLeft size={17} />
+      <header className="flex min-h-16 items-center gap-2 border-b border-neutral-100 px-3 py-2 sm:px-5">
+        <button className="sm:hidden" onClick={back} aria-label="Quay lại">
+          <ArrowLeft size={19} />
         </button>
-        <strong className="min-w-0 flex-1 truncate text-sm">{r.title}</strong>
-        {r.kind === "group" && data.admin && (
-          <button className={btn} onClick={edit}>
-            Quản lý
-          </button>
-        )}
-        {["pin", "task"].map((v) => (
-          <button
-            key={v}
+        <Face name={r.title} kind={r.kind} />
+        <button
+          onClick={() => show("info")}
+          className="min-w-0 flex-1 text-left"
+        >
+          <strong className="block truncate text-[15px] tracking-tight">
+            {r.kind === "branch" ? r.branch : r.title}
+          </strong>
+          <span
             className={
-              btn + (mode === v ? " bg-neutral-100 font-semibold" : "")
+              "block truncate text-xs " +
+              (typing ? "text-blue-600" : "text-neutral-500")
             }
-            onClick={() => filter(mode === v ? "" : v)}
           >
-            {v === "pin" ? "Đã ghim" : "Công việc"}
-          </button>
-        ))}
-        <label className="flex items-center gap-1 rounded-lg bg-neutral-100 px-2 py-1.5">
-          <Search size={14} />
-          <input
-            className="w-20 outline-none"
-            type="search"
-            placeholder="Tìm tin"
-            value={q}
-            onChange={(e) => search(e.target.value)}
-          />
-        </label>
+            {typing ? "Đang nhập…" : memberLabel}
+          </span>
+        </button>
+        <button
+          className={btn}
+          title="Tìm tin nhắn"
+          onClick={() => {
+            setSearching(!searching);
+            search("");
+          }}
+        >
+          <Search size={18} />
+        </button>
+        <button
+          className={
+            "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
+          }
+          title="Đã ghim"
+          onClick={() => setMode("pin")}
+        >
+          <Pin size={18} className={mode === "pin" ? "text-blue-600" : ""} />
+        </button>
+        <button
+          className={
+            "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
+          }
+          title="Công việc"
+          onClick={() => setMode("task")}
+        >
+          <ClipboardList size={18} />
+        </button>
+        <button
+          className={btn}
+          title="Thông tin cuộc trò chuyện"
+          onClick={() => show("info")}
+        >
+          <Info size={19} />
+        </button>
       </header>
+      {(searching || mode) && (
+        <div className="flex items-center gap-2 border-b border-neutral-100 px-4 py-2 text-xs text-blue-700">
+          {mode && <strong>{actions.find((a) => a[0] === mode)?.[1]}</strong>}
+          {searching && (
+            <input
+              autoFocus
+              type="search"
+              className={field + " flex-1 text-neutral-900"}
+              placeholder="Tìm nội dung trong kênh…"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+          )}
+          <button
+            className="ml-auto"
+            onClick={() => {
+              filter("");
+              search("");
+              setSearching(false);
+            }}
+          >
+            Đóng ×
+          </button>
+        </div>
+      )}
       <div
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [overflow-anchor:none]"
         ref={list}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] sm:px-6"
+        onScroll={(e) => {
+          const x = e.currentTarget;
+          setFar(x.scrollHeight - x.scrollTop - x.clientHeight > 200);
+        }}
       >
         {more && items.length > 0 && (
           <button
@@ -707,171 +1331,297 @@ function Thread({
           </button>
         )}
         {!items.length && (
-          <p className="py-12 text-center text-neutral-500">
-            {loading
-              ? "Đang tải…"
-              : current
-                ? "Chưa có tin nhắn trong kênh này."
-                : "Không có kết quả."}
-          </p>
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+            <Face name={r.title} kind={r.kind} />
+            <b className="text-base">{r.title}</b>
+            <span className="text-neutral-500">
+              {loading
+                ? "Đang tải…"
+                : !current
+                  ? "Không có kết quả."
+                  : r.kind === "notice"
+                    ? "Các thông báo của Admin sẽ xuất hiện tại đây."
+                    : r.kind === "finance"
+                      ? "Chọn ngày trong mục Gửi sổ để chia sẻ số liệu đã chốt."
+                      : "Bắt đầu cuộc trò chuyện bằng tin nhắn đầu tiên."}
+            </span>
+          </div>
         )}
-        {items.map((m) => {
-          const own = m.author === data.me;
-          return (
-            <article
+        {items.map((m, i) => {
+          const own = m.author === data.me,
+            prev = items[i - 1],
+            first = !prev || day(prev.created) !== day(m.created),
+            grouped =
+              !first &&
+              prev.author === m.author &&
+              Date.parse(m.created) - Date.parse(prev.created) < 180000;
+          const votes = Object.entries(m.meta?.reactions || {});
+          const menuButton = (
+            <button
+              aria-label="Thao tác tin nhắn"
+              onClick={() => showActions(m)}
               className={
-                "group mb-4 flex flex-col " +
-                (own ? "items-end" : "items-start")
+                btn +
+                " text-neutral-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
               }
-              key={m.id}
             >
-              <div className="mb-1 flex items-center gap-2 text-xs">
-                <b>{m.name}</b>
-                <span className="text-neutral-500">{stamp(m.created)}</span>
-                {m.pinned && <Pin size={12} />}
-              </div>
-              <div
+              <Ellipsis size={17} />
+            </button>
+          );
+          return (
+            <div key={m.id}>
+              {first && (
+                <div className="my-4 text-center text-[11px] font-medium text-neutral-500">
+                  {day(m.created) === day(new Date().toISOString())
+                    ? "Hôm nay"
+                    : day(m.created)}
+                </div>
+              )}
+              <article
                 className={
-                  "max-w-[94%] whitespace-pre-wrap rounded-xl px-3 py-2 leading-relaxed [overflow-wrap:anywhere] " +
-                  (own
-                    ? "rounded-tr-sm bg-blue-50"
-                    : "rounded-tl-sm bg-neutral-100")
+                  "group flex gap-2 " +
+                  (grouped ? "mt-1 " : "mt-4 ") +
+                  (own ? "flex-row-reverse" : "")
                 }
               >
-                {m.quote && (
-                  <blockquote className="mb-2 border-l-2 border-neutral-400 pl-2 text-xs text-neutral-600">
-                    {m.quote.name} · {m.quote.body.slice(0, 120)}
-                  </blockquote>
-                )}
-                {m.body !== m.card?.title && m.body !== m.filename && m.body}
-                {m.card && (
-                  <div className="my-1 rounded-lg border border-neutral-200 bg-white p-3 tabular-nums">
-                    <b>{m.card.title}</b>
-                    <p>{m.card.detail}</p>
-                    {m.card.lines?.map((line, i) => (
-                      <div
-                        key={i}
-                        className="mt-2 border-t border-neutral-200 pt-2"
-                      >
-                        <strong>{line.label}</strong>
-                        {[
-                          ["Thu", line.receipt],
-                          ["Chi", line.payment],
-                          ["Cuối kỳ", line.closing],
-                          ["Lệch", line.diff],
-                        ].map(([k, v]) => (
-                          <div key={k} className="flex justify-between gap-6">
-                            <span>{k}</span>
-                            <span>{money(v)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ))}
-                    {m.card.transfer && (
-                      <Link
-                        className="text-blue-700"
-                        href={
-                          "/control/stock-transfers?transferId=" +
-                          encodeURIComponent(m.card.transfer)
-                        }
-                      >
-                        Xem phiếu ↗
-                      </Link>
-                    )}
-                    {m.card.lines && (
-                      <Link className="text-blue-700" href="/finance/daily">
-                        Mở sổ quỹ ↗
-                      </Link>
-                    )}
+                {!own && (
+                  <div className="w-7 shrink-0">
+                    {!grouped && <Face name={m.name} small />}
                   </div>
                 )}
-                {m.filename && (
-                  <button
-                    className={btn + " text-blue-800"}
-                    onClick={() => download(m.id)}
+                <div
+                  className={
+                    "flex min-w-0 max-w-[78%] flex-col sm:max-w-[68%] " +
+                    (own ? "items-end" : "items-start")
+                  }
+                >
+                  {!grouped && (
+                    <div className="mb-1 flex items-center gap-2 px-1 text-[11px] text-neutral-500">
+                      {!own && <b className="text-neutral-700">{m.name}</b>}
+                      {clock(m.created)}
+                    </div>
+                  )}
+                  <div
+                    onDoubleClick={() => {
+                      if (r.send && !m.meta?.removed && !m.filename)
+                        void handleReaction(m, "❤️");
+                    }}
+                    title={stamp(m.created)}
+                    className={
+                      "max-w-full whitespace-pre-wrap rounded-[19px] px-3.5 py-2 text-[14px] leading-[1.45] [overflow-wrap:anywhere] " +
+                      (m.meta?.removed
+                        ? "border border-neutral-200 italic text-neutral-400"
+                        : own
+                          ? "bg-[#1769de] text-white"
+                          : "bg-[#f0f2f5] text-neutral-900")
+                    }
                   >
-                    <Paperclip size={14} />
-                    {m.filename}
-                  </button>
-                )}
-                {m.assignee && (
-                  <div className="mt-2 border-t border-neutral-300 pt-2 text-xs">
-                    <b>
-                      {data.people.find((x) => x.id === m.assignee)?.name ||
-                        "Tài khoản cũ"}
-                    </b>{" "}
-                    · {stamp(m.due!)} ·{" "}
-                    {m.done
-                      ? "Đã xong"
-                      : Date.parse(m.due!) < Date.now()
-                        ? "Quá hạn"
-                        : "Chờ xử lý"}{" "}
-                    {(own || data.admin || m.assignee === data.me) && (
+                    {m.pinned && <Pin className="mr-1 inline" size={13} />}
+                    {m.quote && (
+                      <blockquote className="mb-1.5 line-clamp-3 border-l-2 border-current pl-2 text-xs opacity-80">
+                        {m.quote.name} · {m.quote.body.slice(0, 140)}
+                      </blockquote>
+                    )}
+                    {m.body !== m.card?.title && m.body !== m.filename && (
+                      <TextBody body={m.body} />
+                    )}
+                    {m.card && (
+                      <div className="my-1 rounded-lg border border-neutral-200 bg-white text-neutral-900 p-3 tabular-nums">
+                        <b>{m.card.title}</b>
+                        <p>{m.card.detail}</p>
+                        {m.card.lines?.map((line, i) => (
+                          <div
+                            key={i}
+                            className="mt-2 border-t border-neutral-200 pt-2"
+                          >
+                            <strong>{line.label}</strong>
+                            {[
+                              ["Thu", line.receipt],
+                              ["Chi", line.payment],
+                              ["Cuối kỳ", line.closing],
+                              ["Lệch", line.diff],
+                            ].map(([k, v]) => (
+                              <div
+                                key={k}
+                                className="flex justify-between gap-6"
+                              >
+                                <span>{k}</span>
+                                <span>{money(v)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                        {m.card.transfer && (
+                          <Link
+                            className="text-blue-700"
+                            href={
+                              "/control/stock-transfers?transferId=" +
+                              encodeURIComponent(m.card.transfer)
+                            }
+                          >
+                            Xem phiếu ↗
+                          </Link>
+                        )}
+                        {m.card.lines && (
+                          <Link className="text-blue-700" href="/finance/daily">
+                            Mở sổ quỹ ↗
+                          </Link>
+                        )}
+                      </div>
+                    )}
+
+                    {m.filename && (
+                      <Media
+                        id={m.id}
+                        path={path}
+                        filename={m.filename}
+                        download={() => download(m.id)}
+                      />
+                    )}
+                    {m.assignee && (
+                      <div className="mt-2 border-t border-neutral-300 pt-2 text-xs">
+                        <b>
+                          {data.people.find((x) => x.id === m.assignee)?.name ||
+                            "Tài khoản cũ"}
+                        </b>{" "}
+                        · {stamp(m.due!)} ·{" "}
+                        {m.done
+                          ? "Đã xong"
+                          : Date.parse(m.due!) < Date.now()
+                            ? "Quá hạn"
+                            : "Chờ xử lý"}{" "}
+                        {(own || data.admin || m.assignee === data.me) && (
+                          <button
+                            className="ml-1 font-semibold underline underline-offset-2"
+                            onClick={() => update(m.id, "done", !m.done)}
+                          >
+                            {m.done ? "Mở lại" : "Hoàn thành"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {!!votes.length && (
+                    <button
+                      title={votes
+                        .map(([k, v]) => name(k) + " " + v)
+                        .join(", ")}
+                      className="relative -mt-1.5 flex items-center rounded-full border border-neutral-200 bg-white px-1.5 py-0.5 text-xs shadow-sm"
+                      onClick={() => showActions(m)}
+                    >
+                      {[...new Set(votes.map((x) => x[1]))].join("")}
+                      {votes.length > 1 ? " " + votes.length : ""}
+                    </button>
+                  )}
+                  {r.kind === "notice" && !own && (
+                    <button
+                      className="mt-1 text-xs font-semibold text-blue-700"
+                      disabled={ack(m).includes(data.me)}
+                      onClick={() => update(m.id, "ack", true)}
+                    >
+                      {ack(m).includes(data.me)
+                        ? "✓ Đã xác nhận"
+                        : "Xác nhận đã đọc"}
+                    </button>
+                  )}
+                  {r.kind === "notice" && data.admin && (
+                    <button
+                      className="mt-1 text-xs text-neutral-500"
+                      onClick={() => {
+                        focus(m);
+                        show("seen");
+                      }}
+                    >
+                      Đã xác nhận · {ack(m).length}
+                    </button>
+                  )}
+                  <div className="flex gap-2 text-[10px] text-neutral-500">
+                    {m.meta?.edited && <span>Đã sửa</span>}
+                    {own &&
+                      !m.meta?.removed &&
+                      (i === items.length - 1 ||
+                        (!items[i + 1]?.seen && m.seen > 0)) && (
+                        <button
+                          onClick={() => {
+                            focus(m);
+                            show("seen");
+                          }}
+                        >
+                          {m.seen ? (
+                            <>
+                              <CheckCheck
+                                size={12}
+                                className="inline text-blue-600"
+                              />{" "}
+                              Đã đọc · {m.seen}
+                            </>
+                          ) : (
+                            "Đã gửi"
+                          )}
+                        </button>
+                      )}
+                  </div>
+                </div>
+                {!m.meta?.removed && (
+                  <div
+                    className={
+                      "flex items-center self-center " +
+                      (own ? "flex-row-reverse" : "")
+                    }
+                  >
+                    {menuButton}
+                    {r.send && (
                       <button
-                        className="ml-1 text-blue-700 underline"
-                        onClick={() => update(m.id, "done", !m.done)}
+                        title="Trả lời"
+                        onClick={() => answer(m)}
+                        className="hidden text-neutral-500 opacity-0 group-hover:opacity-100 sm:block"
                       >
-                        {m.done ? "Mở lại" : "Hoàn thành"}
+                        <Reply size={15} />
                       </button>
                     )}
                   </div>
                 )}
-              </div>
-              <div className="mt-1 flex gap-3 text-[11px] text-neutral-500">
-                {own && m.seen > 0 && (
-                  <span className="flex items-center gap-1">
-                    <CheckCheck size={13} />
-                    Đã đọc · {m.seen}
-                  </span>
-                )}
-                {r.send && (
-                  <button
-                    className="flex items-center gap-1"
-                    onClick={() => {
-                      quote(m);
-                      nonce.current = "";
-                      input.current?.focus();
-                    }}
-                  >
-                    <Reply size={12} />
-                    Trả lời
-                  </button>
-                )}
-                {(data.admin || (own && r.send)) && (
-                  <button onClick={() => update(m.id, "pin", !m.pinned)}>
-                    {m.pinned ? "Bỏ ghim" : "Ghim"}
-                  </button>
-                )}
-              </div>
-            </article>
+              </article>
+            </div>
           );
         })}
       </div>
+      {far && (
+        <button
+          className="absolute bottom-24 left-1/2 rounded-full border border-neutral-100 bg-white p-2 text-blue-600 shadow-md"
+          title="Tin mới nhất"
+          onClick={() => {
+            if (list.current)
+              list.current.scrollTop = list.current.scrollHeight;
+          }}
+        >
+          <ArrowDown size={18} />
+        </button>
+      )}
+      {notice && (
+        <div className="absolute left-1/2 top-20 z-20 -translate-x-1/2 rounded-full bg-neutral-900 px-4 py-2 text-white">
+          {notice}
+        </div>
+      )}
       {error && (
         <button className="bg-red-50 p-2 text-red-800" onClick={() => fail("")}>
           {error} ×
         </button>
       )}
-      {!current && (
-        <button
-          className="p-2 text-blue-700"
-          onClick={() => {
-            filter("");
-            search("");
-          }}
-        >
-          Về tin mới nhất
-        </button>
-      )}
       {r.send ? (
         <fieldset
           disabled={busy}
-          className="m-2 min-w-0 rounded-xl border border-neutral-300 bg-white p-2 focus-within:border-neutral-500"
+          className="relative min-w-0 border-t border-neutral-100 bg-white p-2 sm:px-4 sm:py-3"
           onChange={() => (nonce.current = "")}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!busy) add(Array.from(e.dataTransfer.files));
+          }}
         >
           {reply && (
             <button
-              className="block w-full truncate text-left text-xs text-blue-700"
+              className="mb-2 block w-full truncate border-l-2 border-blue-500 pl-2 text-left text-xs text-blue-700"
               onClick={() => {
                 quote(undefined);
                 nonce.current = "";
@@ -880,16 +1630,21 @@ function Thread({
               × Trả lời {reply.name} · {reply.body}
             </button>
           )}
-          {file && (
-            <button
-              className="text-xs text-blue-700"
-              onClick={() => {
-                attach(undefined);
-                nonce.current = "";
-              }}
-            >
-              × {file.name}
-            </button>
+          {files.length > 0 && (
+            <div className="flex gap-1 overflow-x-auto pb-2">
+              {files.map((f, i) => (
+                <button
+                  key={i}
+                  className="max-w-52 shrink-0 truncate rounded-lg bg-blue-50 p-2 text-xs text-blue-800"
+                  onClick={() => {
+                    nonce.current = "";
+                    setFiles(files.filter((_, n) => n !== i));
+                  }}
+                >
+                  × {f.name}
+                </button>
+              ))}
+            </div>
           )}
           {task && (
             <div className="flex flex-wrap gap-2 py-1">
@@ -899,13 +1654,14 @@ function Thread({
                 onChange={(e) => who(e.target.value)}
               >
                 <option value="">Giao cho…</option>
-                {data.people
-                  .filter((p) => !r.members.length || r.members.includes(p.id))
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
+                {[
+                  ...personIds,
+                  ...data.people.filter((p) => p.id === data.me),
+                ].map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
               </select>
               <input
                 title="Hạn giờ Việt Nam"
@@ -914,81 +1670,628 @@ function Thread({
                 value={due}
                 onChange={(e) => when(e.target.value)}
               />
-            </div>
-          )}
-          <textarea
-            ref={input}
-            className="block w-full resize-none p-1 text-sm outline-none"
-            rows={2}
-            maxLength={6000}
-            placeholder="Nhập tin nhắn…  Shift + Enter để xuống dòng"
-            value={body}
-            onChange={(e) => changed(e.target.value)}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <div className="flex flex-wrap items-center gap-1">
-            <label
-              className={btn + " cursor-pointer"}
-              title="Đính kèm tối đa 25 MB"
-            >
-              <Paperclip size={17} />
-              <input
-                type="file"
-                hidden
-                accept=".png,.jpg,.jpeg,.webp,.pdf,.xls,.xlsx,.docx,.mp4,.mov,.webm,.mp3,.m4a"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f && f.size > 25 * 1024 * 1024) fail("Tệp vượt 25 MB.");
-                  else attach(f);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-            {data.assign && (
               <button
-                className={btn}
                 onClick={() => {
-                  assign(!task);
+                  assign(false);
                   nonce.current = "";
                 }}
               >
-                {task ? "Hủy giao việc" : "Giao việc"}
+                Hủy
               </button>
-            )}
-            {["finance", "orders", "stock"].includes(r.kind) && (
-              <label className="flex items-center gap-1 text-xs">
-                {r.kind === "finance" ? "Gửi sổ đã chốt" : ""}
-                <input
-                  type={r.kind === "finance" ? "date" : "text"}
-                  className={field + " max-w-40"}
-                  value={ref}
-                  onChange={(e) => share(e.target.value)}
-                  placeholder={r.kind === "orders" ? "Mã đơn" : "Mã chuyển kho"}
-                />
-              </label>
-            )}
+            </div>
+          )}
+          {mention && (
+            <div className="absolute bottom-full left-4 z-10 max-h-44 overflow-auto rounded-xl border border-neutral-100 bg-white p-1 shadow-xl">
+              {personIds
+                .filter((p) => vn(p.name).includes(vn(mention[1])))
+                .slice(0, 10)
+                .map((p) => (
+                  <button
+                    className="block w-full p-2 text-left hover:bg-neutral-100"
+                    key={p.id}
+                    onClick={() => {
+                      changed(
+                        body.slice(0, body.lastIndexOf("@")) +
+                          "@" +
+                          p.name +
+                          " ",
+                      );
+                      input.current?.focus();
+                    }}
+                  >
+                    {p.name}
+                  </button>
+                ))}
+            </div>
+          )}
+          {["finance", "orders", "stock"].includes(r.kind) && (
+            <label className="mb-1 flex items-center gap-2 px-2 text-xs text-neutral-600">
+              <FileText size={14} />
+              {r.kind === "finance"
+                ? "Gửi sổ đã chốt"
+                : r.kind === "orders"
+                  ? "Gửi đơn hàng"
+                  : "Gửi phiếu chuyển"}
+              <input
+                type={r.kind === "finance" ? "date" : "text"}
+                className="min-w-0 rounded-md bg-neutral-100 px-2 py-1"
+                value={ref}
+                onChange={(e) => share(e.target.value)}
+                placeholder="Nhập mã…"
+              />
+            </label>
+          )}
+          <div className="flex items-end gap-1 text-blue-600">
+            <input
+              type="file"
+              multiple
+              hidden
+              ref={picker}
+              accept=".png,.jpg,.jpeg,.webp,.pdf,.xls,.xlsx,.docx,.mp4,.mov,.webm,.mp3,.m4a"
+              onChange={(e) => {
+                add(Array.from(e.target.files || []));
+                e.target.value = "";
+              }}
+            />
+            <input
+              type="file"
+              multiple
+              hidden
+              ref={images}
+              accept="image/png,image/jpeg,image/webp,video/mp4"
+              onChange={(e) => {
+                add(Array.from(e.target.files || []));
+                e.target.value = "";
+              }}
+            />
             <button
-              className={primary + " ml-auto"}
-              aria-label="Gửi"
-              onClick={send}
-              disabled={busy || (!file && !body.trim() && !ref)}
+              className={btn}
+              title="Đính kèm và giao việc"
+              onClick={() => show("tools")}
             >
-              {busy ? "…" : <ArrowUp size={17} />}
+              <Plus size={20} className="rounded-full bg-blue-600 text-white" />
+            </button>
+            <button
+              className={
+                "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
+              }
+              title="Ảnh hoặc video"
+              onClick={() => images.current?.click()}
+            >
+              <ImageIcon size={20} />
+            </button>
+            <button
+              className={btn + (recording ? " animate-pulse text-red-600" : "")}
+              title="Ghi âm"
+              onClick={voice}
+            >
+              {recording ? "Dừng" : <Mic size={19} />}
+            </button>
+            <div className="flex min-w-0 flex-1 items-end rounded-[21px] bg-[#f1f3f6] px-1">
+              <textarea
+                rows={1}
+                ref={input}
+                className="min-w-0 flex-1 resize-none bg-transparent py-2.5 pl-3 text-[16px] leading-5 text-neutral-900 outline-none sm:text-sm"
+                placeholder="Nhập tin nhắn…"
+                value={body}
+                maxLength={6000}
+                onChange={(e) => changed(e.target.value)}
+                onPaste={(e) => {
+                  const fs = Array.from(e.clipboardData.files);
+                  if (fs.length) {
+                    e.preventDefault();
+                    add(fs);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+              <button
+                className={btn}
+                title="Biểu tượng cảm xúc"
+                onClick={() => show("emoji")}
+              >
+                <Smile size={20} />
+              </button>
+            </div>
+            <button
+              className={btn}
+              title={quick ? "Gửi thích" : "Gửi"}
+              aria-label="Gửi"
+              disabled={recording || busy}
+              onClick={() => send(quick)}
+            >
+              {busy ? (
+                "…"
+              ) : quick ? (
+                <ThumbsUp size={21} fill="currentColor" />
+              ) : (
+                <Send size={21} />
+              )}
             </button>
           </div>
         </fieldset>
       ) : (
-        <p className="p-3 text-center text-neutral-500">Kênh chỉ đọc</p>
+        <p className="border-t border-neutral-100 p-3 text-center text-neutral-500">
+          Chỉ Admin được đăng thông báo hoặc tài khoản của bạn chỉ có quyền xem.
+        </p>
+      )}
+      {menu && (
+        <div
+          className="absolute inset-0 z-20 flex items-end justify-center bg-black/15 p-3 sm:items-center"
+          onClick={() => show("")}
+        >
+          <div
+            role="dialog"
+            className="flex max-h-[95%] w-full max-w-sm flex-col overflow-y-auto rounded-2xl border border-neutral-100 bg-white p-4 text-sm shadow-xl [&>button]:shrink-0 [&>button]:rounded-lg [&>button]:px-3 [&>button]:py-2 [&>button]:text-left [&>button:hover]:bg-neutral-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <b className="truncate">
+                {
+                  (
+                    {
+                      info: r.title,
+                      emoji: "Biểu tượng cảm xúc",
+                      actions: "Tin nhắn",
+                      tools: "Thêm vào tin nhắn",
+                      forward: "Chuyển tiếp đến",
+                      edit: "Chỉnh sửa",
+                      recall: "Thu hồi tin nhắn?",
+                      seen: "Thông tin tin nhắn",
+                    } as Record<string, string>
+                  )[menu]
+                }
+              </b>
+              <button
+                aria-label="Đóng"
+                className={btn}
+                onClick={() => show("")}
+              >
+                <X size={17} />
+              </button>
+            </div>
+            {menu === "emoji" && (
+              <div className="grid grid-cols-6 gap-1">
+                {[
+                  ...reactions,
+                  "🙂",
+                  "😅",
+                  "😂",
+                  "😍",
+                  "🙏",
+                  "🤝",
+                  "👏",
+                  "💪",
+                  "👌",
+                  "💯",
+                  "🎉",
+                  "📦",
+                  "🚚",
+                  "📌",
+                  "⚠️",
+                  "💡",
+                ].map((v) => (
+                  <button
+                    key={v}
+                    className="rounded-full p-1 text-2xl hover:bg-neutral-100"
+                    onClick={() => {
+                      changed(body + v);
+                      show("");
+                      input.current?.focus();
+                    }}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+            )}
+            {menu === "tools" && (
+              <>
+                <button
+                  onClick={() => {
+                    show("");
+                    images.current?.click();
+                  }}
+                >
+                  Ảnh và video
+                </button>
+                <button
+                  onClick={() => {
+                    show("");
+                    picker.current?.click();
+                  }}
+                >
+                  Đính kèm tệp · tối đa 25 MB
+                </button>
+                <button
+                  onClick={() => {
+                    show("");
+                    changed(body + (body ? " @" : "@"));
+                    input.current?.focus();
+                  }}
+                >
+                  Nhắc tên @
+                </button>
+                {data.assign && (
+                  <button
+                    onClick={() => {
+                      assign(true);
+                      nonce.current = "";
+                      show("");
+                    }}
+                  >
+                    Giao việc
+                  </button>
+                )}
+              </>
+            )}
+            {menu === "info" && (
+              <>
+                <button
+                  onClick={() => {
+                    favorite();
+                    show("");
+                  }}
+                >
+                  {starred ? "Bỏ ưu tiên" : "Ưu tiên hội thoại trên máy này"}
+                </button>
+                <button
+                  onClick={() => {
+                    pref("mute");
+                    show("");
+                  }}
+                >
+                  {muted
+                    ? "Bật lại đếm tin trên header"
+                    : "Tắt đếm tin trên header máy này"}
+                </button>
+                {["group", "dm"].includes(r.kind) && (
+                  <button
+                    onClick={() => {
+                      pref("archive");
+                      show("");
+                    }}
+                  >
+                    {archived ? "Bỏ lưu trữ" : "Lưu trữ hội thoại trên máy này"}
+                  </button>
+                )}
+                {actions.map(([k, v]) => (
+                  <button key={k} onClick={() => setMode(k)}>
+                    {v}
+                  </button>
+                ))}
+                {r.kind === "group" && data.admin && (
+                  <button
+                    onClick={() => {
+                      show("");
+                      edit();
+                    }}
+                  >
+                    Quản lý nhóm
+                  </button>
+                )}
+                {!!r.members.length && (
+                  <p className="mt-2 border-t border-neutral-100 p-2 text-neutral-600">
+                    {r.members.map(name).join(", ")}
+                  </p>
+                )}
+              </>
+            )}
+            {selectedMessage &&
+              (() => {
+                const m = selectedMessage;
+                const mutable =
+                  m.author === data.me &&
+                  r.send &&
+                  !m.card &&
+                  !m.filename &&
+                  !m.assignee &&
+                  r.kind !== "notice" &&
+                  Date.now() - Date.parse(m.created) <= 900000;
+                return (
+                  <>
+                    {menu === "actions" && !m.meta?.removed && (
+                      <>
+                        <p className="mb-2 line-clamp-2 text-xs text-neutral-500">
+                          {m.name} · {m.body}
+                        </p>
+                        {r.send && (
+                          <div className="mb-2 flex flex-wrap justify-between rounded-full bg-neutral-50 p-1">
+                            {reactions.map((v) => (
+                              <button
+                                key={v}
+                                className={
+                                  "rounded-full p-1 text-xl hover:scale-110 " +
+                                  (m.meta?.reactions?.[data.me] === v
+                                    ? "bg-blue-100"
+                                    : "")
+                                }
+                                onClick={() => handleReaction(m, v)}
+                              >
+                                {v}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {r.send && (
+                          <button onClick={() => answer(m)}>Trả lời</button>
+                        )}
+                        <button
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(m.body);
+                              toast("Đã sao chép");
+                            } catch {
+                              fail("Trình duyệt chặn sao chép.");
+                            }
+                            show("");
+                          }}
+                        >
+                          Sao chép nội dung
+                        </button>
+                        {r.send && canForward(m) && (
+                          <button onClick={() => show("forward")}>
+                            Chuyển tiếp
+                          </button>
+                        )}
+                        {(data.admin || (m.author === data.me && r.send)) && (
+                          <button
+                            onClick={() => update(m.id, "pin", !m.pinned)}
+                          >
+                            {m.pinned ? "Bỏ ghim" : "Ghim"}
+                          </button>
+                        )}
+                        <button onClick={() => show("seen")}>
+                          Xem chi tiết
+                        </button>
+                        {mutable && (
+                          <>
+                            <button
+                              onClick={() => {
+                                setEdit(m.body);
+                                show("edit");
+                              }}
+                            >
+                              Chỉnh sửa
+                            </button>
+                            <button
+                              className="text-red-600"
+                              onClick={() => show("recall")}
+                            >
+                              Thu hồi
+                            </button>
+                          </>
+                        )}
+                      </>
+                    )}
+                    {menu === "seen" && (
+                      <div className="space-y-3 text-sm">
+                        <p>
+                          {m.name} · {stamp(m.created)}
+                        </p>
+                        <p>
+                          Đã đọc ·{" "}
+                          {[
+                            ...readers(m.id),
+                            ...(m.author !== data.me &&
+                            r.cursor &&
+                            r.cursor >= m.id
+                              ? [data.me]
+                              : []),
+                          ]
+                            .filter((k) => k !== m.author)
+                            .map(name)
+                            .join(", ") || "Chưa có"}
+                        </p>
+                        {r.kind === "notice" && (
+                          <p>
+                            Đã xác nhận ·{" "}
+                            {ack(m).map(name).join(", ") || "Chưa có"}
+                          </p>
+                        )}
+                        {Object.entries(m.meta?.reactions || {}).map(
+                          ([k, v]) => (
+                            <div key={k}>
+                              {v} {name(k)}
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    )}
+                    {menu === "edit" && mutable && (
+                      <>
+                        <textarea
+                          className={field}
+                          rows={4}
+                          value={editing}
+                          maxLength={6000}
+                          onChange={(e) => setEdit(e.target.value)}
+                        />
+                        <button
+                          className="font-semibold text-blue-700"
+                          disabled={!editing.trim()}
+                          onClick={() => update(m.id, "edit", editing)}
+                        >
+                          Lưu thay đổi
+                        </button>
+                      </>
+                    )}
+                    {menu === "recall" && mutable && (
+                      <>
+                        <p className="p-2 text-neutral-600">
+                          Nội dung gốc sẽ bị xóa cho cả cuộc trò chuyện. Không
+                          thể hoàn tác hoặc xóa bản đã chuyển tiếp.
+                        </p>
+                        <button
+                          className="font-semibold text-red-700"
+                          onClick={() => update(m.id, "recall", true)}
+                        >
+                          Thu hồi cho mọi người
+                        </button>
+                      </>
+                    )}
+                    {menu === "forward" &&
+                      canForward(m) &&
+                      !m.meta?.removed &&
+                      data.rooms
+                        .filter(
+                          (x) => x.id !== r.id && x.send && x.kind !== "notice",
+                        )
+                        .map((x) => (
+                          <button
+                            key={x.id}
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  "Chuyển tin chữ đến " + x.title + "?",
+                                )
+                              )
+                                return;
+                              show("");
+                              try {
+                                await post("/" + x.id + "/posts", {
+                                  nonce: crypto.randomUUID(),
+                                  body: "↪ " + m.name + "\n" + m.body,
+                                });
+                                refreshAll();
+                                toast("Đã chuyển tin");
+                              } catch (e) {
+                                fail((e as Error).message);
+                              }
+                            }}
+                          >
+                            {x.title}
+                          </button>
+                        ))}
+                  </>
+                );
+              })()}
+          </div>
+        </div>
       )}
     </>
+  );
+}
+function TextBody({ body }: { body: string }) {
+  return (
+    <>
+      {body.split(/(https?:\/\/[^\s]+)/gi).map((p, i) =>
+        /^https?:\/\//i.test(p) ? (
+          <a
+            className="underline"
+            href={p}
+            key={i}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {p}
+          </a>
+        ) : (
+          p
+        ),
+      )}
+    </>
+  );
+}
+function Media({
+  id,
+  path,
+  filename,
+  download,
+}: {
+  id: number;
+  path: string;
+  filename: string;
+  download: () => void;
+}) {
+  const [url, set] = useState(""),
+    [large, zoom] = useState(false),
+    [error, fail] = useState(false);
+  const image = /\.(jpe?g|webp|png)$/i.test(filename),
+    audio = /\.(m4a|webm|mp3)$/i.test(filename),
+    video = /\.mp4$/i.test(filename);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!(image || audio || video) || !ref.current) return;
+    let live = true;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) {
+        io.disconnect();
+        void apiJson(root + path + "/file/" + id + "?view=1")
+          .then((x) => {
+            if (live) set(x.url);
+          })
+          .catch(() => fail(true));
+      }
+    });
+    io.observe(ref.current);
+    return () => {
+      live = false;
+      io.disconnect();
+    };
+  }, [image, audio, video, path, id]);
+  return (
+    <div ref={ref} className="my-1 max-w-full">
+      {url &&
+        !error &&
+        (image ? (
+          <button onClick={() => zoom(true)}>
+            <img
+              alt={filename}
+              src={url}
+              onError={() => fail(true)}
+              className="max-h-64 w-60 rounded-xl object-contain"
+            />
+          </button>
+        ) : audio ? (
+          <audio
+            className="max-w-full"
+            controls
+            preload="none"
+            src={url}
+            onError={() => fail(true)}
+          />
+        ) : (
+          <video
+            controls
+            className="max-h-64 max-w-full"
+            preload="none"
+            src={url}
+            onError={() => fail(true)}
+          />
+        ))}
+      <button
+        className="mt-1 flex max-w-full items-center gap-1 text-xs underline"
+        onClick={download}
+      >
+        <Paperclip size={13} />
+        <span className="truncate">{filename}</span>
+      </button>
+      {large &&
+        createPortal(
+          <button
+            aria-label="Đóng ảnh"
+            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/90"
+            onClick={() => zoom(false)}
+          >
+            <img
+              alt={filename}
+              src={url}
+              className="max-h-[94dvh] max-w-[94vw] object-contain"
+            />
+            <X className="absolute right-5 top-5 text-white" />
+          </button>,
+          document.body,
+        )}
+    </div>
   );
 }
