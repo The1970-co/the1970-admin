@@ -1,6 +1,7 @@
 import { PERMISSIONS } from "@/lib/permissions";
 
 export const ROUTE_PERMISSION_MAP: Record<string, string> = {
+  "/internal-chat": "menu.internal_chat",
   "/control/music": PERMISSIONS.MENU_MUSIC,
   "/control": PERMISSIONS.MENU_DASHBOARD,
   "/orders": PERMISSIONS.MENU_ORDERS,

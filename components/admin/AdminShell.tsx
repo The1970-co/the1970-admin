@@ -1,5 +1,6 @@
 "use client";
 
+import { ChatButton } from "./internal-chat/Chat";
 import AppearanceMenu from "./AppearanceMenu";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -20,6 +21,7 @@ type MenuItem = {
 };
 
 const MENU: MenuItem[] = [
+  { href: "/internal-chat", label: "Trao đổi nội bộ", permission: "menu.internal_chat" },
   { href: "/control/music", label: "Âm nhạc", permission: PERMISSIONS.MENU_MUSIC, adminOnly: true },
   { href: "/control", label: "Tổng quan", permission: PERMISSIONS.MENU_DASHBOARD },
   {
@@ -475,6 +477,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
                 >
                   ☰
                 </button>
+                {can("menu.internal_chat") && pathname !== "/internal-chat" && <ChatButton key={JSON.stringify([user?.id,activeBranchId])} />}
                 <AppearanceMenu key={String((user as any).id || getHeaderStaffName(user))}
                   canEdit={userRoles(user).includes("admin")} account={String((user as any).id || getHeaderStaffName(user))}
                   path={pathname} menu={visibleMenu} />

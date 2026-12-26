@@ -777,6 +777,11 @@ const PERMISSION_MODULES: PermissionModule[] = [
     ],
   },
 
+  { id:"internal_chat", title:"Trao đổi nội bộ", subtitle:"Tin nhắn và bàn giao trong ca", icon:"💬", tone:"slate", actions:[
+    {key:"menu.internal_chat",label:"Mở chat nội bộ",risk:"medium"},
+    {key:"internal_chat.send",label:"Gửi tin nhắn và tài liệu",risk:"medium"},
+    {key:"internal_chat.assign",label:"Giao việc trong kênh",risk:"medium"}
+  ]},
 ];
 
 const ALL_PERMISSION_KEYS = Array.from(
