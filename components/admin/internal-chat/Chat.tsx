@@ -1,5 +1,11 @@
 "use client";
-import { useCallback, useEffect, useState, useRef } from "react";
+import {
+  useSyncExternalStore,
+  useCallback,
+  useEffect,
+  useState,
+  useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   BellOff,
@@ -61,6 +67,7 @@ type State = {
   assign: boolean;
 };
 type Message = {
+  clientNonce?: string;
   meta?: {
     reactions?: Record<string, string>;
     ack?: string[];
@@ -128,6 +135,71 @@ const post = (path: string, data: unknown) =>
     body: data instanceof FormData ? data : JSON.stringify(data),
     timeoutMs: 60000,
   });
+// In-memory per-account/room queues survive switching rooms or closing the popup.
+type Outgoing = {
+  key: string;
+  path: string;
+  nonce: string;
+  text: string;
+  filename?: string;
+  quote?: string;
+  payload?: FormData;
+  savedId?: number;
+  error?: string;
+};
+let outgoing: Outgoing[] = [];
+const observers = new Set<() => void>();
+const sending = new Set<string>();
+const snapshot = () => outgoing;
+function subscribe(fn: () => void) {
+  observers.add(fn);
+  return () => {
+    observers.delete(fn);
+  };
+}
+function publish(next: Outgoing[]) {
+  outgoing = next;
+  observers.forEach((fn) => fn());
+}
+function removeLocal(nonce: string) {
+  publish(outgoing.filter((x) => x.nonce !== nonce));
+}
+function patchLocal(nonce: string, change: Partial<Outgoing>) {
+  publish(outgoing.map((x) => (x.nonce === nonce ? { ...x, ...change } : x)));
+}
+async function flush(key: string) {
+  if (sending.has(key)) return;
+  sending.add(key);
+  try {
+    for (;;) {
+      const entry = outgoing.find(
+        (x) => x.key === key && !x.error && x.payload,
+      );
+      if (!entry?.payload) break;
+      try {
+        const result = await post(entry.path + "/posts", entry.payload);
+        if (!Number.isSafeInteger(result?.id) || result.id <= 0)
+          throw Error("Chưa có xác nhận từ máy chủ.");
+        patchLocal(entry.nonce, { savedId: result.id, payload: undefined });
+        // A mounted conversation reconciles by server ID. Release detached entries too.
+        setTimeout(() => removeLocal(entry.nonce), 120000);
+      } catch (err) {
+        patchLocal(entry.nonce, {
+          error: (err as Error)?.message || "Không gửi được tin nhắn.",
+        });
+      }
+    }
+  } finally {
+    sending.delete(key);
+    refreshAll();
+  }
+}
+function matched(x: Outgoing, rows: Message[]) {
+  return rows.some(
+    (row) => row.id === x.savedId || row.clientNonce === x.nonce,
+  );
+}
+
 function useRooms() {
   const [data, set] = useState<State>(),
     [error, fail] = useState("");
@@ -233,6 +305,64 @@ export default function Chat() {
   const { user, activeBranchId } = useAuth();
   return <Widget full key={JSON.stringify([user?.id, activeBranchId])} />;
 }
+// One short foreground notification per new batch. Background alerts belong to APNs.
+function useMobileAlert(enabled: boolean) {
+  const audio = useRef<AudioContext | null>(null);
+  const baseline = useRef<number | null>(null);
+  const quietUntil = useRef(0);
+  useEffect(() => {
+    if (!enabled) return;
+    function unlock() {
+      try {
+        const context = audio.current ?? (audio.current = new AudioContext());
+        if (context.state !== "running") void context.resume().catch(() => {});
+      } catch {}
+    }
+    function visibility() {
+      quietUntil.current = Date.now() + 2500;
+    }
+    window.addEventListener("click", unlock, true);
+    window.addEventListener("touchend", unlock, true);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      window.removeEventListener("click", unlock, true);
+      window.removeEventListener("touchend", unlock, true);
+      document.removeEventListener("visibilitychange", visibility);
+      void audio.current?.close().catch(() => {});
+      audio.current = null;
+    };
+  }, [enabled]);
+  return (rooms: Room[], incoming: number) => {
+    if (!enabled) return;
+    const last = baseline.current;
+    baseline.current = rooms.reduce(
+      (v, r) => Math.max(v, r.lastId || 0),
+      last || 0,
+    );
+    const ctx = audio.current;
+    if (
+      last === null ||
+      incoming <= last ||
+      document.hidden ||
+      Date.now() < quietUntil.current ||
+      ctx?.state !== "running"
+    )
+      return;
+    try {
+      const t = ctx.currentTime;
+      const tone = ctx.createOscillator(),
+        volume = ctx.createGain();
+      tone.frequency.setValueAtTime(920, t);
+      tone.frequency.exponentialRampToValueAtTime(1280, t + 0.07);
+      volume.gain.setValueAtTime(0, t);
+      volume.gain.linearRampToValueAtTime(0.16, t + 0.008);
+      volume.gain.exponentialRampToValueAtTime(0.0001, t + 0.29);
+      tone.connect(volume).connect(ctx.destination);
+      tone.start(t);
+      tone.stop(t + 0.3);
+    } catch {}
+  };
+}
 function Widget({
   mobile = false,
   full = false,
@@ -249,6 +379,15 @@ function Widget({
   const viewed = useRef("");
   const seen = useRef(new Map<string, number>());
   const panel = useRef<HTMLElement>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!mobile) return;
+    const onSlot = (ev: Event) =>
+      setSlot((ev as CustomEvent<HTMLElement | null>).detail);
+    window.addEventListener("ops:chat-slot", onSlot);
+    setSlot(document.querySelector<HTMLElement>("[data-ops-chat-slot]"));
+    return () => window.removeEventListener("ops:chat-slot", onSlot);
+  }, [mobile]);
   const go = useCallback((room: string) => {
     alertRoom("");
     setJump((x) => ({ room, seq: x.seq + 1 }));
@@ -296,6 +435,7 @@ function Widget({
     .filter((r) => r.unread && !mute.includes(r.id))
     .sort((a, b) => (b.lastId || 0) - (a.lastId || 0));
   const n = unread.reduce((sum, r) => sum + r.unread, 0);
+  const playAlert = useMobileAlert(mobile);
   const active = unread.find((r) => r.id === toast);
   useEffect(() => {
     if (!data || document.hidden) return;
@@ -308,6 +448,7 @@ function Widget({
         go(target);
       }
     }
+    let incoming = 0;
     let next = "";
     for (const r of unread) {
       if (
@@ -322,12 +463,14 @@ function Widget({
         last = Math.max(last, Number(sessionStorage.getItem(key) || 0));
       } catch {}
       if (last >= r.lastId) continue;
+      incoming = Math.max(incoming, r.lastId);
       seen.current.set(key, r.lastId);
       try {
         sessionStorage.setItem(key, String(r.lastId));
       } catch {}
       if (!next && (!open || viewed.current !== r.id)) next = r.id;
     }
+    playAlert(data.rooms, target ? 0 : incoming);
     if (!target && next) alertRoom(next);
     else if (!active || (open && active.id === viewed.current)) alertRoom("");
   }, [data, tick, open, go]);
@@ -395,13 +538,15 @@ function Widget({
       aria-label={"Chat nội bộ · " + n + " chưa đọc"}
       aria-expanded={open}
       className={
-        mobile
-          ? "fixed right-4 z-[90] grid size-[52px] place-items-center rounded-full text-white shadow-lg"
-          : btn +
-            " relative shrink-0 border border-neutral-200 text-neutral-800"
+        slot
+          ? "flex min-h-[54px] min-w-0 flex-col items-center justify-center rounded-2xl text-[10px] font-bold text-blue-600 active:bg-blue-100"
+          : mobile
+            ? "fixed right-4 z-[90] grid size-[52px] place-items-center rounded-full text-white shadow-lg"
+            : btn +
+              " relative shrink-0 border border-neutral-200 text-neutral-800"
       }
       style={
-        mobile
+        mobile && !slot
           ? {
               bottom: "calc(86px + env(safe-area-inset-bottom))",
               background: "linear-gradient(145deg,#227dff,#5145ed 80%)",
@@ -410,32 +555,47 @@ function Widget({
       }
       onClick={() => {
         if (open) show(false);
-        else go(unread[0]?.id || "");
+        else go(slot ? "" : unread[0]?.id || "");
       }}
     >
-      <svg
-        width={mobile ? 31 : 22}
-        height={mobile ? 31 : 22}
-        viewBox="0 0 32 32"
-        aria-hidden="true"
+      <span
+        className={
+          slot
+            ? "relative mb-1 flex size-5 items-center justify-center"
+            : "contents"
+        }
       >
-        <path
-          fill="currentColor"
-          fillRule="evenodd"
-          d="M16 2C8 2 2 7.6 2 15c0 4.3 1.8 7.5 5 10v5l6-2.7c1 .2 2 .3 3 .3 8 0 14-5.3 14-12.6S24 2 16 2ZM7 19l7-9 5 4 6-4-7 10-5-4z"
-        />
-      </svg>
-      {n > 0 && (
-        <span className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full border-2 border-white bg-red-600 px-1 text-center text-[11px] font-bold leading-4 text-white">
-          {n > 99 ? "99+" : n}
-        </span>
-      )}
+        <svg
+          width={mobile && !slot ? 31 : 22}
+          height={mobile && !slot ? 31 : 22}
+          viewBox="0 0 32 32"
+          aria-hidden="true"
+        >
+          <path
+            fill="currentColor"
+            fillRule="evenodd"
+            d="M16 2C8 2 2 7.6 2 15c0 4.3 1.8 7.5 5 10v5l6-2.7c1 .2 2 .3 3 .3 8 0 14-5.3 14-12.6S24 2 16 2ZM7 19l7-9 5 4 6-4-7 10-5-4z"
+          />
+        </svg>
+        {n > 0 && (
+          <span
+            className={
+              slot
+                ? "absolute -right-3 -top-2 min-w-4 rounded-full border border-white bg-red-600 px-0.5 text-center text-[9px] font-bold leading-[14px] text-white"
+                : "absolute -right-1.5 -top-1.5 min-w-5 rounded-full border-2 border-white bg-red-600 px-1 text-center text-[11px] font-bold leading-4 text-white"
+            }
+          >
+            {n > 99 ? "99+" : n}
+          </span>
+        )}
+      </span>
+      {slot && <span className="leading-none">Chat</span>}
     </button>
   );
   return (
     <>
       {notice}
-      {mobile ? data && !open && createPortal(button, document.body) : button}
+      {mobile ? !open && createPortal(button, slot || document.body) : button}
       {open &&
         createPortal(
           <aside
@@ -1034,7 +1194,6 @@ function Thread({
     [mode, filter] = useState(""),
     [q, search] = useState(""),
     [error, fail] = useState(""),
-    [busy, wait] = useState(false),
     [reply, quote] = useState<Message>(),
     [body, type] = useState(drafts.get(key) || ""),
     [ref, share] = useState(""),
@@ -1044,7 +1203,6 @@ function Thread({
     [loading, load] = useState(true);
   const list = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
-    nonce = useRef(""),
     read = useRef(0),
     jump = useRef(true),
     version = useRef(0);
@@ -1055,6 +1213,16 @@ function Thread({
   const latest = items.at(-1)?.id;
   const query = "?" + new URLSearchParams({ q, mode });
   const current = mode === "" && !q;
+  const queue = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const local = current
+    ? queue.filter((x) => x.key === key && !matched(x, items))
+    : [];
+  useEffect(() => {
+    if (!current || !items.length) return;
+    const next = outgoing.filter((x) => x.key !== key || !matched(x, items));
+    if (next.length !== outgoing.length) publish(next);
+  }, [key, current, items, queue]);
+
   const loadPage = useCallback(
     async (before?: number) => {
       const token = ++version.current;
@@ -1103,8 +1271,10 @@ function Thread({
       } catch (e) {
         if (token === version.current) {
           fail((e as Error).message);
-          put([]);
-          setMore(false);
+          if (!/fetch|network|abort|timeout/i.test((e as Error).message)) {
+            put([]);
+            setMore(false);
+          }
         }
       } finally {
         if (token === version.current) load(false);
@@ -1162,7 +1332,6 @@ function Thread({
     }
     type(v);
     drafts.set(key, v);
-    nonce.current = "";
   }
   const [menu, show] = useState(""),
     [target, focus] = useState<Message>(),
@@ -1248,7 +1417,7 @@ function Thread({
       );
       return;
     }
-    nonce.current = "";
+
     setFiles((old) => [...old, ...fs]);
     show("");
   }
@@ -1310,57 +1479,72 @@ function Thread({
       fail("Không ghi được âm thanh. Kiểm tra quyền micro.");
     }
   }
-  async function send(quick = false) {
+  function send(quick = false) {
     const text = quick ? "👍" : body.trim();
     if (recording || lock.current || (!text && !files.length && !ref)) return;
-    if (task && (!assignee || !due || !text)) {
+    if (
+      task &&
+      (!assignee ||
+        !due ||
+        !text ||
+        !Number.isFinite(Date.parse(due + ":00+07:00")))
+    ) {
       fail("Chọn người nhận, nhập việc và thời hạn.");
       return;
     }
-    lock.current = true;
-    wait(true);
-    fail("");
-    show("");
-    try {
-      const batch = files.length ? files : [undefined];
-      for (let i = 0; i < batch.length; i++) {
-        const f = new FormData();
-        f.set("nonce", (nonce.current ||= crypto.randomUUID()));
-        if (i === 0) {
-          f.set("body", text);
-          f.set("ref", ref);
-          if (reply) f.set("reply", String(reply.id));
+    const batch: Outgoing[] = (files.length ? files : [undefined]).map(
+      (file, i) => {
+        const payload = new FormData(),
+          nonce = crypto.randomUUID();
+        payload.set("nonce", nonce);
+        payload.set("expectedAuthor", data.me);
+        if (!i) {
+          payload.set("body", text);
+          payload.set("ref", ref);
+          if (reply) payload.set("reply", String(reply.id));
           if (task) {
-            f.set("assignee", assignee);
-            f.set("due", new Date(due + ":00+07:00").toISOString());
+            payload.set("assignee", assignee);
+            payload.set("due", new Date(due + ":00+07:00").toISOString());
           }
         }
-        const part = batch[i];
-        if (part) f.set("file", part);
-        await post(path + "/posts", f);
-        nonce.current = "";
-        if (part) setFiles((old) => old.slice(1));
-        if (!i) {
-          changed("");
-          quote(undefined);
-          share("");
-          assign(false);
-          who("");
-          when("");
-          filter("");
-          search("");
-          setSearching(false);
-        }
-        jump.current = true;
-      }
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      refreshAll();
+        if (file) payload.set("file", file);
+        return {
+          key,
+          path,
+          payload,
+          nonce,
+          text: i ? "" : text || ref,
+          filename: file?.name,
+          quote:
+            !i && reply
+              ? reply.name + " · " + reply.body.slice(0, 140)
+              : undefined,
+        };
+      },
+    );
+    lock.current = true;
+    queueMicrotask(() => {
       lock.current = false;
-      wait(false);
-      requestAnimationFrame(() => input.current?.focus());
-    }
+    });
+    publish([...outgoing, ...batch]);
+    fail("");
+    show("");
+    changed("");
+    quote(undefined);
+    share("");
+    assign(false);
+    who("");
+    when("");
+    filter("");
+    search("");
+    setSearching(false);
+    setFiles([]);
+    jump.current = true;
+    input.current?.focus();
+    requestAnimationFrame(() => {
+      if (list.current) list.current.scrollTop = list.current.scrollHeight;
+    });
+    void flush(key);
   }
   async function update(id: number, action: string, value: boolean | string) {
     show("");
@@ -1392,7 +1576,7 @@ function Thread({
   }
   function answer(m: Message) {
     quote(m);
-    nonce.current = "";
+
     show("");
     input.current?.focus();
   }
@@ -1530,7 +1714,7 @@ function Thread({
             Tải tin trước
           </button>
         )}
-        {!items.length && (
+        {!items.length && !local.length && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
             <Face name={r.title} kind={r.kind} />
             <b className="text-base">{r.title}</b>
@@ -1785,6 +1969,53 @@ function Thread({
             </div>
           );
         })}
+        {local.map((x) => (
+          <div key={x.nonce} className="mt-2 flex flex-col items-end">
+            <div className="max-w-[78%] whitespace-pre-wrap rounded-[19px] bg-[#1769de] px-3.5 py-2 text-[14px] leading-[1.45] text-white [overflow-wrap:anywhere] sm:max-w-[68%]">
+              {x.quote && (
+                <blockquote className="mb-1 line-clamp-2 border-l-2 pl-2 text-xs opacity-80">
+                  {x.quote}
+                </blockquote>
+              )}
+              {x.text && <TextBody body={x.text} />}
+              {x.filename && (
+                <div>
+                  <Paperclip size={14} className="inline" /> {x.filename}
+                </div>
+              )}
+            </div>
+            {x.error ? (
+              <div className="flex max-w-full flex-wrap items-center gap-2 text-xs text-red-700">
+                <span title={x.error}>
+                  Chưa gửi được · {x.error.slice(0, 100)}
+                </span>
+                {r.send && (
+                  <button
+                    className={btn}
+                    type="button"
+                    onClick={() => {
+                      patchLocal(x.nonce, { error: undefined });
+                      void flush(key);
+                    }}
+                  >
+                    Gửi lại
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={btn}
+                  onClick={() => removeLocal(x.nonce)}
+                >
+                  Bỏ
+                </button>
+              </div>
+            ) : (
+              <span className="text-[10px] text-neutral-500">
+                {x.savedId ? "Đã gửi" : "Đang gửi…"}
+              </span>
+            )}
+          </div>
+        ))}
       </div>
       {far && (
         <button
@@ -1810,13 +2041,12 @@ function Thread({
       )}
       {r.send ? (
         <fieldset
-          disabled={busy}
           className="relative min-w-0 border-t border-neutral-100 bg-white p-2 sm:px-4 sm:py-3"
-          onChange={() => (nonce.current = "")}
+
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
-            if (!busy) add(Array.from(e.dataTransfer.files));
+            add(Array.from(e.dataTransfer.files));
           }}
         >
           {reply && (
@@ -1824,7 +2054,6 @@ function Thread({
               className="mb-2 block w-full truncate border-l-2 border-blue-500 pl-2 text-left text-xs text-blue-700"
               onClick={() => {
                 quote(undefined);
-                nonce.current = "";
               }}
             >
               × Trả lời {reply.name} · {reply.body}
@@ -1837,7 +2066,6 @@ function Thread({
                   key={i}
                   className="max-w-52 shrink-0 truncate rounded-lg bg-blue-50 p-2 text-xs text-blue-800"
                   onClick={() => {
-                    nonce.current = "";
                     setFiles(files.filter((_, n) => n !== i));
                   }}
                 >
@@ -1873,7 +2101,6 @@ function Thread({
               <button
                 onClick={() => {
                   assign(false);
-                  nonce.current = "";
                 }}
               >
                 Hủy
@@ -2006,12 +2233,10 @@ function Thread({
               className={btn}
               title={quick ? "Gửi thích" : "Gửi"}
               aria-label="Gửi"
-              disabled={recording || busy}
+              disabled={recording}
               onClick={() => send(quick)}
             >
-              {busy ? (
-                "…"
-              ) : quick ? (
+              {quick ? (
                 <ThumbsUp size={21} fill="currentColor" />
               ) : (
                 <Send size={21} />
@@ -2125,7 +2350,7 @@ function Thread({
                   <button
                     onClick={() => {
                       assign(true);
-                      nonce.current = "";
+
                       show("");
                     }}
                   >
@@ -2151,8 +2376,8 @@ function Thread({
                   }}
                 >
                   {muted
-                    ? "Bật lại banner và số tin trong app"
-                    : "Ẩn banner và số tin trong app (vẫn nhận push)"}
+                    ? "Bật lại banner, âm và số tin trong app"
+                    : "Ẩn banner, âm và số tin trong app (vẫn nhận push)"}
                 </button>
                 {["group", "dm"].includes(r.kind) && (
                   <button
