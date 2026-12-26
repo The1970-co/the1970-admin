@@ -1,4 +1,5 @@
 "use client";
+import { ShiftForm, ShiftSummary, type Report } from "./ShiftReport";
 import {
   useSyncExternalStore,
   useCallback,
@@ -84,6 +85,7 @@ type Message = {
   pinned: boolean;
   filename?: string;
   card?: {
+    shiftReport?: Report;
     title: string;
     detail?: string;
     transfer?: string;
@@ -1269,6 +1271,7 @@ function Thread({
 }) {
   const path = "/" + r.id,
     key = data.me + "/" + r.id;
+  const [shiftForm, setShiftForm] = useState(false);
   const [receipts, setReceipts] = useState<{ staffId: string; last: number }[]>(
     [],
   );
@@ -1700,6 +1703,28 @@ function Thread({
   return (
     <>
       <header className="flex min-h-16 items-center gap-2 border-b border-neutral-100 px-3 py-2 sm:px-5">
+        {shiftForm &&
+          r.kind === "finance" &&
+          r.send &&
+          createPortal(
+            <ShiftForm
+              branch={r.title}
+              name={data.people.find((x) => x.id === data.me)?.name || ""}
+              me={data.me}
+              room={r.id}
+              close={() => setShiftForm(false)}
+              sent={() => {
+                setShiftForm(false);
+                filter("");
+                search("");
+                setSearching(false);
+                jump.current = true;
+                refreshAll();
+                toast("Đã gửi báo cáo ca");
+              }}
+            />,
+            document.body,
+          )}
         <button className="sm:hidden" onClick={back} aria-label="Quay lại">
           <ArrowLeft size={19} />
         </button>
@@ -1809,7 +1834,7 @@ function Thread({
                   : r.kind === "notice"
                     ? "Các thông báo của Admin sẽ xuất hiện tại đây."
                     : r.kind === "finance"
-                      ? "Chọn ngày trong mục Gửi sổ để chia sẻ số liệu đã chốt."
+                      ? "Chọn Báo cáo ca để gửi sổ sách và ảnh tiền."
                       : "Bắt đầu cuộc trò chuyện bằng tin nhắn đầu tiên."}
             </span>
           </div>
@@ -1895,6 +1920,12 @@ function Thread({
                     {m.card && (
                       <div className="my-1 rounded-lg border border-neutral-200 bg-white text-neutral-900 p-3 tabular-nums">
                         <b>{m.card.title}</b>
+                        {m.card.shiftReport && (
+                          <ShiftSummary
+                            d={m.card.shiftReport}
+                            author={m.name}
+                          />
+                        )}
                         <p>{m.card.detail}</p>
                         {m.card.lines?.map((line, i) => (
                           <div
@@ -2215,21 +2246,33 @@ function Thread({
             </div>
           )}
           {["finance", "orders", "stock"].includes(r.kind) && (
-            <label className="mb-1 flex items-center gap-2 px-2 text-xs text-neutral-600">
-              <FileText size={14} />
-              {r.kind === "finance"
-                ? "Gửi sổ đã chốt"
-                : r.kind === "orders"
-                  ? "Gửi đơn hàng"
-                  : "Gửi phiếu chuyển"}
-              <input
-                type={r.kind === "finance" ? "date" : "text"}
-                className="min-w-0 rounded-md bg-neutral-100 px-2 py-1"
-                value={ref}
-                onChange={(e) => share(e.target.value)}
-                placeholder="Nhập mã…"
-              />
-            </label>
+            <div className="mb-1 flex flex-wrap items-center gap-2 px-1 text-xs text-neutral-600">
+              {r.kind === "finance" && (
+                <button
+                  type="button"
+                  onClick={() => setShiftForm(true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-2 font-semibold text-blue-700"
+                >
+                  <ClipboardList size={15} />
+                  Báo cáo ca
+                </button>
+              )}
+              <label className="flex items-center gap-1">
+                <FileText size={14} />
+                {r.kind === "finance"
+                  ? "Gửi sổ đã chốt"
+                  : r.kind === "orders"
+                    ? "Gửi đơn hàng"
+                    : "Gửi phiếu chuyển"}
+                <input
+                  type={r.kind === "finance" ? "date" : "text"}
+                  className="min-w-0 rounded-md bg-neutral-100 px-2 py-1"
+                  value={ref}
+                  onChange={(e) => share(e.target.value)}
+                  placeholder="Nhập mã…"
+                />
+              </label>
+            </div>
           )}
           <div className="flex items-end gap-1 text-blue-600">
             <input
