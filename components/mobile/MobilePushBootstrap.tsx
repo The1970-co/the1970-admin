@@ -1,10 +1,10 @@
 "use client";
 
-import { API_BASE } from "@/lib/api-base";
+import { apiJson } from "@/lib/api";
 import { getMobileToken } from "@/lib/mobile-auth-token";
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   getCurrentUserFromStorage,
   getActiveBranchIdFromStorage,
@@ -16,10 +16,7 @@ function identity() {
   const user = getCurrentUserFromStorage();
   if (!user?.id) return { key: "", branch: "", chat: false };
   const branch = getActiveBranchIdFromStorage(user);
-  const keys = getCurrentUserPermissions(
-    user,
-    branch,
-  );
+  const keys = getCurrentUserPermissions(user, branch);
   const roles = [user.role, ...(Array.isArray(user.roles) ? user.roles : [])];
   const chat =
     roles.some((r) => ["admin", "owner"].includes(String(r).toLowerCase())) ||
@@ -39,7 +36,115 @@ function rememberDebug(message: string, extra?: unknown) {
   }
 }
 
+async function registerDevice(token: string) {
+  const result = await apiJson<{ success: boolean }>("/mobile/push/register", {
+    method: "POST",
+    redirectOnUnauthorized: false,
+    timeoutMs: 12000,
+    body: JSON.stringify({
+      platform: "ios",
+      provider: "apns",
+      token,
+      chatVersion: 3,
+    }),
+  });
+  if (!result?.success) throw Error("REGISTER");
+}
+function TestPush({ device }: { device: { current: string } }) {
+  const [message, set] = useState(""),
+    [busy, wait] = useState(false);
+  async function test() {
+    if (busy) return;
+    if (!Capacitor.isNativePlatform()) {
+      set("Hãy mở ứng dụng Operations trên iPhone để thử push.");
+      return;
+    }
+    wait(true);
+    set("Đang kiểm tra quyền và đăng ký máy…");
+    try {
+      const permission = await PushNotifications.checkPermissions();
+      if (permission.receive !== "granted") {
+        set(
+          "Chưa có quyền thông báo. Bật thông báo cho Operations trong Cài đặt iPhone.",
+        );
+        return;
+      }
+      if (!device.current) {
+        await PushNotifications.register();
+        for (let i = 0; i < 30 && !device.current; i++)
+          await new Promise((r) => setTimeout(r, 200));
+      }
+      const token = device.current;
+      if (!token) {
+        set("iPhone chưa trả mã thiết bị APNs. Kiểm tra bản cài Operations.");
+        return;
+      }
+      await registerDevice(token);
+      set(
+        "Máy đã đăng ký. Khóa màn hình ngay, hệ thống sẽ gửi thử sau 6 giây.",
+      );
+      const r = await apiJson<{ code: string; mode?: string }>(
+        "/mobile/push/chat-test",
+        {
+          method: "POST",
+          redirectOnUnauthorized: false,
+          timeoutMs: 30000,
+          body: JSON.stringify({ token }),
+        },
+      );
+      const notes: Record<string, string> = {
+        ACCEPTED: "Apple đã nhận yêu cầu. Kiểm tra thông báo trên iPhone.",
+        WAIT: "Đợi 20 giây rồi thử lại.",
+        UNBOUND: "Máy chưa gắn với phiên hiện tại. Đăng nhập lại rồi thử.",
+        NO_ACCESS: "Tài khoản chưa có quyền chat.",
+        APNS_CONFIG: "Backend thiếu cấu hình APNs.",
+        APNS_ERROR: "Backend chưa gửi được tới Apple.",
+      };
+      set(
+        (notes[r.code] || "Apple từ chối thông báo.") +
+          " · " +
+          r.code +
+          (r.mode ? " · " + r.mode : ""),
+      );
+    } catch (e) {
+      const code = String(e).match(/\b(401|403|404|500|502|503)\b/)?.[0];
+      set(
+        "Không hoàn tất được kiểm tra. Kiểm tra mạng, đăng nhập và bản Backend." +
+          (code ? " HTTP " + code : ""),
+      );
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="rounded-full bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700"
+        disabled={busy}
+        onClick={test}
+      >
+        {busy ? "Đang thử…" : "Thử push"}
+      </button>
+      {message && (
+        <div
+          className="absolute inset-x-3 z-30 flex items-center rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-blue-950 shadow-md"
+          style={{ top: "calc(52px + env(safe-area-inset-top))" }}
+        >
+          <span className="flex-1" aria-live="polite">
+            {message}
+          </span>
+          <button className="p-2" onClick={() => set("")}>
+            Ẩn
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function MobilePushBootstrap() {
+  const device = useRef("");
   const path = usePathname() || "";
   const [account, setAccount] = useState({ key: "", branch: "", chat: false });
   useEffect(() => {
@@ -85,33 +190,10 @@ export default function MobilePushBootstrap() {
 
       sending = true;
       try {
-        const response = await fetch(`${API_BASE}/mobile/push/register`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${jwt}`,
-            "x-active-branch-id": owner.branch,
-          },
-          body: JSON.stringify({
-            platform: "ios",
-            provider: "apns",
-            token: apnsToken,
-            chatVersion: 3,
-          }),
-        });
-        if (!response.ok) {
-          synced = false;
-          rememberDebug("push register failed", {
-            status: response.status,
-            suffix: apnsToken.slice(-6),
-          });
-          return;
-        }
-        synced = owner.key === identity().key;
-        rememberDebug("push register success", {
-          suffix: apnsToken.slice(-6),
-          status: response.status,
-        });
+        const token = apnsToken;
+        await registerDevice(token);
+        synced = token === apnsToken && owner.key === identity().key;
+        rememberDebug("push register success");
       } catch (error) {
         synced = false;
         rememberDebug("push register network error", String(error));
@@ -148,6 +230,7 @@ export default function MobilePushBootstrap() {
             if (disposed) return;
             if (apnsToken !== value) synced = false;
             apnsToken = value || "";
+            device.current = apnsToken;
             rememberDebug("APNs token received", {
               suffix: apnsToken.slice(-6),
               length: apnsToken.length,
@@ -175,6 +258,7 @@ export default function MobilePushBootstrap() {
             (event) => {
               if (disposed) return;
               const data = event.notification.data || {};
+              if (data.type === "internal_chat_test") return;
               if (data.type === "internal_chat") {
                 openFromPush(data.roomId);
                 return;
@@ -252,6 +336,10 @@ export default function MobilePushBootstrap() {
   }, []);
 
   return account.chat && !path.includes("/login") ? (
-    <ChatButton mobile key={account.key} />
+    <ChatButton
+      mobile
+      key={account.key}
+      testPush={<TestPush device={device} />}
+    />
   ) : null;
 }

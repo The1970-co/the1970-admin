@@ -298,8 +298,11 @@ export function openFromPush(room: unknown) {
   window.dispatchEvent(new Event("chat:open"));
   refreshAll();
 }
-export function ChatButton({ mobile = false }: { mobile?: boolean } = {}) {
-  return <Widget mobile={mobile} />;
+export function ChatButton({
+  mobile = false,
+  testPush,
+}: { mobile?: boolean; testPush?: React.ReactNode } = {}) {
+  return <Widget mobile={mobile} testPush={testPush} />;
 }
 export default function Chat() {
   const { user, activeBranchId } = useAuth();
@@ -363,12 +366,78 @@ function useMobileAlert(enabled: boolean) {
     } catch {}
   };
 }
+function FloatingChat({ children }: { children: React.ReactNode }) {
+  const [offset, move] = useState(() => {
+    try {
+      return Number(localStorage.getItem("chat.bubble.offset")) || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const drag = useRef({ id: -1, y: 0, offset: 0, moved: false });
+  return (
+    <div
+      style={{
+        position: "fixed",
+        right: 12,
+        zIndex: 91,
+        touchAction: "none",
+        userSelect: "none",
+        bottom:
+          "clamp(calc(92px + env(safe-area-inset-bottom)), calc(92px + env(safe-area-inset-bottom) + " +
+          offset +
+          "px), calc(100dvh - 115px - env(safe-area-inset-top)))",
+      }}
+      onPointerDown={(e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        drag.current = { id: e.pointerId, y: e.clientY, offset, moved: false };
+        const target = (e.target as Element).closest("button");
+        target?.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (d.id !== e.pointerId || (!d.moved && Math.abs(e.clientY - d.y) < 6))
+          return;
+        d.moved = true;
+        move(
+          Math.max(
+            0,
+            Math.min(window.innerHeight - 215, d.offset + d.y - e.clientY),
+          ),
+        );
+      }}
+      onPointerCancel={() => {
+        drag.current.id = -1;
+      }}
+      onPointerUp={(e) => {
+        if (drag.current.id !== e.pointerId) return;
+        drag.current.id = -1;
+        if (drag.current.moved)
+          try {
+            localStorage.setItem("chat.bubble.offset", String(offset));
+          } catch {}
+      }}
+      onClickCapture={(e) => {
+        if (drag.current.moved && e.detail) {
+          e.stopPropagation();
+          e.preventDefault();
+          drag.current.moved = false;
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 function Widget({
+  testPush,
   mobile = false,
   full = false,
 }: {
   mobile?: boolean;
   full?: boolean;
+  testPush?: React.ReactNode;
 }) {
   const model = useRooms(),
     data = model.data;
@@ -531,43 +600,46 @@ function Widget({
         {content}
       </div>
     );
-  const button = (
+  const button = (inNav: boolean) => (
     <button
       type="button"
-      title="Trao đổi nội bộ"
+      title={
+        mobile && !inNav
+          ? "Kéo để di chuyển · Bấm để mở chat"
+          : "Trao đổi nội bộ"
+      }
       aria-label={"Chat nội bộ · " + n + " chưa đọc"}
       aria-expanded={open}
       className={
-        slot
+        inNav
           ? "flex min-h-[54px] min-w-0 flex-col items-center justify-center rounded-2xl text-[10px] font-bold text-blue-600 active:bg-blue-100"
           : mobile
-            ? "fixed right-4 z-[90] grid size-[52px] place-items-center rounded-full text-white shadow-lg"
+            ? "relative grid size-[52px] place-items-center rounded-full text-white shadow-lg"
             : btn +
               " relative shrink-0 border border-neutral-200 text-neutral-800"
       }
       style={
-        mobile && !slot
+        mobile && !inNav
           ? {
-              bottom: "calc(86px + env(safe-area-inset-bottom))",
               background: "linear-gradient(145deg,#227dff,#5145ed 80%)",
             }
           : undefined
       }
       onClick={() => {
         if (open) show(false);
-        else go(slot ? "" : unread[0]?.id || "");
+        else go(inNav ? "" : unread[0]?.id || "");
       }}
     >
       <span
         className={
-          slot
+          inNav
             ? "relative mb-1 flex size-5 items-center justify-center"
             : "contents"
         }
       >
         <svg
-          width={mobile && !slot ? 31 : 22}
-          height={mobile && !slot ? 31 : 22}
+          width={mobile && !inNav ? 31 : 22}
+          height={mobile && !inNav ? 31 : 22}
           viewBox="0 0 32 32"
           aria-hidden="true"
         >
@@ -580,7 +652,7 @@ function Widget({
         {n > 0 && (
           <span
             className={
-              slot
+              inNav
                 ? "absolute -right-3 -top-2 min-w-4 rounded-full border border-white bg-red-600 px-0.5 text-center text-[9px] font-bold leading-[14px] text-white"
                 : "absolute -right-1.5 -top-1.5 min-w-5 rounded-full border-2 border-white bg-red-600 px-1 text-center text-[11px] font-bold leading-4 text-white"
             }
@@ -589,13 +661,23 @@ function Widget({
           </span>
         )}
       </span>
-      {slot && <span className="leading-none">Chat</span>}
+      {inNav && <span className="leading-none">Chat</span>}
     </button>
   );
   return (
     <>
       {notice}
-      {mobile ? !open && createPortal(button, slot || document.body) : button}
+      {mobile
+        ? !open && (
+            <>
+              {slot && createPortal(button(true), slot)}
+              {createPortal(
+                <FloatingChat>{button(false)}</FloatingChat>,
+                document.body,
+              )}
+            </>
+          )
+        : button(false)}
       {open &&
         createPortal(
           <aside
@@ -610,6 +692,7 @@ function Widget({
           >
             <div className="flex items-center justify-between px-3 py-1 text-sm">
               <strong>Trao đổi nội bộ</strong>
+              {mobile && testPush}
               <div>
                 {!mobile && (
                   <Link href={root} className={btn} title="Mở trang chat">
