@@ -777,6 +777,22 @@ const PERMISSION_MODULES: PermissionModule[] = [
     ],
   },
 
+  { id:"work_schedule", title:"Lịch làm việc", subtitle:"Đăng ký ca, duyệt lịch và đối chiếu vân tay", icon:"📅", tone:"indigo", actions:[
+    {"key": "menu.work_schedule", "label": "Mở lịch và xem lịch chung toàn hệ thống", "risk": "medium"},
+    {"key": "work_schedule.self", "label": "Tự đăng ký và bỏ ca khi tuần còn mở", "risk": "medium"},
+    {"key": "work_schedule.request", "label": "Gửi và hủy đề xuất đổi ca sau khi khóa", "risk": "medium"},
+    {"key": "work_schedule.edit", "label": "Xếp và sửa ca cho nhân viên tại chi nhánh đang chọn", "risk": "high"},
+    {"key": "work_schedule.locked", "label": "Sửa trực tiếp tuần đã khóa (cần quyền xếp ca)", "risk": "critical"},
+    {"key": "work_schedule.capacity", "label": "Chỉnh số người mỗi ca tại chi nhánh đang chọn", "risk": "high"},
+    {"key": "work_schedule.approve", "label": "Nhận thông báo, duyệt hoặc từ chối đổi ca (quản lý chi nhánh)", "risk": "high"},
+    {"key": "work_schedule.people", "label": "Quản lý danh bạ và liên kết tài khoản toàn hệ thống", "risk": "critical"},
+    {"key": "work_schedule.attendance_self", "label": "Xem giờ vân tay của chính mình", "risk": "medium"},
+    {"key": "work_schedule.attendance_branch", "label": "Xem giờ vân tay nhân viên thuộc chi nhánh đang chọn", "risk": "high"},
+    {"key": "work_schedule.attendance_write", "label": "Nhập, sửa và xóa giờ vân tay toàn hệ thống, kèm quyền xem", "risk": "critical"},
+    {"key": "work_schedule.publish", "label": "Công bố lịch toàn hệ thống", "risk": "high"},
+    {"key": "work_schedule.copy", "label": "Hiện nút sao chép tuần trước cho chi nhánh được xếp ca", "risk": "medium"},
+    {"key": "work_schedule.export", "label": "Hiện nút xuất CSV lịch đang xem", "risk": "medium"},
+  ]},
   { id:"internal_chat", title:"Trao đổi nội bộ", subtitle:"Tin nhắn và bàn giao trong ca", icon:"💬", tone:"slate", actions:[
     {key:"menu.internal_chat",label:"Mở chat nội bộ",risk:"medium"},
     {key:"internal_chat.send",label:"Gửi tin nhắn và tài liệu",risk:"medium"},

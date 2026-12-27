@@ -1,5 +1,6 @@
 "use client";
 
+import ScheduleApprovalBadge from "./work-schedule/ScheduleApprovalBadge";
 import { ChatButton } from "./internal-chat/Chat";
 import AppearanceMenu from "./AppearanceMenu";
 import Link from "next/link";
@@ -102,6 +103,7 @@ const MENU: MenuItem[] = [
     label: "Nhân sự",
     permission: "menu.payroll",
     children: [
+      { href: "/work-schedule", label: "Lịch làm việc", permission: "menu.work_schedule" },
       { href: "/payroll", label: "Sổ lương", permission: "menu.payroll" },
       { href: "/payroll/config", label: "Cấu hình lương", permission: "payroll.config" },
       { href: "/payroll/settings", label: "Cài đặt tự động", permission: "payroll.config" },
@@ -489,6 +491,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
 
               {/* Keep the global music player beside the working-branch controls. */}
               <div className="contents md:ml-auto md:flex md:min-w-0 md:max-w-full md:flex-wrap md:items-center md:justify-end md:gap-3">
+                {(admin || (can("menu.work_schedule") && can("work_schedule.approve"))) && <ScheduleApprovalBadge key={JSON.stringify([user?.id,activeBranchId])} />}
                 <div id="ops-music-player-host" className="min-w-0 w-full max-w-[300px] empty:hidden md:w-[300px] md:text-right md:[&>aside]:text-left" />
 
                 <div className="hidden min-w-0 max-w-full gap-2 md:flex md:flex-row md:flex-wrap md:items-center md:justify-end">
