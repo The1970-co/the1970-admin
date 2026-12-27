@@ -3,6 +3,7 @@ import { ShiftLedger } from "./ShiftLedger";
 import { ShiftForm, ShiftSummary, type Report } from "./ShiftReport";
 import {
   useSyncExternalStore,
+  useLayoutEffect,
   useCallback,
   useEffect,
   useState,
@@ -38,6 +39,8 @@ import {
   X,
   Plus,
   Maximize2,
+  Minimize2,
+  Minus,
   Search,
   CheckCheck,
 } from "lucide-react";
@@ -175,21 +178,63 @@ async function flush(key: string) {
   sending.add(key);
   try {
     for (;;) {
-      const entry = outgoing.find(
+      const pending = outgoing.filter(
         (x) => x.key === key && !x.error && x.payload,
       );
-      if (!entry?.payload) break;
+      const first = pending[0];
+      if (!first?.payload) break;
+      const batch: Outgoing[] = [];
+      // No timer. Only combine text already queued behind a request.
+      for (const x of pending) {
+        const f = x.payload!;
+        if (
+          !x.text ||
+          x.text.length > 6000 ||
+          f.has("file") ||
+          f.has("assignee") ||
+          f.has("reply") ||
+          f.get("ref") ||
+          batch.length >= 12 ||
+          batch.reduce((n, item) => n + item.text.length, 0) + x.text.length >
+            14000
+        )
+          break;
+        batch.push(x);
+      }
+      if (!batch.length) batch.push(first);
       try {
-        const result = await post(entry.path + "/posts", entry.payload);
-        if (!Number.isSafeInteger(result?.id) || result.id <= 0)
+        const results =
+          batch.length === 1
+            ? [await post(first.path + "/posts", first.payload)]
+            : await post(first.path + "/texts", {
+                expectedAuthor: first.payload.get("expectedAuthor"),
+                items: batch.map((x) => ({ body: x.text, nonce: x.nonce })),
+              });
+        if (
+          !Array.isArray(results) ||
+          results.length !== batch.length ||
+          results.some((r) => !Number.isSafeInteger(r?.id) || r.id <= 0)
+        )
           throw Error("Chưa có xác nhận từ máy chủ.");
-        patchLocal(entry.nonce, { savedId: result.id, payload: undefined });
-        // A mounted conversation reconciles by server ID. Release detached entries too.
-        setTimeout(() => removeLocal(entry.nonce), 120000);
+        const ids = new Map(
+          batch.map((x, i) => [x.nonce, results[i].id as number]),
+        );
+        publish(
+          outgoing.map((x) =>
+            ids.has(x.nonce)
+              ? { ...x, savedId: ids.get(x.nonce), payload: undefined }
+              : x,
+          ),
+        );
+        setTimeout(() => {
+          if (outgoing.some((x) => ids.has(x.nonce)))
+            publish(outgoing.filter((x) => !ids.has(x.nonce)));
+        }, 120000);
       } catch (err) {
-        patchLocal(entry.nonce, {
-          error: (err as Error)?.message || "Không gửi được tin nhắn.",
-        });
+        for (const x of batch)
+          patchLocal(x.nonce, {
+            error: (err as Error)?.message || "Không gửi được tin nhắn.",
+          });
       }
     }
   } finally {
@@ -244,7 +289,7 @@ function useRooms() {
     async function stream() {
       while (live) {
         try {
-          const res = await apiFetch(root + "/events", {
+          const res = await apiFetch(root + "/events?fast=1", {
             signal: ctrl.signal,
             redirectOnUnauthorized: false,
             headers: { Accept: "text/event-stream" },
@@ -269,7 +314,12 @@ function useRooms() {
                 window.dispatchEvent(
                   new CustomEvent("ops:typing", { detail: signal.slice(7) }),
                 );
-              else if (signal === "sync") void load();
+              else if (signal.startsWith("sync:")) {
+                window.dispatchEvent(
+                  new CustomEvent("chat:room", { detail: signal.slice(5) }),
+                );
+                void load();
+              } else if (signal === "sync") void load();
             }
           }
         } catch {}
@@ -312,12 +362,11 @@ export default function Chat() {
   return <Widget full key={JSON.stringify([user?.id, activeBranchId])} />;
 }
 // One short foreground notification per new batch. Background alerts belong to APNs.
-function useMobileAlert(enabled: boolean) {
+function useChatAlert(mobile: boolean) {
   const audio = useRef<AudioContext | null>(null);
   const baseline = useRef<number | null>(null);
   const quietUntil = useRef(0);
   useEffect(() => {
-    if (!enabled) return;
     function unlock() {
       try {
         const context = audio.current ?? (audio.current = new AudioContext());
@@ -325,21 +374,22 @@ function useMobileAlert(enabled: boolean) {
       } catch {}
     }
     function visibility() {
-      quietUntil.current = Date.now() + 2500;
+      if (mobile) quietUntil.current = Date.now() + 2500;
     }
+    window.addEventListener("keydown", unlock, true);
     window.addEventListener("click", unlock, true);
     window.addEventListener("touchend", unlock, true);
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      window.removeEventListener("keydown", unlock, true);
       window.removeEventListener("click", unlock, true);
       window.removeEventListener("touchend", unlock, true);
       document.removeEventListener("visibilitychange", visibility);
       void audio.current?.close().catch(() => {});
       audio.current = null;
     };
-  }, [enabled]);
+  }, [mobile]);
   return (rooms: Room[], incoming: number) => {
-    if (!enabled) return;
     const last = baseline.current;
     baseline.current = rooms.reduce(
       (v, r) => Math.max(v, r.lastId || 0),
@@ -356,6 +406,26 @@ function useMobileAlert(enabled: boolean) {
       return;
     try {
       const t = ctx.currentTime;
+      if (!mobile) {
+        for (const delay of [0, 0.21]) {
+          const at = t + delay;
+          for (const [hz, gain] of [
+            [1320, 0.135],
+            [2653, 0.029],
+          ]) {
+            const osc = ctx.createOscillator(),
+              env = ctx.createGain();
+            osc.frequency.value = hz;
+            env.gain.setValueAtTime(0, at);
+            env.gain.linearRampToValueAtTime(gain, at + 0.005);
+            env.gain.exponentialRampToValueAtTime(0.0001, at + 0.42);
+            osc.connect(env).connect(ctx.destination);
+            osc.start(at);
+            osc.stop(at + 0.43);
+          }
+        }
+        return;
+      }
       const tone = ctx.createOscillator(),
         volume = ctx.createGain();
       tone.frequency.setValueAtTime(920, t);
@@ -448,6 +518,15 @@ function Widget({
     [jump, setJump] = useState({ room: "", seq: 0 });
   const [toast, alertRoom] = useState(""),
     [tick, bump] = useState(0);
+  const desktop = !mobile && !full;
+  const minimized = useRef("");
+  function engage(e: React.SyntheticEvent) {
+    if (passive && !(e.target as HTMLElement).closest("[data-dismiss-chat]"))
+      preview(false);
+  }
+  const [wide, expand] = useState(false);
+  const [passive, preview] = useState(false);
+  const baseline = useRef<number | null>(null);
   const viewed = useRef("");
   const seen = useRef(new Map<string, number>());
   const panel = useRef<HTMLElement>(null);
@@ -460,7 +539,10 @@ function Widget({
     setSlot(document.querySelector<HTMLElement>("[data-ops-chat-slot]"));
     return () => window.removeEventListener("ops:chat-slot", onSlot);
   }, [mobile]);
-  const go = useCallback((room: string) => {
+  const go = useCallback((room: string, automatic = false) => {
+    minimized.current = "";
+    preview(automatic);
+    if (automatic) expand(false);
     alertRoom("");
     setJump((x) => ({ room, seq: x.seq + 1 }));
     show(true);
@@ -507,7 +589,7 @@ function Widget({
     .filter((r) => r.unread && !mute.includes(r.id))
     .sort((a, b) => (b.lastId || 0) - (a.lastId || 0));
   const n = unread.reduce((sum, r) => sum + r.unread, 0);
-  const playAlert = useMobileAlert(mobile);
+  const playAlert = useChatAlert(mobile);
   const active = unread.find((r) => r.id === toast);
   useEffect(() => {
     if (!data || document.hidden) return;
@@ -543,7 +625,21 @@ function Widget({
       if (!next && (!open || viewed.current !== r.id)) next = r.id;
     }
     playAlert(data.rooms, target ? 0 : incoming);
-    if (!target && next) alertRoom(next);
+    const previous = baseline.current;
+    baseline.current = data.rooms.reduce(
+      (max, r) => Math.max(max, r.lastId || 0),
+      previous || 0,
+    );
+    if (
+      desktop &&
+      !open &&
+      next &&
+      previous !== null &&
+      (data.rooms.find((r) => r.id === next)?.lastId || 0) > previous &&
+      window.matchMedia("(min-width:640px)").matches
+    ) {
+      go(next, true);
+    } else if (!target && next) alertRoom(next);
     else if (!active || (open && active.id === viewed.current)) alertRoom("");
   }, [data, tick, open, go]);
   useEffect(() => {
@@ -569,11 +665,9 @@ function Widget({
           <span className="min-w-0 flex-1">
             <strong className="block truncate">{active.title}</strong>
             <span className="block truncate text-[13px] text-neutral-600">
-              {["finance", "orders", "stock"].includes(active.kind)
-                ? "Có tin nhắn nội bộ mới"
-                : (active.kind !== "dm" && active.sender
-                    ? active.sender + " · "
-                    : "") + (active.preview || "Đã gửi tệp đính kèm")}
+              {(active.kind !== "dm" && active.sender
+                ? active.sender + " · "
+                : "") + (active.preview || "Đã gửi tệp đính kèm")}
             </span>
           </span>
           <span className="size-2 rounded-full bg-blue-600" />
@@ -592,6 +686,8 @@ function Widget({
     <Panel
       key={jump.seq}
       model={model}
+      compact={desktop && !wide}
+      passive={passive}
       initialRoom={jump.room}
       viewed={viewed}
     />
@@ -603,34 +699,45 @@ function Widget({
         {content}
       </div>
     );
-  const button = (inNav: boolean) => (
+  const button = (inNav: boolean, floating = false) => (
     <button
       type="button"
       title={
-        mobile && !inNav
-          ? "Kéo để di chuyển · Bấm để mở chat"
-          : "Trao đổi nội bộ"
+        floating
+          ? "Mở chat nhanh"
+          : (mobile || floating) && !inNav
+            ? "Kéo để di chuyển · Bấm để mở chat"
+            : "Trao đổi nội bộ"
       }
       aria-label={"Chat nội bộ · " + n + " chưa đọc"}
       aria-expanded={open}
       className={
         inNav
           ? "flex min-h-[54px] min-w-0 flex-col items-center justify-center rounded-2xl text-[10px] font-bold text-blue-600 active:bg-blue-100"
-          : mobile
+          : mobile || floating
             ? "relative grid size-[52px] place-items-center rounded-full text-white shadow-lg"
             : btn +
               " relative shrink-0 border border-neutral-200 text-neutral-800"
       }
       style={
-        mobile && !inNav
+        (mobile || floating) && !inNav
           ? {
               background: "linear-gradient(145deg,#227dff,#5145ed 80%)",
             }
           : undefined
       }
       onClick={() => {
-        if (open) show(false);
-        else go(inNav ? "" : unread[0]?.id || "");
+        if (open) {
+          show(false);
+          expand(false);
+        } else {
+          if (desktop) expand(!floating);
+          go(
+            inNav || (desktop && !floating)
+              ? ""
+              : (floating && minimized.current) || unread[0]?.id || "",
+          );
+        }
       }}
     >
       <span
@@ -641,8 +748,8 @@ function Widget({
         }
       >
         <svg
-          width={mobile && !inNav ? 31 : 22}
-          height={mobile && !inNav ? 31 : 22}
+          width={(mobile || floating) && !inNav ? 31 : 22}
+          height={(mobile || floating) && !inNav ? 31 : 22}
           viewBox="0 0 32 32"
           aria-hidden="true"
         >
@@ -681,30 +788,75 @@ function Widget({
             </>
           )
         : button(false)}
+      {desktop &&
+        data &&
+        !open &&
+        createPortal(
+          <div
+            className="fixed bottom-6 right-5 z-[110] hidden sm:block"
+            data-chat-dock=""
+          >
+            {button(false, true)}
+          </div>,
+          document.body,
+        )}
       {open &&
         createPortal(
           <aside
             ref={panel}
+            onPointerDownCapture={engage}
+            onFocusCapture={engage}
+            data-chat-size={mobile ? "mobile" : wide ? "full" : "mini"}
             aria-label="Trao đổi nội bộ"
             className={
               "fixed flex flex-col overflow-hidden bg-white text-neutral-900 shadow-2xl " +
               (mobile
                 ? "inset-x-0 top-0 z-[10000] h-dvh pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-                : "bottom-3 right-3 z-[110] h-[min(680px,92dvh)] w-[min(760px,96vw)] rounded-2xl border border-neutral-200")
+                : wide
+                  ? "inset-0 z-[110]"
+                  : "bottom-3 right-3 z-[110] h-[min(544px,calc(100dvh-24px))] w-[min(396px,calc(100vw-24px))] rounded-[22px] border border-neutral-200")
             }
           >
-            <div className="flex items-center justify-between px-3 py-1 text-sm">
-              <strong>Trao đổi nội bộ</strong>
+            <div className="flex shrink-0 items-center justify-between bg-white px-3 py-1 text-sm">
+              <strong className="flex items-center gap-2">
+                <span className="size-2 rounded-full bg-blue-600" />
+                Trao đổi nội bộ
+              </strong>
               {mobile && testPush}
-              <div>
-                {!mobile && (
-                  <Link href={root} className={btn} title="Mở trang chat">
-                    <Maximize2 size={15} />
-                  </Link>
+              <div className="flex items-center gap-1">
+                {desktop && (
+                  <>
+                    <button
+                      type="button"
+                      className={btn}
+                      onClick={() => {
+                        minimized.current = viewed.current;
+                        show(false);
+                        expand(false);
+                      }}
+                      data-dismiss-chat=""
+                      title="Thu vào biểu tượng"
+                    >
+                      <Minus size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      className={btn}
+                      onClick={() => expand((v) => !v)}
+                      title={wide ? "Thu nhỏ" : "Toàn màn hình"}
+                    >
+                      {wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+                    </button>
+                  </>
                 )}
                 <button
+                  type="button"
                   className={btn}
-                  onClick={() => show(false)}
+                  onClick={() => {
+                    show(false);
+                    expand(false);
+                  }}
+                  data-dismiss-chat=""
                   aria-label="Đóng"
                 >
                   <X size={19} />
@@ -718,7 +870,12 @@ function Widget({
     </>
   );
 }
-type NavigationProps = { initialRoom: string; viewed: { current: string } };
+type NavigationProps = {
+  compact: boolean;
+  passive: boolean;
+  initialRoom: string;
+  viewed: { current: string };
+};
 function preferences(id: string): { mute: string[]; archive: string[] } {
   try {
     const p = JSON.parse(localStorage.getItem("ops.chat.pref." + id) || "null");
@@ -824,6 +981,8 @@ function Inbox({
   data,
   error,
   initialRoom,
+  compact,
+  passive,
   viewed,
 }: NavigationProps & { data: State; error: string }) {
   const [id, choose] = useState(initialRoom || selected.get(data.me) || ""),
@@ -888,7 +1047,8 @@ function Inbox({
   useEffect(() => {
     const media = window.matchMedia("(min-width:640px)");
     const update = () => {
-      viewed.current = !list || media.matches ? current?.id || "" : "";
+      viewed.current =
+        !list || (!compact && media.matches) ? current?.id || "" : "";
     };
     update();
     media.addEventListener("change", update);
@@ -896,7 +1056,7 @@ function Inbox({
       viewed.current = "";
       media.removeEventListener("change", update);
     };
-  }, [current?.id, list, viewed]);
+  }, [current?.id, list, viewed, compact]);
   function select(v: string) {
     choose(v);
     selected.set(data.me, v);
@@ -1001,7 +1161,10 @@ function Inbox({
       <div
         className={
           (list ? "flex" : "hidden") +
-          " w-full shrink-0 flex-col border-r border-neutral-200 sm:flex sm:w-[32%] sm:min-w-[232px] sm:max-w-[330px]"
+          " w-full shrink-0 flex-col border-r border-neutral-200 " +
+          (compact
+            ? ""
+            : "sm:flex sm:w-[32%] sm:min-w-[232px] sm:max-w-[330px]")
         }
       >
         <div className="px-4 pb-2 pt-3">
@@ -1135,10 +1298,13 @@ function Inbox({
         <div
           className={
             (list ? "hidden" : "flex") +
-            " relative min-w-0 flex-1 flex-col sm:flex"
+            " relative min-w-0 flex-1 flex-col " +
+            (compact ? "" : "sm:flex")
           }
         >
           <Thread
+            compact={compact}
+            passive={passive}
             key={current.id}
             room={current}
             data={data}
@@ -1250,6 +1416,8 @@ function Group({
   );
 }
 function Thread({
+  compact,
+  passive,
   room: r,
   data,
   back,
@@ -1260,6 +1428,8 @@ function Thread({
   pref,
   edit,
 }: {
+  compact: boolean;
+  passive: boolean;
   room: Room;
   data: State;
   back: () => void;
@@ -1295,6 +1465,15 @@ function Thread({
     jump = useRef(true),
     version = useRef(0);
   const itemsRef = useRef(items);
+  const scrollOnCommit = useRef<null | "bottom" | number>(null);
+  useLayoutEffect(() => {
+    const el = list.current,
+      position = scrollOnCommit.current;
+    if (!el || position === null) return;
+    scrollOnCommit.current = null;
+    if (position === "bottom") el.scrollTop = el.scrollHeight;
+    else el.scrollTop += el.scrollHeight - position;
+  }, [items]);
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
@@ -1329,9 +1508,7 @@ function Thread({
           h = el?.scrollHeight || 0;
         if (before) {
           put((old) => [...page.items, ...old]);
-          requestAnimationFrame(() => {
-            if (el) el.scrollTop += el.scrollHeight - h;
-          });
+          scrollOnCommit.current = h;
           setMore(page.more);
         } else {
           const stick =
@@ -1350,10 +1527,7 @@ function Thread({
               (old ||
                 !itemsRef.current.some((x) => x.id === page.items[0]?.id)),
           );
-          if (stick)
-            requestAnimationFrame(() => {
-              if (el) el.scrollTop = el.scrollHeight;
-            });
+          scrollOnCommit.current = stick ? "bottom" : null;
           jump.current = false;
         }
       } catch (e) {
@@ -1378,14 +1552,50 @@ function Thread({
       version.current++;
     };
   }, [query]);
+  // A live signal contains only the room ID. Fetch content through the
+  // authenticated posts endpoint in parallel with the room list.
+  const fast = useRef(0);
   useEffect(() => {
-    const timer = setTimeout(() => void loadPage(), q ? 250 : 20);
+    fast.current = 0;
+    let busy = false,
+      again = false,
+      disposed = false;
+    async function run() {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      do {
+        again = false;
+        await loadPage();
+      } while (!disposed && again);
+      busy = false;
+    }
+    const signal = (e: Event) => {
+      if ((e as CustomEvent).detail !== r.id || q) return;
+      fast.current = Date.now();
+      void run();
+    };
+    window.addEventListener("chat:room", signal);
+    return () => {
+      disposed = true;
+      window.removeEventListener("chat:room", signal);
+    };
+  }, [r.id, loadPage, q]);
+  useEffect(() => {
+    if (!q) {
+      if (Date.now() - fast.current > 750) void loadPage();
+      return;
+    }
+    const timer = setTimeout(() => void loadPage(), 250);
     return () => clearTimeout(timer);
   }, [loadPage, q, r.revision, data]);
   useEffect(() => {
     const el = list.current;
     function mark() {
       if (
+        passive ||
         !latest ||
         !current ||
         !el?.clientHeight ||
@@ -1412,7 +1622,7 @@ function Thread({
       window.removeEventListener("focus", mark);
       document.removeEventListener("visibilitychange", mark);
     };
-  }, [latest, current, path, data]);
+  }, [latest, current, path, data, passive]);
   function changed(v: string) {
     if (v && Date.now() - typingAt.current > 3500) {
       typingAt.current = Date.now();
@@ -1729,7 +1939,11 @@ function Thread({
             />,
             document.body,
           )}
-        <button className="sm:hidden" onClick={back} aria-label="Quay lại">
+        <button
+          className={compact ? "p-1" : "sm:hidden"}
+          onClick={back}
+          aria-label="Quay lại"
+        >
           <ArrowLeft size={19} />
         </button>
         <Face name={r.title} kind={r.kind} />
@@ -1761,7 +1975,9 @@ function Thread({
         </button>
         <button
           className={
-            "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
+            compact
+              ? "hidden"
+              : "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
           }
           title="Đã ghim"
           onClick={() => setMode("pin")}
@@ -1770,7 +1986,9 @@ function Thread({
         </button>
         <button
           className={
-            "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
+            compact
+              ? "hidden"
+              : "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
           }
           title="Công việc"
           onClick={() => setMode("task")}
@@ -1786,12 +2004,12 @@ function Thread({
         </button>
       </header>
       {r.kind === "finance" && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-neutral-100 bg-white px-3 py-2 text-xs">
+        <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-neutral-100 bg-white px-3 py-2 text-xs">
           {r.send && (
             <button
               type="button"
               onClick={() => setShiftForm(true)}
-              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-blue-600 px-2 py-2 font-semibold text-white sm:flex-none sm:px-4"
+              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-blue-600 px-2 py-2 font-semibold text-white sm:flex-none sm:px-3"
             >
               <ClipboardList size={16} />
               Báo cáo ca
@@ -1805,7 +2023,7 @@ function Thread({
               setMode("my-shifts");
             }}
             className={
-              "min-h-10 flex-1 rounded-xl px-2 py-2 font-semibold sm:flex-none sm:px-4 " +
+              "min-h-10 flex-1 rounded-xl px-2 py-2 font-semibold sm:flex-none sm:px-3 " +
               (mode === "my-shifts"
                 ? "bg-blue-100 text-blue-800"
                 : "bg-neutral-100 text-neutral-700")
@@ -1817,7 +2035,7 @@ function Thread({
             <button
               type="button"
               onClick={() => setLedger(true)}
-              className="min-h-10 flex-1 rounded-xl border border-black/10 bg-white px-2 py-2 font-semibold text-blue-700 shadow-sm sm:ml-auto sm:flex-none sm:px-4"
+              className="min-h-10 flex-1 rounded-xl border border-black/10 bg-white px-2 py-2 font-semibold text-blue-700 shadow-sm sm:ml-auto sm:flex-none sm:px-3"
             >
               Sổ sách
             </button>
