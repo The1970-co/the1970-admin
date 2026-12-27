@@ -31,6 +31,8 @@ export function LocalPhoto({
     <img
       src={src}
       alt="Ảnh đang gửi"
+      draggable={false}
+      style={{ WebkitTouchCallout: "none", pointerEvents: "none" }}
       className={
         small
           ? "inline size-14 rounded-lg object-cover"
@@ -114,6 +116,49 @@ const middle = (a: Point, b: Point) => ({
   y: (a.y + b.y) / 2,
 });
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+type IOSPhotos = {
+  postMessage: (request: Record<string, string | number>) => Promise<string>;
+};
+function iosPhotos() {
+  return (
+    window as Window & {
+      webkit?: { messageHandlers?: { operationsSaveChatPhoto?: IOSPhotos } };
+    }
+  ).webkit?.messageHandlers?.operationsSaveChatPhoto;
+}
+const reasons: Record<string, string> = {
+  denied:
+    "Chưa được phép thêm ảnh. Vào Cài đặt → Ứng dụng → The 1970 Operations → Ảnh để cấp quyền.",
+  config: "Bản iOS thiếu mô tả quyền thêm ảnh. Cần cập nhật ứng dụng.",
+  invalid: "Không đọc được tệp ảnh.",
+  busy: "iPhone đang lưu một ảnh khác.",
+  blocked: "Ứng dụng chưa xác nhận được trang chat.",
+  expired: "Phiên lưu đã hết hạn. Bấm Lưu ảnh để thử lại.",
+  failed: "iPhone chưa lưu được ảnh. Kiểm tra dung lượng máy và thử lại.",
+};
+async function storeInPhotos(bridge: IOSPhotos, file: File) {
+  const token = await bridge.postMessage({ op: "begin", size: file.size });
+  if (typeof token !== "string" || !/^[a-f0-9-]{36}$/i.test(token))
+    return token;
+  const size = 192 * 1024;
+  for (let offset = 0; offset < file.size; offset += size) {
+    const data = await new Promise<string>((ok, bad) => {
+      const reader = new FileReader();
+      reader.onload = () => ok(String(reader.result).split(",")[1]);
+      reader.onerror = reader.onabort = () => bad(Error("read"));
+      reader.readAsDataURL(file.slice(offset, offset + size));
+    });
+    const result = await bridge.postMessage({
+      op: "chunk",
+      token,
+      offset,
+      data,
+    });
+    if (result !== "ok") return result;
+  }
+  return bridge.postMessage({ op: "commit", token });
+}
+
 export function PhotoViewer({
   src,
   endpoint,
@@ -135,7 +180,9 @@ export function PhotoViewer({
     [note, tell] = useState(""),
     [retry, refresh] = useState(0),
     [bad, error] = useState(false),
-    [manual, help] = useState(false);
+    [saving, setSaving] = useState(false),
+    [saved, setSaved] = useState(false);
+  const lock = useRef(false);
   const local = useLocalPhoto(file);
   useEffect(() => {
     const d = dialog.current!,
@@ -221,21 +268,50 @@ export function PhotoViewer({
     touches.current.delete(id);
     start.current = null;
   }
+  const mobile =
+    /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches) ||
+    window.location.protocol === "capacitor:";
+  const inIOSApp = () => {
+    const w = window as Window & {
+      Capacitor?: { getPlatform?: () => string };
+      webkit?: { messageHandlers?: { bridge?: unknown } };
+    };
+    return (
+      w.Capacitor?.getPlatform?.() === "ios" ||
+      Boolean(w.webkit?.messageHandlers?.bridge) ||
+      (/iPhone|iPad|iPod/i.test(navigator.userAgent) &&
+        !/Safari/i.test(navigator.userAgent))
+    );
+  };
+  const updateText =
+    "Cần bản TestFlight có hỗ trợ lưu ảnh. Hãy cập nhật ứng dụng.";
   async function save() {
-    if (!file) return;
+    if (!file || lock.current || saved) return;
+    lock.current = true;
+    setSaving(true);
+    tell("");
     try {
-      if (navigator.share && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file] });
+      const bridge = iosPhotos();
+      if (bridge) {
+        const status = await storeInPhotos(bridge, file);
+        if (status === "saved") {
+          setSaved(true);
+          tell("Đã lưu vào thư viện Ảnh trên iPhone.");
+        } else tell(reasons[status] || "iPhone chưa xác nhận lưu ảnh.");
         return;
       }
-      if (
-        /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
-        (navigator.maxTouchPoints > 0 &&
-          matchMedia("(pointer: coarse)").matches) ||
-        window.location.protocol === "capacitor:"
-      ) {
-        zoom(1);
-        help(true);
+      if (inIOSApp()) {
+        tell(updateText);
+        return;
+      }
+      if (mobile) {
+        if (navigator.share && navigator.canShare?.({ files: [file] })) {
+          await navigator.share({ files: [file] });
+        } else
+          tell(
+            "Bản app này chưa hỗ trợ lưu ảnh trực tiếp. Cập nhật bản TestFlight có tính năng lưu ảnh.",
+          );
         return;
       }
       const link = document.createElement("a");
@@ -246,8 +322,11 @@ export function PhotoViewer({
       link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     } catch (e) {
-      if ((e as Error).name !== "AbortError") zoom(1);
-      help(true);
+      if ((e as Error).name !== "AbortError")
+        tell("Chưa xác nhận được kết quả lưu. Hãy kiểm tra thư viện Ảnh.");
+    } finally {
+      lock.current = false;
+      setSaving(false);
     }
   }
   const ctl =
@@ -273,7 +352,7 @@ export function PhotoViewer({
           <span className="flex-1" />
           <button
             className="flex min-h-11 items-center gap-2 rounded-full bg-white/15 px-4 text-sm disabled:opacity-60"
-            disabled={!file && !note}
+            disabled={saving || saved || (!file && !note)}
             onClick={() => {
               if (!file) {
                 tell("");
@@ -282,13 +361,30 @@ export function PhotoViewer({
             }}
           >
             <Download size={18} />
-            {file ? "Lưu ảnh" : note ? "Tải lại" : "Đang tải…"}
+            {saved
+              ? "Đã lưu"
+              : saving
+                ? "Đang lưu…"
+                : file
+                  ? iosPhotos() || inIOSApp() || !mobile
+                    ? "Lưu ảnh"
+                    : "Chia sẻ"
+                  : note
+                    ? "Tải lại"
+                    : "Đang tải…"}
           </button>
         </header>
         <div
           ref={stage}
           className="relative min-h-0 flex-1 overflow-hidden"
-          style={{ touchAction: manual ? "auto" : "none" }}
+          style={{
+            touchAction: "none",
+            WebkitTouchCallout: "none",
+            userSelect: "none",
+          }}
+          onContextMenu={(e) => {
+            if (navigator.maxTouchPoints > 0) e.preventDefault();
+          }}
           onWheel={(e) => {
             zoom(offset.current.z * Math.exp(-e.deltaY * 0.002), {
               x: e.clientX,
@@ -296,7 +392,6 @@ export function PhotoViewer({
             });
           }}
           onPointerDown={(e) => {
-            if (manual) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             const p = { x: e.clientX, y: e.clientY };
             touches.current.set(e.pointerId, p);
@@ -342,44 +437,41 @@ export function PhotoViewer({
             draggable={false}
             className="h-full w-full object-contain"
             style={{
-              pointerEvents: manual ? "auto" : "none",
-              WebkitTouchCallout: manual ? "default" : "none",
+              pointerEvents: "none",
+              WebkitTouchCallout: "none",
             }}
             onError={() => error(true)}
-            src={(bad || manual) && local ? local : src}
+            src={bad && local ? local : src}
           />
         </div>
         <div className="shrink-0 text-center text-sm">
-          {manual
-            ? "Nhấn giữ ảnh để lưu hoặc sao chép."
-            : note || "Chạm hai lần hoặc dùng hai ngón để phóng to"}
+          <span role="status">
+            {note ||
+              (mobile && !iosPhotos()
+                ? inIOSApp()
+                  ? updateText
+                  : "Bản web · Chia sẻ → Lưu hình ảnh nếu có"
+                : "Chạm hai lần hoặc dùng hai ngón để phóng to")}
+          </span>
         </div>
         <div className="flex shrink-0 items-center justify-center gap-3 py-3">
-          {manual ? (
-            <button className="p-3" onClick={() => help(false)}>
-              Quay lại xem ảnh
-            </button>
-          ) : (
-            <>
-              <button
-                className={ctl}
-                aria-label="Thu nhỏ"
-                onClick={() => zoom(offset.current.z / 1.5)}
-              >
-                <Minus />
-              </button>
-              <button className="w-16 py-2 text-sm" onClick={() => zoom(1)}>
-                {percent}%
-              </button>
-              <button
-                className={ctl}
-                aria-label="Phóng to"
-                onClick={() => zoom(offset.current.z * 1.5)}
-              >
-                <Plus />
-              </button>
-            </>
-          )}
+          <button
+            className={ctl}
+            aria-label="Thu nhỏ"
+            onClick={() => zoom(offset.current.z / 1.5)}
+          >
+            <Minus />
+          </button>
+          <button className="w-16 py-2 text-sm" onClick={() => zoom(1)}>
+            {percent}%
+          </button>
+          <button
+            className={ctl}
+            aria-label="Phóng to"
+            onClick={() => zoom(offset.current.z * 1.5)}
+          >
+            <Plus />
+          </button>
         </div>
       </div>
     </dialog>,

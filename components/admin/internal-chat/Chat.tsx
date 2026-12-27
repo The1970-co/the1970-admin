@@ -1302,7 +1302,7 @@ function Widget({
               <strong>
                 Trao đổi nội bộ{" "}
                 <small className="text-[10px] font-normal text-neutral-500">
-                  4.9
+                  4.9.2
                 </small>
               </strong>
               {testPush}
@@ -5159,6 +5159,10 @@ function Media({
           <button
             type="button"
             aria-label="Mở ảnh"
+            style={{ WebkitTouchCallout: "none", userSelect: "none" }}
+            onContextMenu={(e) => {
+              if (navigator.maxTouchPoints > 0) e.preventDefault();
+            }}
             className="block w-full"
             onClick={() => zoom(true)}
           >
@@ -5167,6 +5171,8 @@ function Media({
               decoding="async"
               src={link}
               alt="Ảnh"
+              draggable={false}
+              style={{ pointerEvents: "none", WebkitTouchCallout: "none" }}
               className="max-h-72 w-full rounded-2xl object-contain"
               onLoad={(e) => {
                 const el = e.currentTarget.closest("[data-chat-wall]");
