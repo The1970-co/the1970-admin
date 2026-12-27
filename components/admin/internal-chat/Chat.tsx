@@ -2,6 +2,8 @@
 import { ShiftLedger } from "./ShiftLedger";
 import { ShiftForm, ShiftSummary, type Report } from "./ShiftReport";
 import {
+  createContext,
+  useContext,
   useSyncExternalStore,
   useLayoutEffect,
   useCallback,
@@ -51,7 +53,7 @@ import {
 import { apiFetch, apiJson } from "@/lib/api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import Link from "next/link";
-type Person = { id: string; name: string };
+type Person = { avatar?: string; id: string; name: string };
 type Room = {
   originalTitle?: string;
   theme?: string;
@@ -218,6 +220,7 @@ async function flush(key: string) {
       }
       if (!batch.length) batch.push(first);
       try {
+        if (first.payload.has("file")) await prepareImage(first.payload);
         const results =
           batch.length === 1
             ? [await post(first.path + "/posts", first.payload)]
@@ -263,6 +266,238 @@ function matched(x: Outgoing, rows: Message[]) {
   );
 }
 
+const Profiles = createContext<State | undefined>(undefined);
+const avatarRequests = new Map<string, Promise<string>>();
+function usePortrait(id?: string) {
+  const state = useContext(Profiles);
+  const v = id && state?.people.find((p) => p.id === id)?.avatar;
+  const key = v ? JSON.stringify([state?.me, id, v]) : "";
+  const [photo, set] = useState({ key: "", src: "" });
+  useEffect(() => {
+    if (!key || !id) return;
+    let live = true;
+    let task = avatarRequests.get(key);
+    if (!task) {
+      task = apiJson<{ jpeg: string | null }>(
+        root + "/avatar/" + encodeURIComponent(id),
+        { cache: "no-store" },
+      ).then((r) => (r.jpeg ? "data:image/jpeg;base64," + r.jpeg : ""));
+      if (avatarRequests.size >= 120)
+        avatarRequests.delete(avatarRequests.keys().next().value!);
+      avatarRequests.set(key, task);
+    }
+    task
+      .then((src) => {
+        if (live) set({ key, src });
+      })
+      .catch(() => avatarRequests.delete(key));
+    return () => {
+      live = false;
+    };
+  }, [key, id]);
+  return photo.key === key ? photo.src : "";
+}
+function ProfileButton({ data }: { data: State }) {
+  const [open, show] = useState(false),
+    [draft, choose] = useState<Blob | null>(null),
+    [src, preview] = useState(""),
+    [busy, wait] = useState(false),
+    [note, tell] = useState("");
+  const self = data.people.find((x) => x.id === data.me);
+  const modal = useRef<HTMLDialogElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const current = usePortrait(data.me);
+  useEffect(() => {
+    if (open) modal.current?.showModal();
+  }, [open]);
+  useEffect(() => {
+    if (!draft) {
+      preview("");
+      return;
+    }
+    const url = URL.createObjectURL(draft);
+    preview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [draft]);
+  function close() {
+    show(false);
+    choose(null);
+    tell("");
+  }
+  async function run(action: "save" | "remove" | "test" | "choose", f?: File) {
+    if (busy) return;
+    wait(true);
+    tell("");
+    try {
+      if (action === "test") {
+        const result = await post("/storage-check", {});
+        if (!result?.ok) throw Error("Chưa nhận xác nhận từ Backend.");
+        tell("R2 đã ghi, đọc và xóa tệp thử thành công.");
+        return;
+      }
+      if (action === "choose" && f) {
+        choose(await portrait(f, 256));
+        return;
+      }
+      const body = new FormData();
+      body.set("expectedAuthor", data.me);
+      if (action === "remove") body.set("remove", "1");
+      else if (draft) body.set("file", draft, "avatar.jpg");
+      else return;
+      const res = await post("/avatar", body);
+      if (!res?.ok) throw Error("Chưa lưu được ảnh.");
+      refreshAll();
+      close();
+    } catch (e) {
+      tell((e as Error).message || "Không xử lý được ảnh. Thử ảnh JPG khác.");
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        title="Ảnh đại diện của tôi"
+        aria-label="Ảnh đại diện của tôi"
+        className="relative mr-2 shrink-0 rounded-full"
+        onClick={() => show(true)}
+      >
+        <Face person={data.me} name={self?.name || "Tôi"} small />
+        <Pencil
+          className="absolute -bottom-1 -right-1 rounded-full bg-white p-0.5 text-blue-700"
+          size={14}
+        />
+      </button>
+      {open &&
+        createPortal(
+          <dialog
+            ref={modal}
+            aria-label="Hồ sơ chat"
+            onCancel={(e) => {
+              e.preventDefault();
+              if (!busy) close();
+            }}
+            className="fixed inset-0 m-auto max-h-[85dvh] w-[min(360px,94vw)] overflow-auto rounded-3xl bg-white p-5 text-neutral-900 shadow-xl backdrop:bg-black/40"
+          >
+            <div className="flex items-center justify-between">
+              <b>Ảnh đại diện của tôi</b>
+              <button aria-label="Đóng hồ sơ" disabled={busy} onClick={close}>
+                <X size={19} />
+              </button>
+            </div>
+            <div className="my-5 flex flex-col items-center gap-2">
+              {src || current ? (
+                <img
+                  className="size-28 rounded-full object-cover"
+                  alt="Ảnh đại diện"
+                  src={src || current}
+                />
+              ) : (
+                <span className="grid size-28 place-items-center rounded-full bg-stone-100 text-3xl">
+                  {avatarName(self?.name || "Tôi")}
+                </span>
+              )}
+              <strong>{self?.name}</strong>
+              <span className="text-xs text-neutral-500">
+                Hiển thị trong chat nội bộ trên mọi thiết bị
+              </span>
+            </div>
+            <fieldset disabled={busy} className="grid gap-2 text-sm">
+              <input
+                hidden
+                type="file"
+                accept="image/*"
+                ref={file}
+                onChange={(e) => {
+                  const f = e.currentTarget.files?.[0];
+                  e.currentTarget.value = "";
+                  if (f) void run("choose", f);
+                }}
+              />
+              <button
+                className="rounded-xl bg-stone-100 py-3"
+                onClick={() => file.current?.click()}
+              >
+                Chọn ảnh mới
+              </button>
+              {draft ? (
+                <button
+                  className="rounded-xl bg-blue-600 py-3 text-white"
+                  onClick={() => void run("save")}
+                >
+                  Lưu ảnh đại diện
+                </button>
+              ) : self?.avatar ? (
+                <button
+                  className="py-2 text-red-700"
+                  onClick={() => {
+                    if (confirm("Gỡ ảnh đại diện của bạn?")) void run("remove");
+                  }}
+                >
+                  Gỡ ảnh đại diện
+                </button>
+              ) : null}
+              {data.admin && (
+                <button
+                  className="mt-2 border-t border-neutral-200 pt-3 text-blue-700"
+                  onClick={() => void run("test")}
+                >
+                  Kiểm tra lưu ảnh R2
+                </button>
+              )}
+            </fieldset>
+            {(busy || note) && (
+              <p role="status" className="mt-3 text-sm">
+                {busy ? "Đang xử lý…" : note}
+              </p>
+            )}
+          </dialog>,
+          document.body,
+        )}
+    </>
+  );
+}
+async function prepareImage(form: FormData) {
+  const f = form.get("file");
+  if (
+    !f ||
+    typeof f === "string" ||
+    !/[.](jpe?g|heic|heif|png|webp)$/i.test(f.name)
+  )
+    return;
+  const convert = /[.](heic|heif)$/i.test(f.name);
+  if (!convert && f.size <= 1800000) return;
+  const img = new Image(),
+    url = URL.createObjectURL(f);
+  try {
+    img.src = url;
+    await img.decode();
+    const c = document.createElement("canvas"),
+      scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+    c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise<Blob | null>((ok) =>
+      c.toBlob(ok, "image/jpeg", 0.88),
+    );
+    c.width = c.height = 1;
+    if (!blob) throw Error();
+    if (convert || blob.size < f.size)
+      form.set("file", blob, f.name.replace(/\.[^.]+$/, ".jpg"));
+  } catch {
+    if (convert)
+      throw Error(
+        "Thiết bị không đọc được ảnh HEIC. Hãy chọn ảnh JPG hoặc PNG.",
+      );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 function useRooms() {
   const [data, set] = useState<State>(),
     [error, fail] = useState("");
@@ -280,6 +515,7 @@ function useRooms() {
       busy = true;
       try {
         const result = await apiJson<State>(root, {
+          cache: "no-store",
           timeoutMs: 15000,
           redirectOnUnauthorized: false,
         });
@@ -1089,7 +1325,12 @@ function Widget({
             className="fixed inset-x-0 top-0 z-[10000] flex h-dvh flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-2xl"
           >
             <div className="flex shrink-0 items-center justify-between bg-white px-3 py-1 text-sm">
-              <strong>Trao đổi nội bộ</strong>
+              <strong>
+                Trao đổi nội bộ{" "}
+                <small className="text-[10px] font-normal text-neutral-500">
+                  4.8
+                </small>
+              </strong>
               {testPush}
               <button
                 className={btn}
@@ -1298,6 +1539,10 @@ function RoomFace({
   small?: boolean;
   large?: boolean;
 }) {
+  const state = useContext(Profiles);
+  const peer = usePortrait(
+    r.kind === "dm" ? r.members.find((id) => id !== state?.me) : undefined,
+  );
   const [url, set] = useState("");
   useEffect(() => {
     set("");
@@ -1314,11 +1559,11 @@ function RoomFace({
       live = false;
     };
   }, [r.photo, r.id]);
-  if (url)
+  if (url || peer)
     return (
       <img
         alt={r.title}
-        src={url}
+        src={peer || url}
         onError={() => set("")}
         className={
           "shrink-0 rounded-full object-cover " +
@@ -1337,7 +1582,7 @@ function RoomFace({
     );
   return <Face name={r.title} kind={r.kind} small={small} />;
 }
-async function portrait(file: File) {
+async function portrait(file: File, side = 384) {
   if (!file.type.startsWith("image/") || file.size > 15 * 1024 * 1024)
     throw Error("Chọn ảnh tối đa 15 MB.");
   const img = new Image(),
@@ -1346,11 +1591,11 @@ async function portrait(file: File) {
     img.src = url;
     await img.decode();
     const c = document.createElement("canvas");
-    c.width = c.height = 384;
+    c.width = c.height = side;
     const size = Math.min(img.naturalHeight, img.naturalWidth);
     const ctx = c.getContext("2d")!;
     ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, 384, 384);
+    ctx.fillRect(0, 0, side, side);
     ctx.drawImage(
       img,
       (img.naturalWidth - size) / 2,
@@ -1359,14 +1604,14 @@ async function portrait(file: File) {
       size,
       0,
       0,
-      384,
-      384,
+      side,
+      side,
     );
     return await new Promise<Blob>((ok, bad) =>
       c.toBlob(
         (blob) => (blob ? ok(blob) : bad(Error("Không đọc được ảnh."))),
         "image/jpeg",
-        0.87,
+        side === 256 ? 0.8 : 0.87,
       ),
     );
   } finally {
@@ -1374,6 +1619,7 @@ async function portrait(file: File) {
   }
 }
 function ConversationInfo({
+  themes,
   r,
   data,
   close,
@@ -1392,6 +1638,7 @@ function ConversationInfo({
   r: Room;
   data: State;
   close: () => void;
+  themes?: boolean;
   rename: boolean;
   edit: () => void;
   search: () => void;
@@ -1429,7 +1676,9 @@ function ConversationInfo({
   const members = system ? roster || [] : r.members;
   const dialog = useRef<HTMLDialogElement>(null),
     picker = useRef<HTMLInputElement>(null);
-  const [view, go] = useState(rename ? "Đổi tên đoạn chat" : ""),
+  const [view, go] = useState(
+      themes ? "Đổi chủ đề" : rename ? "Đổi tên đoạn chat" : "",
+    ),
     [value, change] = useState(r.title),
     [term, find] = useState(""),
     [person, choose] = useState(""),
@@ -1752,7 +2001,7 @@ function ConversationInfo({
                           key={id}
                           className="flex items-center gap-3 px-3 py-2"
                         >
-                          <Face name={name(id)} small />
+                          <Face person={id} name={name(id)} small />
                           <span className="min-w-0 break-words">
                             {name(id)}
                             {id === data.me ? " (bạn)" : ""}
@@ -1953,7 +2202,7 @@ function ConversationInfo({
                               void save("invite", undefined, x.id);
                           }}
                         >
-                          <Face name={x.name} small />
+                          <Face person={x.id} name={x.name} small />
                           {x.name}
                         </button>
                       ))}
@@ -1981,14 +2230,27 @@ function ConversationInfo({
 }
 
 function Face({
+  person,
   name,
   kind = "",
   small = false,
 }: {
+  person?: string;
   name: string;
   kind?: string;
   small?: boolean;
 }) {
+  const photo = usePortrait(person);
+  if (photo)
+    return (
+      <img
+        alt={name}
+        src={photo}
+        className={
+          "shrink-0 rounded-full object-cover " + (small ? "size-7" : "size-10")
+        }
+      />
+    );
   const Icon = (
     {
       branch: Store,
@@ -2038,7 +2300,9 @@ function Panel({
 }: NavigationProps & { model: ReturnType<typeof useRooms> }) {
   const { data, error } = model;
   return data ? (
-    <Inbox {...nav} key={data.me} data={data} error={error} />
+    <Profiles.Provider value={data}>
+      <Inbox {...nav} key={data.me} data={data} error={error} />
+    </Profiles.Provider>
   ) : (
     <div className="p-5 text-sm">
       {error || "Đang kết nối…"}
@@ -2256,7 +2520,10 @@ function Inbox({
       >
         <div className="px-4 pb-2 pt-3">
           <div className="mb-3 flex items-center justify-between">
-            <strong className="text-[19px] tracking-tight">Đoạn chat</strong>
+            <ProfileButton data={data} />
+            <strong className="flex-1 text-[19px] tracking-tight">
+              Đoạn chat
+            </strong>
             {data.rooms.some((r) => r.send) && (
               <button
                 title="Tin nhắn mới"
@@ -2608,7 +2875,7 @@ function Group({
                       : void save([x.id])
                   }
                 >
-                  <Face name={x.name} small />
+                  <Face person={x.id} name={x.name} small />
                   <span className="flex-1">{x.name}</span>
                   {group && (
                     <span
@@ -3143,7 +3410,7 @@ function Thread({
         (f) =>
           !f.size ||
           f.size > 25 * 1024 * 1024 ||
-          !/[.](png|jpe?g|webp|pdf|xlsx?|docx|mp4|mov|webm|m4a|mp3)$/i.test(
+          !/[.](png|jpe?g|webp|heic|heif|pdf|xlsx?|docx|mp4|mov|webm|m4a|mp3)$/i.test(
             f.name,
           ),
       )
@@ -3483,6 +3750,58 @@ function Thread({
           )}
         </button>
       </header>
+      <div
+        className={
+          "flex shrink-0 gap-1 overflow-x-auto whitespace-nowrap border-b border-neutral-100 bg-white px-2 py-1 text-xs text-neutral-700 " +
+          (compact ? "" : "sm:hidden")
+        }
+      >
+        {data.admin && r.kind !== "dm" && (
+          <button
+            className="flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-stone-100 px-3"
+            onClick={() => show("themes")}
+          >
+            <span
+              className="size-3 rounded-full"
+              style={{ backgroundColor: palette[1] }}
+            />
+            Chủ đề
+          </button>
+        )}
+        <button
+          className="flex min-h-9 shrink-0 items-center gap-1 rounded-full px-2"
+          onClick={() => setMode("pin")}
+        >
+          <Pin size={14} />
+          Đã ghim
+        </button>
+        <button
+          className="flex min-h-9 shrink-0 items-center gap-1 rounded-full px-2"
+          onClick={() => setMode("task")}
+        >
+          <ClipboardList size={14} />
+          Công việc
+        </button>
+        <button
+          className="flex min-h-9 shrink-0 items-center gap-1 rounded-full px-2"
+          onClick={() => setMode("media")}
+        >
+          <ImageIcon size={14} />
+          Ảnh
+        </button>
+        <button
+          className="min-h-9 shrink-0 px-2"
+          onClick={() => setMode("documents")}
+        >
+          Tệp
+        </button>
+        <button
+          className="min-h-9 shrink-0 px-2"
+          onClick={() => setMode("links")}
+        >
+          Liên kết
+        </button>
+      </div>
       {r.kind === "finance" && (
         <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-neutral-100 bg-white px-3 py-2 text-xs">
           {r.send && (
@@ -3578,7 +3897,24 @@ function Thread({
       )}
       <div
         ref={list}
-        style={{ background: r.theme ? wallpaper(r.theme) : undefined }}
+        data-chat-wall={r.theme || "default"}
+        style={
+          r.theme
+            ? {
+                backgroundColor: palette[2],
+                backgroundImage: atelier
+                  ? 'url("/chat-atelier/' +
+                    r.theme +
+                    '.webp?v=48"), url("/chat-atelier/mini/' +
+                    r.theme +
+                    '.webp?v=48")'
+                  : undefined,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+                backgroundRepeat: "no-repeat",
+              }
+            : undefined
+        }
         className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] sm:px-6"
         onScroll={(e) => {
           const x = e.currentTarget;
@@ -3697,7 +4033,7 @@ function Thread({
                 )}
                 {!own && (
                   <div className="w-7 shrink-0">
-                    {!grouped && <Face name={m.name} small />}
+                    {!grouped && <Face person={m.author} name={m.name} small />}
                   </div>
                 )}
                 <div
@@ -4163,7 +4499,7 @@ function Thread({
               multiple
               hidden
               ref={picker}
-              accept=".png,.jpg,.jpeg,.webp,.pdf,.xls,.xlsx,.docx,.mp4,.mov,.webm,.mp3,.m4a"
+              accept=".png,.jpg,.jpeg,.webp,.heic,.heif,.pdf,.xls,.xlsx,.docx,.mp4,.mov,.webm,.mp3,.m4a"
               onChange={(e) => {
                 add(Array.from(e.target.files || []));
                 e.target.value = "";
@@ -4174,7 +4510,7 @@ function Thread({
               multiple
               hidden
               ref={images}
-              accept="image/png,image/jpeg,image/webp,video/mp4"
+              accept="image/png,image/jpeg,image/webp,image/heic,image/heif,video/mp4"
               onChange={(e) => {
                 add(Array.from(e.target.files || []));
                 e.target.value = "";
@@ -4188,9 +4524,7 @@ function Thread({
               <Plus size={20} className="rounded-full bg-blue-600 text-white" />
             </button>
             <button
-              className={
-                "hidden items-center rounded-lg p-2 hover:bg-neutral-100 sm:inline-flex"
-              }
+              className="inline-flex shrink-0 items-center rounded-lg p-1.5 hover:bg-neutral-100 sm:p-2"
               title="Ảnh hoặc video"
               onClick={() => images.current?.click()}
             >
@@ -4317,8 +4651,9 @@ function Thread({
           </div>,
           document.body,
         )}
-      {(menu === "info" || menu === "rename") && (
+      {(menu === "info" || menu === "rename" || menu === "themes") && (
         <ConversationInfo
+          themes={menu === "themes"}
           r={r}
           data={data}
           rename={menu === "rename"}
@@ -4351,7 +4686,7 @@ function Thread({
           bulk={() => startSelection()}
         />
       )}
-      {menu && menu !== "info" && menu !== "rename" && (
+      {menu && menu !== "info" && menu !== "rename" && menu !== "themes" && (
         <div
           className="absolute inset-0 z-20 flex items-end justify-center bg-black/15 p-3 sm:items-center"
           onClick={() => show("")}
