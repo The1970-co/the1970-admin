@@ -11,6 +11,7 @@
 		10072BD22FE27F4600B3563B /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10072BD12FE27F4600B3563B /* MainViewController.swift */; };
 		1030F1D330A413AA00E4CE1E /* alert.caf in Resources */ = {isa = PBXBuildFile; fileRef = 1030F1D130A413AA00E4CE1E /* alert.caf */; };
 		1030F1D430A413AA00E4CE1E /* report.caf in Resources */ = {isa = PBXBuildFile; fileRef = 1030F1D230A413AA00E4CE1E /* report.caf */; };
+		1060C43F30E10BC400C10F8D /* OperationsChatPhotos.m in Sources */ = {isa = PBXBuildFile; fileRef = 1060C43E30E10BC400C10F8D /* OperationsChatPhotos.m */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -29,6 +30,7 @@
 		10072BD12FE27F4600B3563B /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		1030F1D130A413AA00E4CE1E /* alert.caf */ = {isa = PBXFileReference; lastKnownFileType = file; path = alert.caf; sourceTree = "<group>"; };
 		1030F1D230A413AA00E4CE1E /* report.caf */ = {isa = PBXFileReference; lastKnownFileType = file; path = report.caf; sourceTree = "<group>"; };
+		1060C43E30E10BC400C10F8D /* OperationsChatPhotos.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = OperationsChatPhotos.m; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -73,6 +75,7 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
+				1060C43E30E10BC400C10F8D /* OperationsChatPhotos.m */,
 				1030F1D130A413AA00E4CE1E /* alert.caf */,
 				1030F1D230A413AA00E4CE1E /* report.caf */,
 				10072BCB2FE1877700B3563B /* App.entitlements */,
@@ -178,6 +181,7 @@
 			files = (
 				10072BD22FE27F4600B3563B /* MainViewController.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
+				1060C43F30E10BC400C10F8D /* OperationsChatPhotos.m in Sources */,
 				10072BCE2FE2799400B3563B /* BarcodeScannerNativePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -333,7 +337,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 18;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "The 1970";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -364,7 +368,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 18;
 				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "The 1970";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;

@@ -1,7 +1,24 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Plus, Minus, Download } from "lucide-react";
+import {
+  X,
+  Plus,
+  Minus,
+  Download,
+  Pencil,
+  Ellipsis,
+  Reply,
+  SmilePlus,
+  Share,
+  Forward,
+  Copy,
+  Check,
+  Undo2,
+  Paperclip,
+  LoaderCircle,
+  Maximize,
+} from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
 export const isPhoto = (name?: string) =>
@@ -159,11 +176,22 @@ async function storeInPhotos(bridge: IOSPhotos, file: File) {
   return bridge.postMessage({ op: "commit", token });
 }
 
+export interface PhotoTools {
+  reply?: () => void;
+  attach?: (f: File) => void;
+  emojis: string[];
+  selected?: string;
+  react: (v: string) => void;
+  rooms: { id: string; title: string }[];
+  forward: (id: string, file: File) => Promise<void>;
+}
 export function PhotoViewer({
+  tools = { emojis: [], rooms: [], react: () => {}, forward: async () => {} },
   src,
   endpoint,
   close,
 }: {
+  tools?: PhotoTools;
   src: string;
   endpoint: string;
   close: () => void;
@@ -179,7 +207,7 @@ export function PhotoViewer({
     [file, setFile] = useState<File>(),
     [note, tell] = useState(""),
     [retry, refresh] = useState(0),
-    [bad, error] = useState(false),
+    [loaded, markLoaded] = useState(""),
     [saving, setSaving] = useState(false),
     [saved, setSaved] = useState(false);
   const lock = useRef(false);
@@ -254,7 +282,7 @@ export function PhotoViewer({
   }
   function zoom(target: number, a?: Point, b = a) {
     const { z, x, y } = offset.current,
-      n = Math.min(6, Math.max(1, target)),
+      n = Math.min(10, Math.max(1, target)),
       rect = stage.current!.getBoundingClientRect();
     const ax = a ? a.x - rect.left - rect.width / 2 : 0,
       ay = a ? a.y - rect.top - rect.height / 2 : 0;
@@ -329,150 +357,625 @@ export function PhotoViewer({
       setSaving(false);
     }
   }
-  const ctl =
-    "grid size-11 shrink-0 place-items-center rounded-full bg-white/10 text-white";
+  const [panel, panelTo] = useState<"" | "more" | "emoji" | "rooms" | "draw">(
+      "",
+    ),
+    [bars, setBars] = useState(true),
+    [query, setQuery] = useState(""),
+    [busy, setBusy] = useState(false);
+  const single = useRef<number>(0),
+    down = useRef(0),
+    canvas = useRef<HTMLCanvasElement>(null),
+    [ink, setInk] = useState("#ff4545");
+  const strokes = useRef<{ color: string; points: Point[] }[]>([]),
+    pen = useRef<number | null>(null);
+  const drawing = panel === "draw";
+  useEffect(() => () => window.clearTimeout(single.current), []);
+  useEffect(() => {
+    if (!note || !file) return;
+    const timer = setTimeout(() => tell(""), 3800);
+    return () => clearTimeout(timer);
+  }, [note, file]);
+  function panelShow(p: typeof panel) {
+    window.clearTimeout(single.current);
+    panelTo(panel === p ? "" : p);
+    setQuery("");
+    setBars(true);
+  }
+  function paint() {
+    const c = canvas.current,
+      im = image.current;
+    if (!c || !im) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(im, 0, 0, c.width, c.height);
+    ctx.lineWidth = Math.max(2, Math.min(c.width, c.height) * 0.009);
+    ctx.lineCap = ctx.lineJoin = "round";
+    for (const { color, points } of strokes.current) {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (const p of points) ctx.lineTo(p.x + 0.01, p.y + 0.01);
+      ctx.stroke();
+    }
+  }
+  function point(e: React.PointerEvent<HTMLCanvasElement>) {
+    const c = e.currentTarget,
+      b = c.getBoundingClientRect();
+    return {
+      x: ((e.clientX - b.left) * c.width) / b.width,
+      y: ((e.clientY - b.top) * c.height) / b.height,
+    };
+  }
+  useEffect(() => {
+    if (!drawing) return;
+    const c = canvas.current,
+      im = image.current;
+    if (!c || !im) return;
+    const f = Math.min(1, 2560 / Math.max(im.naturalWidth, im.naturalHeight));
+    c.width = Math.round(im.naturalWidth * f);
+    c.height = Math.round(im.naturalHeight * f);
+    strokes.current = [];
+    pen.current = null;
+    paint();
+  }, [drawing]);
+  async function action(fn: () => Promise<void>, ok: string) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    tell("");
+    try {
+      await fn();
+      tell(ok);
+    } catch (e) {
+      if ((e as Error).name !== "AbortError")
+        tell((e as Error).message || "Không thực hiện được. Thử lại nhé.");
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  function png(edit = false) {
+    return new Promise<Blob>((resolve, reject) => {
+      const c = edit ? canvas.current : document.createElement("canvas"),
+        im = image.current;
+      if (!c || !im?.naturalWidth) return reject(Error("Ảnh chưa sẵn sàng"));
+      if (!edit) {
+        if (im.naturalWidth * im.naturalHeight > 16000000)
+          return reject(Error("Ảnh quá lớn để sao chép. Hãy lưu ảnh."));
+        c.width = im.naturalWidth;
+        c.height = im.naturalHeight;
+        c.getContext("2d")!.drawImage(im, 0, 0);
+      }
+      c.toBlob(
+        (b) => (b ? resolve(b) : reject(Error("Không tạo được ảnh"))),
+        "image/png",
+      );
+    });
+  }
+  const btn =
+    "inline-flex shrink-0 items-center justify-center rounded-full disabled:opacity-60";
+  const dark = {
+    background: "#202324f5",
+    color: "#48c4ca",
+    height: 44,
+    minWidth: 44,
+    borderRadius: 32,
+  };
+  const row =
+    "flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-[17px] font-medium hover:bg-black/5 disabled:opacity-50";
+  const pad = {
+    paddingTop: "calc(env(safe-area-inset-top,0px) + 12px)",
+    paddingBottom: "calc(env(safe-area-inset-bottom,0px) + 16px)",
+  };
+  const ready = !!file && !saving && !busy;
+  const buttons = bars || panel || busy || saving;
+  const canShare =
+    !!file && !!navigator.share && !!navigator.canShare?.({ files: [file] });
+  const saveLabel = saved
+    ? "Đã lưu"
+    : saving
+      ? "Đang lưu…"
+      : file
+        ? iosPhotos() || inIOSApp() || !mobile
+          ? "Lưu ảnh"
+          : "Chia sẻ"
+        : note
+          ? "Tải lại"
+          : "Đang tải…";
   return createPortal(
     <dialog
-      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-black p-0 text-white backdrop:bg-black"
-      aria-label="Xem ảnh"
       ref={dialog}
+      aria-label="Xem ảnh"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-black p-0 text-white backdrop:bg-black"
       onCancel={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        close();
+        if (panel) panelTo("");
+        else close();
       }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+      }}
     >
-      <div className="flex h-full flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-        <header className="flex shrink-0 items-center gap-2 px-3 py-2">
-          <button className={ctl} aria-label="Đóng ảnh" onClick={close}>
-            <X />
-          </button>
-          <span className="flex-1" />
-          <button
-            className="flex min-h-11 items-center gap-2 rounded-full bg-white/15 px-4 text-sm disabled:opacity-60"
-            disabled={saving || saved || (!file && !note)}
-            onClick={() => {
-              if (!file) {
-                tell("");
-                refresh((n) => n + 1);
-              } else void save();
-            }}
-          >
-            <Download size={18} />
-            {saved
-              ? "Đã lưu"
-              : saving
-                ? "Đang lưu…"
-                : file
-                  ? iosPhotos() || inIOSApp() || !mobile
-                    ? "Lưu ảnh"
-                    : "Chia sẻ"
-                  : note
-                    ? "Tải lại"
-                    : "Đang tải…"}
-          </button>
-        </header>
-        <div
-          ref={stage}
-          className="relative min-h-0 flex-1 overflow-hidden"
-          style={{
-            touchAction: "none",
-            WebkitTouchCallout: "none",
-            userSelect: "none",
-          }}
-          onContextMenu={(e) => {
-            if (navigator.maxTouchPoints > 0) e.preventDefault();
-          }}
-          onWheel={(e) => {
-            zoom(offset.current.z * Math.exp(-e.deltaY * 0.002), {
-              x: e.clientX,
-              y: e.clientY,
-            });
-          }}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            const p = { x: e.clientX, y: e.clientY };
-            touches.current.set(e.pointerId, p);
-            start.current = touches.current.size === 1 ? p : null;
-            if (!start.current) tap.current = 0;
-          }}
-          onPointerMove={(e) => {
-            const pts = touches.current;
-            if (!pts.has(e.pointerId)) return;
-            const p = { x: e.clientX, y: e.clientY },
-              old = Array.from(pts.values());
-            pts.set(e.pointerId, p);
-            if (start.current && dist(start.current, p) > 7)
-              start.current = null;
-            const next = Array.from(pts.values()),
-              { z, x, y } = offset.current;
-            if (next.length === 2)
-              zoom(
-                (z * dist(next[0], next[1])) /
-                  Math.max(1, dist(old[0], old[1])),
-                middle(old[0], old[1]),
-                middle(next[0], next[1]),
-              );
-            else if (next.length === 1)
-              transform(z, x + p.x - old[0].x, y + p.y - old[0].y);
-          }}
-          onPointerUp={(e) => {
-            if (start.current && touches.current.size === 1) {
-              const now = Date.now();
-              if (now - tap.current < 320) {
-                zoom(offset.current.z > 1 ? 1 : 2.5, start.current);
-                tap.current = 0;
-              } else tap.current = now;
+      <img
+        alt=""
+        aria-hidden="true"
+        src={local || src}
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        style={{
+          filter: "blur(42px) brightness(.71)",
+          transform: "scale(1.25)",
+        }}
+      />
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "linear-gradient(#0005, transparent 16%,transparent 84%,#0005)",
+        }}
+      />
+      <div
+        ref={stage}
+        className="absolute inset-0 overflow-hidden"
+        style={{
+          touchAction: "none",
+          WebkitTouchCallout: "none",
+          userSelect: "none",
+          visibility: drawing ? "hidden" : "visible",
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+        onWheel={(e) => {
+          zoom(offset.current.z * Math.exp(-e.deltaY * 0.002), {
+            x: e.clientX,
+            y: e.clientY,
+          });
+        }}
+        onPointerDown={(e) => {
+          window.clearTimeout(single.current);
+          down.current = performance.now();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const p = { x: e.clientX, y: e.clientY };
+          touches.current.set(e.pointerId, p);
+          start.current = touches.current.size === 1 ? p : null;
+          if (!start.current) tap.current = 0;
+        }}
+        onPointerMove={(e) => {
+          const pts = touches.current;
+          if (!pts.has(e.pointerId)) return;
+          const p = { x: e.clientX, y: e.clientY },
+            old = Array.from(pts.values());
+          pts.set(e.pointerId, p);
+          if (start.current && dist(start.current, p) > 7) start.current = null;
+          const next = Array.from(pts.values()),
+            { z, x, y } = offset.current;
+          if (next.length === 2)
+            zoom(
+              (z * dist(next[0], next[1])) / Math.max(1, dist(old[0], old[1])),
+              middle(old[0], old[1]),
+              middle(next[0], next[1]),
+            );
+          else if (next.length === 1)
+            transform(z, x + p.x - old[0].x, y + p.y - old[0].y);
+        }}
+        onPointerUp={(e) => {
+          if (start.current && touches.current.size === 1) {
+            const now = Date.now();
+            if (now - tap.current < 320) {
+              zoom(offset.current.z > 1 ? 1 : 2.5, start.current);
+              tap.current = 0;
+            } else {
+              tap.current = now;
+              if (start.current && performance.now() - down.current < 300)
+                single.current = window.setTimeout(
+                  () => setBars((v) => !v),
+                  325,
+                );
             }
-            end(e.pointerId);
+          }
+          end(e.pointerId);
+        }}
+        onPointerCancel={(e) => end(e.pointerId)}
+        onLostPointerCapture={(e) => end(e.pointerId)}
+      >
+        <img
+          ref={image}
+          alt="Ảnh trong cuộc trò chuyện"
+          draggable={false}
+          className="pointer-events-none h-full w-full object-contain"
+          style={{ WebkitTouchCallout: "none" }}
+          onLoad={(e) => markLoaded(e.currentTarget.src)}
+          onError={() => tell("Không đọc được ảnh")}
+          src={local || src}
+        />
+      </div>
+      {drawing && (
+        <div
+          className="absolute inset-x-0 flex items-center justify-center"
+          style={{
+            top: "calc(70px + env(safe-area-inset-top))",
+            bottom: "calc(80px + env(safe-area-inset-bottom))",
           }}
-          onPointerCancel={(e) => end(e.pointerId)}
-          onLostPointerCapture={(e) => end(e.pointerId)}
         >
-          <img
-            ref={image}
-            alt="Ảnh trong cuộc trò chuyện"
-            draggable={false}
-            className="h-full w-full object-contain"
+          <canvas
+            ref={canvas}
+            aria-label="Vẽ lên bản sao"
+            className="max-h-full max-w-full touch-none"
             style={{
-              pointerEvents: "none",
               WebkitTouchCallout: "none",
+              touchAction: "none",
+              width: "auto",
+              height: "auto",
             }}
-            onError={() => error(true)}
-            src={bad && local ? local : src}
+            onPointerDown={(e) => {
+              if (pen.current !== null) return;
+              pen.current = e.pointerId;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              strokes.current.push({ color: ink, points: [point(e)] });
+              paint();
+            }}
+            onPointerMove={(e) => {
+              if (pen.current === e.pointerId) {
+                strokes.current.at(-1)?.points.push(point(e));
+                paint();
+              }
+            }}
+            onLostPointerCapture={(e) => {
+              if (pen.current === e.pointerId) pen.current = null;
+            }}
           />
         </div>
-        <div className="shrink-0 text-center text-sm">
-          <span role="status">
-            {note ||
-              (mobile && !iosPhotos()
-                ? inIOSApp()
-                  ? updateText
-                  : "Bản web · Chia sẻ → Lưu hình ảnh nếu có"
-                : "Chạm hai lần hoặc dùng hai ngón để phóng to")}
+      )}
+      {buttons && (
+        <div
+          style={pad}
+          className="pointer-events-none absolute inset-0 flex flex-col justify-between px-5"
+        >
+          <header className="pointer-events-auto relative flex items-center gap-4">
+            <button
+              className={btn}
+              style={dark}
+              aria-label={drawing ? "Hủy vẽ" : "Đóng ảnh"}
+              onClick={() => (drawing ? panelTo("") : close())}
+            >
+              <X size={23} strokeWidth={3} />
+            </button>
+            <span className="flex-1" />
+            {drawing ? (
+              <>
+                <button
+                  aria-label="Hoàn tác"
+                  style={dark}
+                  className={btn}
+                  onClick={() => {
+                    strokes.current.pop();
+                    paint();
+                  }}
+                >
+                  <Undo2 />
+                </button>
+                <button
+                  className={btn + " px-4 font-semibold"}
+                  style={dark}
+                  disabled={busy}
+                  onClick={() =>
+                    void action(async () => {
+                      const b = await png(true);
+                      if (b.size > 25 * 1024 * 1024) throw Error("Ảnh quá lớn");
+                      close();
+                      tools.attach?.(
+                        new File([b], "ghi-chu.png", { type: b.type }),
+                      );
+                    }, "")
+                  }
+                >
+                  Đính kèm
+                </button>
+              </>
+            ) : (
+              <>
+                {tools.attach && (
+                  <button
+                    style={dark}
+                    className={btn}
+                    aria-label="Vẽ lên ảnh"
+                    disabled={!ready || !local || loaded !== local}
+                    onClick={() => panelShow("draw")}
+                  >
+                    <Pencil size={20} fill="currentColor" />
+                  </button>
+                )}
+                <button
+                  className={btn}
+                  style={dark}
+                  aria-label={saveLabel}
+                  title={saveLabel}
+                  disabled={saving || busy || saved || (!file && !note)}
+                  onClick={() => {
+                    panelTo("");
+                    if (!file) {
+                      tell("");
+                      refresh((n) => n + 1);
+                    } else void save();
+                  }}
+                >
+                  {saved ? (
+                    <Check />
+                  ) : saving || (!file && !note) ? (
+                    <LoaderCircle className="animate-spin" />
+                  ) : saveLabel === "Chia sẻ" ? (
+                    <Share />
+                  ) : (
+                    <Download size={23} strokeWidth={2.5} />
+                  )}
+                </button>
+                <button
+                  className={btn}
+                  style={dark}
+                  aria-label="Tùy chọn ảnh"
+                  aria-expanded={panel === "more"}
+                  disabled={busy}
+                  onClick={() => panelShow("more")}
+                >
+                  <Ellipsis strokeWidth={3.5} />
+                </button>
+              </>
+            )}
+          </header>
+          <footer className="flex items-center justify-between gap-2">
+            {drawing ? (
+              <div
+                className="pointer-events-auto mx-auto flex gap-3 px-4 items-center"
+                style={dark}
+              >
+                {[
+                  "#ff4545",
+                  "#ffcf22",
+                  "#36dfab",
+                  "#4095ff",
+                  "#ffffff",
+                  "#101010",
+                ].map((c) => (
+                  <button
+                    key={c}
+                    aria-label={"Màu " + c}
+                    onClick={() => setInk(c)}
+                    style={{
+                      background: c,
+                      outline: ink === c ? "2px solid white" : "none",
+                      outlineOffset: 2,
+                    }}
+                    className="size-6 rounded-full"
+                  />
+                ))}
+              </div>
+            ) : (
+              <>
+                {tools.reply ? (
+                  <button
+                    className={
+                      btn +
+                      " pointer-events-auto gap-2 px-3 text-[15px] font-semibold"
+                    }
+                    style={dark}
+                    onClick={() => {
+                      close();
+                      tools.reply?.();
+                    }}
+                  >
+                    <Reply fill="currentColor" size={22} />
+                    Trả lời
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {!mobile && (
+                  <div
+                    className="pointer-events-auto flex items-center px-1"
+                    style={dark}
+                  >
+                    <button
+                      className={btn}
+                      aria-label="Thu nhỏ"
+                      onClick={() => zoom(offset.current.z / 1.5)}
+                    >
+                      <Minus />
+                    </button>
+                    <button className="w-16" onClick={() => zoom(1)}>
+                      {percent}%
+                    </button>
+                    <button
+                      aria-label="Phóng to"
+                      className={btn}
+                      onClick={() => zoom(offset.current.z * 1.5)}
+                    >
+                      <Plus />
+                    </button>
+                  </div>
+                )}
+                {tools.emojis.length > 0 ? (
+                  <button
+                    className={btn + " pointer-events-auto"}
+                    style={dark}
+                    aria-label="Thả cảm xúc"
+                    onClick={() => panelShow("emoji")}
+                  >
+                    {tools.selected || (
+                      <SmilePlus size={24} strokeWidth={2.6} />
+                    )}
+                  </button>
+                ) : (
+                  <span />
+                )}
+              </>
+            )}
+          </footer>
+        </div>
+      )}
+      {panel && !drawing && (
+        <div className="absolute inset-0" onClick={() => panelTo("")}>
+          {panel === "emoji" ? (
+            <div
+              className="absolute right-4 flex max-w-[92vw] flex-wrap justify-center gap-1 rounded-3xl bg-white p-2 shadow-xl"
+              style={{ bottom: "calc(72px + env(safe-area-inset-bottom))" }}
+            >
+              {tools.emojis.map((v) => (
+                <button
+                  key={v}
+                  className={
+                    "rounded-full p-1 text-2xl " +
+                    (tools.selected === v ? "bg-sky-100" : "")
+                  }
+                  onClick={() => {
+                    close();
+                    tools.react(v);
+                  }}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div
+              className="absolute right-3 divide-y divide-black/10 overflow-auto rounded-2xl bg-white text-black shadow-xl"
+              style={{
+                width: "min(264px,92vw)",
+                top: "calc(72px + env(safe-area-inset-top))",
+                maxHeight:
+                  "calc(100dvh - 100px - env(safe-area-inset-top) - env(safe-area-inset-bottom))",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {panel === "rooms" ? (
+                <>
+                  <input
+                    type="search"
+                    placeholder="Tìm nơi chuyển tiếp"
+                    value={query}
+                    className="sticky top-0 w-full bg-white p-3 text-base"
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  {tools.rooms
+                    .filter((r) =>
+                      r.title
+                        .toLowerCase()
+                        .includes(query.trim().toLowerCase()),
+                    )
+                    .map((r) => (
+                      <button
+                        className={row}
+                        key={r.id}
+                        disabled={!ready}
+                        onClick={() => {
+                          if (
+                            file &&
+                            window.confirm("Chuyển ảnh đến " + r.title + "?")
+                          ) {
+                            panelTo("");
+                            void action(
+                              () => tools.forward(r.id, file),
+                              "Đã chuyển ảnh đến " + r.title,
+                            );
+                          }
+                        }}
+                      >
+                        {r.title}
+                        <Forward size={18} />
+                      </button>
+                    ))}
+                </>
+              ) : (
+                <>
+                  {tools.attach && (
+                    <button
+                      className={row}
+                      disabled={!ready}
+                      onClick={() => {
+                        if (file) {
+                          close();
+                          tools.attach?.(file);
+                        }
+                      }}
+                    >
+                      Thêm vào tin nhắn
+                      <Paperclip size={20} />
+                    </button>
+                  )}
+                  {canShare && (
+                    <button
+                      className={row}
+                      disabled={!ready}
+                      onClick={() => {
+                        panelTo("");
+                        if (file)
+                          void action(
+                            () => navigator.share({ files: [file] }),
+                            "",
+                          );
+                      }}
+                    >
+                      Chia sẻ
+                      <Share size={20} />
+                    </button>
+                  )}
+                  {!!tools.rooms.length && (
+                    <button
+                      className={row}
+                      disabled={!ready}
+                      onClick={() => panelShow("rooms")}
+                    >
+                      Chuyển tiếp
+                      <Forward size={20} />
+                    </button>
+                  )}
+                  {typeof ClipboardItem !== "undefined" &&
+                    navigator.clipboard && (
+                      <button
+                        className={row}
+                        disabled={!ready || !local || loaded !== local}
+                        onClick={() => {
+                          panelTo("");
+                          void action(
+                            () =>
+                              navigator.clipboard.write([
+                                new ClipboardItem({ "image/png": png() }),
+                              ]),
+                            "Đã sao chép ảnh",
+                          );
+                        }}
+                      >
+                        Sao chép
+                        <Copy size={20} />
+                      </button>
+                    )}
+                  <button
+                    className={row}
+                    onClick={() => {
+                      panelTo("");
+                      zoom(percent === 100 ? 2.5 : 1);
+                    }}
+                  >
+                    {percent === 100 ? "Phóng to" : "Vừa màn hình"}
+                    <Maximize size={20} />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      <div
+        role="status"
+        className="pointer-events-none absolute inset-x-3 text-center"
+        style={{ bottom: "calc(78px + env(safe-area-inset-bottom))" }}
+      >
+        {(busy || note) && (
+          <span className="inline-block rounded-2xl bg-black/80 px-4 py-2 text-sm text-white">
+            {busy ? "Đang xử lý…" : note}
           </span>
-        </div>
-        <div className="flex shrink-0 items-center justify-center gap-3 py-3">
-          <button
-            className={ctl}
-            aria-label="Thu nhỏ"
-            onClick={() => zoom(offset.current.z / 1.5)}
-          >
-            <Minus />
-          </button>
-          <button className="w-16 py-2 text-sm" onClick={() => zoom(1)}>
-            {percent}%
-          </button>
-          <button
-            className={ctl}
-            aria-label="Phóng to"
-            onClick={() => zoom(offset.current.z * 1.5)}
-          >
-            <Plus />
-          </button>
-        </div>
+        )}
       </div>
     </dialog>,
     document.body,

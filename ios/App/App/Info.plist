@@ -22,12 +22,16 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationCategoryType</key>
+	<string></string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSFaceIDUsageDescription</key>
-	<string>The 1970 dùng Face ID để mở khoá ứng dụng trên thiết bị của bạn.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Ứng dụng cần camera để quét mã vạch kiểm kho.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>The 1970 dùng Face ID để mở khoá ứng dụng trên thiết bị của bạn.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Cho phép The 1970 lưu ảnh từ tin nhắn nội bộ vào thư viện ảnh trên điện thoại.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

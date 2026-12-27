@@ -96,6 +96,8 @@ type State = {
   assign: boolean;
 };
 type Message = {
+  album?: string;
+  position?: number;
   clientNonce?: string;
   photoUrl?: string;
   meta?: {
@@ -200,13 +202,26 @@ function removeLocal(nonce: string) {
 function patchLocal(nonce: string, change: Partial<Outgoing>) {
   publish(outgoing.map((x) => (x.nonce === nonce ? { ...x, ...change } : x)));
 }
-async function flush(key: string) {
-  if (sending.has(key)) return;
-  sending.add(key);
+function flush(key: string) {
+  const lanes = new Set(
+    outgoing.filter((x) => x.key === key && x.payload && !x.error).map(laneFor),
+  );
+  return Promise.all(Array.from(lanes, (lane) => sendLane(key, lane)));
+}
+function laneFor(x: Outgoing) {
+  if (!x.payload?.has("file")) return "text";
+  return x.nonce.startsWith("album-") && Number(x.nonce.slice(-1)) % 2
+    ? "photo2"
+    : "file";
+}
+async function sendLane(key: string, lane: string) {
+  const token = JSON.stringify([key, lane]);
+  if (sending.has(token)) return;
+  sending.add(token);
   try {
     for (;;) {
       const pending = outgoing.filter(
-        (x) => x.key === key && !x.error && x.payload,
+        (x) => x.key === key && !x.error && x.payload && laneFor(x) === lane,
       );
       const first = pending[0];
       if (!first?.payload) break;
@@ -270,7 +285,7 @@ async function flush(key: string) {
       }
     }
   } finally {
-    sending.delete(key);
+    sending.delete(token);
     refreshAll();
   }
 }
@@ -1043,7 +1058,6 @@ function Desktop() {
 }
 
 function Widget({
-  testPush,
   mobile = false,
   full = false,
 }: {
@@ -1298,14 +1312,14 @@ function Widget({
             aria-label="Trao đổi nội bộ"
             className="fixed inset-x-0 top-0 z-[10000] flex h-dvh flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-2xl"
           >
-            <div className="flex shrink-0 items-center justify-between bg-white px-3 py-1 text-sm">
+            <div className="flex h-7 shrink-0 items-center justify-between bg-white px-3 text-xs [&>button]:!p-1">
               <strong>
                 Trao đổi nội bộ{" "}
                 <small className="text-[10px] font-normal text-neutral-500">
-                  4.9.2
+                  5.0
                 </small>
               </strong>
-              {testPush}
+
               <button
                 className={btn}
                 onClick={() => show(false)}
@@ -1592,6 +1606,122 @@ async function portrait(file: File, side = 384) {
     URL.revokeObjectURL(url);
   }
 }
+function albumStyle(n: number, dense: boolean) {
+  return (
+    "max-w-full overflow-hidden rounded-2xl gap-0.5 " +
+    (dense ? "w-[min(56vw,218px)] " : "w-[min(70vw,312px)] ") +
+    (n > 4
+      ? "flex overflow-x-auto snap-x overscroll-x-contain [scrollbar-width:thin]"
+      : n === 3
+        ? "grid grid-cols-3"
+        : "grid grid-cols-2")
+  );
+}
+function tileStyle(n: number) {
+  return (
+    "relative min-w-0 aspect-square overflow-hidden " +
+    (n > 4 ? "shrink-0 basis-[43%] snap-start" : "")
+  );
+}
+function Gallery({ room, mode }: { room: string; mode: (v: string) => void }) {
+  const [photos, put] = useState<Message[]>([]),
+    [more, has] = useState(false),
+    [all, expand] = useState(false),
+    [busy, wait] = useState(true),
+    [err, fail] = useState(false);
+  const path = "/" + room;
+  const fetchPhotos = useCallback(
+    async (before?: number, signal?: AbortSignal) => {
+      wait(true);
+      fail(false);
+      try {
+        const page = await apiJson<{ items: Message[]; more: boolean }>(
+          root +
+            path +
+            "/posts?mode=gallery&photos=1" +
+            (before ? "&before=" + before : ""),
+          { signal, cache: "no-store" },
+        );
+        if (signal?.aborted) return;
+        const valid = page.items
+          .filter((x) => isPhoto(x.filename) && !x.meta?.removed)
+          .reverse();
+        put((old) => (before ? [...old, ...valid] : valid));
+        has(page.more && valid.length > 0);
+      } catch {
+        if (!signal?.aborted) fail(true);
+      } finally {
+        if (!signal?.aborted) wait(false);
+      }
+    },
+    [path],
+  );
+  useEffect(() => {
+    const c = new AbortController();
+    void fetchPhotos(undefined, c.signal);
+    return () => c.abort();
+  }, [fetchPhotos]);
+  return (
+    <section className="min-w-0">
+      <div className="flex items-center justify-between px-1 pb-2">
+        <b>Thư viện ảnh</b>
+        {(photos.length > 9 || more) && (
+          <button
+            className="font-semibold text-blue-600"
+            onClick={() => expand(!all)}
+          >
+            {all ? "Thu gọn" : "Xem tất cả ảnh"}
+          </button>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-xl bg-white">
+        <div className="grid grid-cols-3 gap-0.5">
+          {photos.slice(0, all ? undefined : 9).map((m) => (
+            <div key={m.id} className="aspect-square min-w-0 overflow-hidden">
+              <Media
+                tile
+                path={path}
+                id={m.id}
+                filename={m.filename!}
+                photoUrl={m.photoUrl}
+                nonce={m.clientNonce}
+                download={() => mode("media")}
+              />
+            </div>
+          ))}
+        </div>
+        {busy ? (
+          <p className="p-3 text-center text-neutral-500">Đang tải ảnh…</p>
+        ) : err || (all && more) ? (
+          <button
+            className="w-full p-3 text-blue-600"
+            onClick={() => void fetchPhotos(photos.at(-1)?.id)}
+          >
+            {err ? "Thử tải lại ảnh" : "Xem ảnh cũ hơn"}
+          </button>
+        ) : !photos.length ? (
+          <p className="p-3 text-center text-neutral-500">Chưa có ảnh</p>
+        ) : null}
+        <div className="flex border-t border-black/5 text-xs font-medium">
+          {[
+            ["media", "Đa phương tiện"],
+            ["documents", "Tệp"],
+            ["links", "Liên kết"],
+          ].map(([key, title]) => (
+            <button
+              key={key}
+              className="grow py-3 text-blue-700"
+              onClick={() => mode(key)}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function ConversationInfo({
   themes,
   r,
@@ -1648,6 +1778,7 @@ function ConversationInfo({
     };
   }, [system, r.id]);
   const members = system ? roster || [] : r.members;
+  const [everyone, expandPeople] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null),
     picker = useRef<HTMLInputElement>(null);
   const [view, go] = useState(
@@ -1815,6 +1946,53 @@ function ConversationInfo({
             )}
             {!view && (
               <>
+                {!!members.length && (
+                  <section className="px-1">
+                    <div className="flex items-center justify-between py-2 font-semibold">
+                      <span>{members.length} thành viên</span>
+                      <button
+                        className="text-blue-600"
+                        onClick={() => expandPeople(!everyone)}
+                      >
+                        {everyone ? "Thu gọn" : "Xem tất cả"}
+                      </button>
+                    </div>
+                    <div
+                      className={
+                        everyone
+                          ? "grid grid-cols-4 gap-2"
+                          : "flex overflow-x-auto gap-2 pb-1"
+                      }
+                    >
+                      {(everyone ? members : members.slice(0, 12)).map((id) => (
+                        <div
+                          key={id}
+                          className="flex w-[66px] shrink-0 flex-col items-center gap-1 text-xs"
+                        >
+                          <Face person={id} name={name(id)} />
+                          <span
+                            className={
+                              everyone
+                                ? "text-center break-words w-full"
+                                : "w-full truncate text-center"
+                            }
+                          >
+                            {r.names?.[id] || name(id)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    {manage && group && (
+                      <button
+                        className="py-2 font-semibold text-blue-600"
+                        onClick={edit}
+                      >
+                        ＋ Thêm hoặc quản lý thành viên
+                      </button>
+                    )}
+                  </section>
+                )}
+                <Gallery key={r.id} room={r.id} mode={mode} />
                 {manage && (
                   <button
                     className={item + " bg-white font-semibold text-blue-700"}
@@ -1949,7 +2127,7 @@ function ConversationInfo({
                   </p>
                 )}
                 {!!members.length && (
-                  <details open className={section}>
+                  <details className={section}>
                     <summary>Thành viên · {members.length}</summary>
                     {manage && group && (
                       <button
@@ -1990,21 +2168,6 @@ function ConversationInfo({
                     </div>
                   </details>
                 )}
-                <details open className={section}>
-                  <summary>Ảnh, tệp và liên kết</summary>
-                  <button className={item} onClick={() => mode("media")}>
-                    <ImageIcon size={18} />
-                    File phương tiện
-                  </button>
-                  <button className={item} onClick={() => mode("documents")}>
-                    <FileText size={18} />
-                    Tài liệu
-                  </button>
-                  <button className={item} onClick={() => mode("links")}>
-                    <Link2 size={18} />
-                    Liên kết
-                  </button>
-                </details>
                 <details className={section}>
                   <summary>Quyền riêng tư</summary>
                   <p className="px-3 pb-2 text-xs text-neutral-500">
@@ -3045,6 +3208,12 @@ function Thread({
   const [receipts, setReceipts] = useState<{ staffId: string; last: number }[]>(
     [],
   );
+  const [dense, setDense] = useState(true);
+  useEffect(() => {
+    try {
+      setDense(localStorage.getItem("chat-density") !== "large");
+    } catch {}
+  }, []);
   const [items, put] = useState<Message[]>([]),
     [more, setMore] = useState(false),
     [mode, filter] = useState(""),
@@ -3491,10 +3660,14 @@ function Thread({
       fail("Chọn người nhận, nhập việc và thời hạn.");
       return;
     }
+    const groupId =
+      files.length > 1 && files.every((f) => isPhoto(f.name)) && !ref && !task
+        ? "album-" + crypto.randomUUID().replaceAll("-", "") + "-"
+        : "";
     const batch: Outgoing[] = (files.length ? files : [undefined]).map(
       (file, i) => {
         const payload = new FormData(),
-          nonce = crypto.randomUUID();
+          nonce = groupId ? groupId + i : crypto.randomUUID();
         payload.set("nonce", nonce);
         payload.set("expectedAuthor", data.me);
         if (!i) {
@@ -3629,6 +3802,33 @@ function Thread({
     focus(m);
     show("actions");
   };
+  const albumMap = new Map<string, Message[]>();
+  const albumKey = (m: Message) =>
+    m.album &&
+    isPhoto(m.filename) &&
+    !m.meta?.removed &&
+    !m.card &&
+    !m.assignee &&
+    !m.pinned
+      ? m.author + ":" + m.album
+      : "";
+  if (!selecting && current)
+    for (const m of items) {
+      const k = albumKey(m);
+      if (k) {
+        const group = albumMap.get(k) || [];
+        group.push(m);
+        albumMap.set(k, group);
+      }
+    }
+  const pendingAlbums = new Map<string, Outgoing[]>();
+  for (const x of local)
+    if (!x.error && x.nonce.startsWith("album-") && x.previewFile) {
+      const k = x.nonce.slice(6, 38);
+      const arr = pendingAlbums.get(k) || [];
+      arr.push(x);
+      pendingAlbums.set(k, arr);
+    }
   const memberLabel =
     r.kind === "notice"
       ? "Chỉ Admin đăng thông báo"
@@ -3643,7 +3843,7 @@ function Thread({
               : types[r.kind];
   return (
     <>
-      <header className="flex min-h-16 items-center gap-2 border-b border-neutral-100 px-3 py-2 sm:px-5">
+      <header className="flex min-h-12 items-center gap-1 border-b border-neutral-100 px-2 py-1 sm:px-5">
         {shiftForm &&
           r.kind === "finance" &&
           r.send &&
@@ -3674,7 +3874,9 @@ function Thread({
         >
           <ArrowLeft size={19} />
         </button>
-        <RoomFace room={r} />
+        <button aria-label="Xem nhóm" onClick={() => show("info")}>
+          <RoomFace room={r} />
+        </button>
         <button
           onClick={() => show("info")}
           className="min-w-0 flex-1 text-left"
@@ -3701,12 +3903,32 @@ function Thread({
             type="button"
             title="Đổi tên nhóm"
             aria-label="Đổi tên nhóm"
-            className="shrink-0 rounded-full bg-blue-50 p-2 text-blue-700 hover:bg-blue-100"
+            className="hidden sm:block shrink-0 rounded-full bg-blue-50 p-2 text-blue-700 hover:bg-blue-100"
             onClick={() => show("rename")}
           >
             <Pencil size={16} />
           </button>
         )}
+        <button
+          className="rounded-full bg-neutral-100 px-2 py-1.5 text-xs font-semibold"
+          title={dense ? "Mở rộng" : "Thu gọn"}
+          aria-label={dense ? "Mở rộng" : "Thu gọn"}
+          onClick={() => {
+            const el = list.current,
+              bottom =
+                !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 45;
+            setDense(!dense);
+            try {
+              localStorage.setItem("chat-density", dense ? "large" : "compact");
+            } catch {}
+            if (bottom)
+              requestAnimationFrame(() => {
+                if (el) el.scrollTop = el.scrollHeight;
+              });
+          }}
+        >
+          {dense ? "A＋" : "A−"}
+        </button>
         <button
           className={btn}
           title="Tìm tin nhắn"
@@ -3754,7 +3976,8 @@ function Thread({
       </header>
       <div
         className={
-          "flex shrink-0 gap-1 overflow-x-auto whitespace-nowrap border-b border-neutral-100 bg-white px-2 py-1 text-xs text-neutral-700 " +
+          (dense ? "hidden " : "flex ") +
+          "shrink-0 gap-1 overflow-x-auto whitespace-nowrap border-b border-neutral-100 bg-white px-2 py-1 text-xs text-neutral-700 " +
           (compact ? "" : "sm:hidden")
         }
       >
@@ -3917,7 +4140,10 @@ function Thread({
               }
             : undefined
         }
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] sm:px-6"
+        className={
+          "min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] sm:px-6 " +
+          (dense ? "px-2 py-1" : "px-3 py-4")
+        }
         onScroll={(e) => {
           const x = e.currentTarget;
           setFar(x.scrollHeight - x.scrollTop - x.clientHeight > 200);
@@ -3961,7 +4187,16 @@ function Thread({
             </div>
           </div>
         )}
-        {items.map((m, i) => {
+        {items.map((row, i) => {
+          const photos = albumMap.get(albumKey(row)) || [row];
+          if (photos[0] !== row) return null;
+          const album = [...photos].sort(
+            (a, b) => (a.position ?? 0) - (b.position ?? 0),
+          );
+          const m = album[0],
+            multi = album.length > 1;
+          const last = photos[photos.length - 1];
+          const endIndex = multi ? items.indexOf(last) : i;
           const plainPhoto =
             isPhoto(m.filename) &&
             m.body === m.filename &&
@@ -3983,6 +4218,7 @@ function Thread({
               onClick={() => showActions(m)}
               className={
                 btn +
+                (dense ? " !p-1 " : "") +
                 (atelier ? " bg-white/90 !text-black " : "") +
                 " text-neutral-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
               }
@@ -3995,7 +4231,8 @@ function Thread({
               {first && (
                 <div
                   className={
-                    "my-4 text-center text-[11px] font-medium text-neutral-500 mx-auto" +
+                    (dense ? "my-1 " : "my-4 ") +
+                    "text-center text-[11px] font-medium text-neutral-500 mx-auto" +
                     tag
                   }
                 >
@@ -4009,8 +4246,16 @@ function Thread({
                   (selecting
                     ? "group relative flex gap-2 rounded-xl py-1 pl-8 " +
                       (marked?.includes(m.id) ? "bg-blue-50 " : "")
-                    : "group flex gap-2 ") +
-                  (grouped ? "mt-1 " : "mt-4 ") +
+                    : dense
+                      ? "group flex gap-1 "
+                      : "group flex gap-2 ") +
+                  (dense
+                    ? grouped
+                      ? "mt-0.5 "
+                      : "mt-1 "
+                    : grouped
+                      ? "mt-1 "
+                      : "mt-4 ") +
                   (own ? "flex-row-reverse" : "")
                 }
               >
@@ -4051,27 +4296,36 @@ function Thread({
                     (own ? "items-end" : "items-start")
                   }
                 >
-                  {!grouped && (
-                    <div
-                      className={
-                        "mb-1 flex items-center gap-2 px-1 text-[11px] text-neutral-500" +
-                        tag
-                      }
-                    >
-                      {!own && (
-                        <b
-                          className={
-                            atelier ? "text-white" : "text-neutral-700"
-                          }
-                        >
-                          {r.names?.[m.author]
-                            ? r.names[m.author] + " · " + m.name
-                            : m.name}
-                        </b>
-                      )}
-                      {clock(m.created)}
-                    </div>
-                  )}
+                  {!grouped &&
+                    (!dense ||
+                      !own ||
+                      first ||
+                      !prev ||
+                      Date.parse(m.created) - Date.parse(prev.created) >
+                        600000) && (
+                      <div
+                        className={
+                          (dense
+                            ? "mb-0.5 text-[10px] leading-3 "
+                            : "mb-1 text-[11px] ") +
+                          "flex items-center gap-2 px-1 text-neutral-500" +
+                          tag
+                        }
+                      >
+                        {!own && (
+                          <b
+                            className={
+                              atelier ? "text-white" : "text-neutral-700"
+                            }
+                          >
+                            {r.names?.[m.author]
+                              ? r.names[m.author] + " · " + m.name
+                              : m.name}
+                          </b>
+                        )}
+                        {clock(m.created)}
+                      </div>
+                    )}
                   <div
                     onDoubleClick={() => {
                       if (r.send && !m.meta?.removed && !m.filename)
@@ -4091,7 +4345,10 @@ function Thread({
                       plainPhoto
                         ? "max-w-full overflow-hidden rounded-2xl"
                         : bubbleEdge +
-                          "max-w-full whitespace-pre-wrap rounded-[19px] px-3.5 py-2 text-[14px] leading-[1.45] [overflow-wrap:anywhere] " +
+                          "max-w-full whitespace-pre-wrap rounded-[19px] [overflow-wrap:anywhere] " +
+                          (dense
+                            ? "px-2.5 py-1 text-[13px] leading-[1.28] "
+                            : "px-3.5 py-2 text-[15px] leading-[1.45] ") +
                           (m.meta?.removed
                             ? "border border-neutral-200 italic text-neutral-600"
                             : own
@@ -4160,15 +4417,87 @@ function Thread({
                     )}
 
                     {m.filename && (
-                      <Media
-                        key={m.id}
-                        nonce={m.clientNonce}
-                        photoUrl={m.photoUrl}
-                        id={m.id}
-                        path={path}
-                        filename={m.filename}
-                        download={() => download(m.id)}
-                      />
+                      <div
+                        className={multi ? albumStyle(album.length, dense) : ""}
+                        data-album={multi ? album.length : undefined}
+                      >
+                        {album.map((m) => (
+                          <div
+                            key={m.id}
+                            className={
+                              multi
+                                ? tileStyle(album.length)
+                                : "relative max-w-full"
+                            }
+                          >
+                            <Media
+                              tools={{
+                                reply: r.send ? () => answer(m) : undefined,
+                                attach: r.send ? (f) => add([f]) : undefined,
+                                emojis: r.send ? reactions : [],
+                                selected: m.meta?.reactions?.[data.me],
+                                react: (v) => void handleReaction(m, v),
+                                rooms:
+                                  r.send &&
+                                  !m.card &&
+                                  !m.assignee &&
+                                  ![
+                                    "finance",
+                                    "stock",
+                                    "orders",
+                                    "notice",
+                                  ].includes(r.kind)
+                                    ? data.rooms.filter(
+                                        (x) =>
+                                          x.id !== r.id &&
+                                          x.send &&
+                                          x.kind !== "notice",
+                                      )
+                                    : [],
+                                forward: async (id, file) => {
+                                  const payload = new FormData();
+                                  payload.set("nonce", crypto.randomUUID());
+                                  payload.set("expectedAuthor", data.me);
+                                  payload.set("file", file);
+                                  await prepareImage(payload);
+                                  await post("/" + id + "/posts", payload);
+                                  refreshAll();
+                                },
+                              }}
+                              key={m.id}
+                              nonce={m.clientNonce}
+                              photoUrl={m.photoUrl}
+                              id={m.id}
+                              path={path}
+                              filename={m.filename!}
+                              download={() => download(m.id)}
+                              tile={multi}
+                              dense={dense}
+                            />
+                            {isPhoto(m.filename) && !selecting && (
+                              <button
+                                aria-label="Thao tác ảnh"
+                                onClick={() => showActions(m)}
+                                className="absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-black/40 text-white sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
+                              >
+                                <Ellipsis size={15} />
+                              </button>
+                            )}
+                            {multi &&
+                              m !== album[0] &&
+                              Object.keys(m.meta?.reactions || {}).length >
+                                0 && (
+                                <button
+                                  onClick={() => showActions(m)}
+                                  className="absolute bottom-1 right-1 rounded-full bg-white px-1 text-xs text-black"
+                                >
+                                  {Object.values(m.meta?.reactions || {})[0]}{" "}
+                                  {Object.keys(m.meta?.reactions || {}).length}
+                                </button>
+                              )}
+                          </div>
+                        ))}
+                      </div>
                     )}
                     {m.assignee && (
                       <div className="mt-2 border-t border-neutral-300 pt-2 text-xs">
@@ -4230,13 +4559,16 @@ function Thread({
                     </button>
                   )}
                   <div
-                    className={"flex gap-2 text-[10px] text-neutral-500" + tag}
+                    className={
+                      "flex gap-2 text-[10px] text-neutral-500 empty:hidden" +
+                      tag
+                    }
                   >
                     {m.meta?.edited && <span>Đã sửa</span>}
                     {own &&
                       !m.meta?.removed &&
-                      (i === items.length - 1 ||
-                        (!items[i + 1]?.seen && m.seen > 0)) && (
+                      (last === items.at(-1) ||
+                        (!items[endIndex + 1]?.seen && last.seen > 0)) && (
                         <button
                           onClick={() => {
                             focus(m);
@@ -4269,14 +4601,21 @@ function Thread({
                       (own ? "flex-row-reverse" : "")
                     }
                   >
-                    {menuButton}
+                    <div className={isPhoto(m.filename) ? "hidden" : "flex"}>
+                      {menuButton}
+                    </div>
                     {r.send && !m.meta?.removed && (
                       <button
                         title="Trả lời"
+                        aria-label={
+                          isPhoto(m.filename) ? "Trả lời nhanh" : "Trả lời"
+                        }
                         onClick={() => answer(m)}
                         className={
-                          "hidden text-neutral-500 opacity-0 group-hover:opacity-100 sm:block" +
-                          tag
+                          isPhoto(m.filename)
+                            ? "grid size-8 place-items-center rounded-full bg-white/90 text-black shadow-sm"
+                            : "hidden text-neutral-500 opacity-0 group-hover:opacity-100 sm:block" +
+                              tag
                         }
                       >
                         <Reply size={15} />
@@ -4288,75 +4627,123 @@ function Thread({
             </div>
           );
         })}
-        {local.map((x) => (
-          <div key={x.nonce} className="mt-2 flex flex-col items-end">
+        {local.map((x) => {
+          const batch = x.error
+            ? undefined
+            : pendingAlbums.get(x.nonce.slice(6, 38));
+          if (batch && batch.length > 1) {
+            if (x !== batch[0]) return null;
+            return (
+              <div key={x.nonce} className="mt-1 flex flex-col items-end">
+                {x.quote && (
+                  <small className="rounded-lg bg-white px-2">{x.quote}</small>
+                )}
+                {x.text && (
+                  <div className="rounded-xl bg-blue-600 px-2 py-1 text-white">
+                    {x.text}
+                  </div>
+                )}
+                <div className={albumStyle(batch.length, dense)}>
+                  {batch.map((y) => (
+                    <div
+                      key={y.nonce}
+                      className={
+                        tileStyle(batch.length) +
+                        " [&>img]:!h-full [&>img]:!w-full [&>img]:!rounded-none [&>img]:!object-cover"
+                      }
+                    >
+                      <LocalPhoto blob={y.previewFile!} />
+                    </div>
+                  ))}
+                </div>
+                <small className={"text-[10px] " + tag}>
+                  {batch.every((y) => y.savedId)
+                    ? "Đã gửi"
+                    : "Đang gửi… " +
+                      batch.filter((y) => y.savedId).length +
+                      "/" +
+                      batch.length}
+                </small>
+              </div>
+            );
+          }
+          return (
             <div
-              style={{
-                backgroundColor:
-                  x.previewFile && !x.text && !x.quote
-                    ? "transparent"
-                    : palette[1],
-              }}
+              key={x.nonce}
               className={
-                x.previewFile && !x.text && !x.quote
-                  ? "max-w-[78%] overflow-hidden rounded-2xl sm:max-w-[68%]"
-                  : bubbleEdge +
-                    "max-w-[78%] whitespace-pre-wrap rounded-[19px] bg-[#1769de] px-3.5 py-2 text-[14px] leading-[1.45] text-white [overflow-wrap:anywhere] sm:max-w-[68%]"
+                dense
+                  ? "mt-1 flex flex-col items-end [&_img]:max-h-44 [&_img]:max-w-40"
+                  : "mt-2 flex flex-col items-end"
               }
             >
-              {x.quote && (
-                <blockquote className="mb-1 line-clamp-2 border-l-2 pl-2 text-xs opacity-80">
-                  {x.quote}
-                </blockquote>
-              )}
-              {x.text && <TextBody body={x.text} />}
-              {x.previewFile ? (
-                <LocalPhoto blob={x.previewFile} />
-              ) : (
-                x.filename && (
-                  <div>
-                    <Paperclip size={14} className="inline" /> {x.filename}
-                  </div>
-                )
-              )}
-            </div>
-            {x.error ? (
               <div
+                style={{
+                  backgroundColor:
+                    x.previewFile && !x.text && !x.quote
+                      ? "transparent"
+                      : palette[1],
+                }}
                 className={
-                  "flex max-w-full flex-wrap items-center gap-2 text-xs text-red-700" +
-                  (atelier ? " rounded-xl bg-white p-1" : "")
+                  x.previewFile && !x.text && !x.quote
+                    ? "max-w-[78%] overflow-hidden rounded-2xl sm:max-w-[68%]"
+                    : bubbleEdge +
+                      "max-w-[78%] whitespace-pre-wrap rounded-[19px] bg-[#1769de] px-3.5 py-2 text-[14px] leading-[1.45] text-white [overflow-wrap:anywhere] sm:max-w-[68%]"
                 }
               >
-                <span title={x.error}>
-                  Chưa gửi được · {x.error.slice(0, 100)}
-                </span>
-                {r.send && (
-                  <button
-                    className={btn}
-                    type="button"
-                    onClick={() => {
-                      patchLocal(x.nonce, { error: undefined });
-                      void flush(key);
-                    }}
-                  >
-                    Gửi lại
-                  </button>
+                {x.quote && (
+                  <blockquote className="mb-1 line-clamp-2 border-l-2 pl-2 text-xs opacity-80">
+                    {x.quote}
+                  </blockquote>
                 )}
-                <button
-                  type="button"
-                  className={btn}
-                  onClick={() => removeLocal(x.nonce)}
-                >
-                  Bỏ
-                </button>
+                {x.text && <TextBody body={x.text} />}
+                {x.previewFile ? (
+                  <LocalPhoto blob={x.previewFile} />
+                ) : (
+                  x.filename && (
+                    <div>
+                      <Paperclip size={14} className="inline" /> {x.filename}
+                    </div>
+                  )
+                )}
               </div>
-            ) : (
-              <span className={"text-[10px] text-neutral-500" + tag}>
-                {x.savedId ? "Đã gửi" : "Đang gửi…"}
-              </span>
-            )}
-          </div>
-        ))}
+              {x.error ? (
+                <div
+                  className={
+                    "flex max-w-full flex-wrap items-center gap-2 text-xs text-red-700" +
+                    (atelier ? " rounded-xl bg-white p-1" : "")
+                  }
+                >
+                  <span title={x.error}>
+                    Chưa gửi được · {x.error.slice(0, 100)}
+                  </span>
+                  {r.send && (
+                    <button
+                      className={btn}
+                      type="button"
+                      onClick={() => {
+                        patchLocal(x.nonce, { error: undefined });
+                        void flush(key);
+                      }}
+                    >
+                      Gửi lại
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={btn}
+                    onClick={() => removeLocal(x.nonce)}
+                  >
+                    Bỏ
+                  </button>
+                </div>
+              ) : (
+                <span className={"text-[10px] text-neutral-500" + tag}>
+                  {x.savedId ? "Đã gửi" : "Đang gửi…"}
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
       {far && (
         <button
@@ -4392,7 +4779,7 @@ function Thread({
         </div>
       ) : r.send ? (
         <fieldset
-          className="relative min-w-0 border-t border-neutral-100 bg-white p-2 sm:px-4 sm:py-3"
+          className="relative min-w-0 border-t border-neutral-100 bg-white px-1 py-1 sm:px-4 sm:py-3"
 
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
@@ -4716,9 +5103,10 @@ function Thread({
             setSearching(true);
           }}
           mode={(v) => {
+            show("");
             search("");
             setSearching(false);
-            setMode(v);
+            filter(v);
           }}
           starred={starred}
           favorite={favorite}
@@ -5102,6 +5490,9 @@ function TextBody({ body }: { body: string }) {
   );
 }
 function Media({
+  tile = false,
+  dense = false,
+  tools,
   nonce,
   photoUrl,
   id,
@@ -5112,6 +5503,9 @@ function Media({
   id: number;
   path: string;
   filename: string;
+  tile?: boolean;
+  dense?: boolean;
+  tools?: import("./ChatPhoto").PhotoTools;
   download: () => void;
   nonce?: string;
   photoUrl?: string;
@@ -5153,7 +5547,13 @@ function Media({
     return (
       <div
         ref={ref}
-        className="my-0.5 w-60 max-w-full overflow-hidden rounded-2xl"
+        className={
+          tile
+            ? "h-full w-full overflow-hidden bg-black/5"
+            : dense
+              ? "my-0.5 w-40 max-w-full overflow-hidden rounded-2xl"
+              : "my-0.5 w-60 max-w-full overflow-hidden rounded-2xl"
+        }
       >
         {link && !error ? (
           <button
@@ -5163,7 +5563,7 @@ function Media({
             onContextMenu={(e) => {
               if (navigator.maxTouchPoints > 0) e.preventDefault();
             }}
-            className="block w-full"
+            className="block h-full w-full"
             onClick={() => zoom(true)}
           >
             <img
@@ -5173,7 +5573,13 @@ function Media({
               alt="Ảnh"
               draggable={false}
               style={{ pointerEvents: "none", WebkitTouchCallout: "none" }}
-              className="max-h-72 w-full rounded-2xl object-contain"
+              className={
+                tile
+                  ? "h-full w-full object-cover"
+                  : dense
+                    ? "max-h-44 w-full rounded-2xl object-contain"
+                    : "max-h-72 w-full rounded-2xl object-contain"
+              }
               onLoad={(e) => {
                 const el = e.currentTarget.closest("[data-chat-wall]");
                 if (
@@ -5205,6 +5611,7 @@ function Media({
         )}
         {large && link && (
           <PhotoViewer
+            tools={tools}
             src={link}
             endpoint={root + path + "/file/" + id}
             close={() => zoom(false)}
