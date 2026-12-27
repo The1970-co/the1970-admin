@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiJson } from "@/lib/api";
 import {
   getCurrentUserFromStorage,
@@ -23,7 +23,8 @@ function toDateInput(d: Date) {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(d);
-  const value = (type: string) => parts.find((part) => part.type === type)?.value || "";
+  const value = (type: string) =>
+    parts.find((part) => part.type === type)?.value || "";
   return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
@@ -62,7 +63,9 @@ function statusClass(status: string) {
   if (["DELIVERED", "COMPLETED", "FULFILLED", "PAID"].includes(s)) {
     return "border-emerald-200 bg-emerald-50 text-emerald-700";
   }
-  if (["DELIVERING", "SHIPPING", "PACKING", "APPROVED", "CONFIRMED"].includes(s)) {
+  if (
+    ["DELIVERING", "SHIPPING", "PACKING", "APPROVED", "CONFIRMED"].includes(s)
+  ) {
     return "border-blue-200 bg-blue-50 text-blue-700";
   }
   if (["FAILED", "CANCELLED", "CANCELED"].includes(s)) {
@@ -164,7 +167,10 @@ function branchAliasTokens(branch: any, row?: any) {
     ["xa dan", "xd"],
     ["xa-dan", "xd"],
   ].forEach(([name, code]) => {
-    const joinedText = rawValues.map((value) => normalizeSourceText(value)).filter(Boolean).join(" ");
+    const joinedText = rawValues
+      .map((value) => normalizeSourceText(value))
+      .filter(Boolean)
+      .join(" ");
     if (joinedText.includes(name) || joinedText.includes(code)) {
       tokens.add(name.replace("-", " "));
       tokens.add(code);
@@ -208,7 +214,9 @@ function sourceMatchesOrderBranch(source: any, branch: any, row?: any) {
 
   const branchName = normalizeSourceText(branch?.name || row?.branchName || "");
   const branchCode = normalizeSourceText(branch?.code || row?.branchCode || "");
-  const branchShortName = normalizeSourceText(branch?.shortName || row?.branchShortName || "");
+  const branchShortName = normalizeSourceText(
+    branch?.shortName || row?.branchShortName || "",
+  );
   const explicitTokens = [branchCode, branchShortName]
     .map((value) => value.trim())
     .filter(Boolean);
@@ -221,7 +229,9 @@ function sourceMatchesOrderBranch(source: any, branch: any, row?: any) {
   if (explicitTokens.some((token) => sourceParts.has(token))) return true;
 
   const normalizedRowText = normalizeSourceText(
-    [row?.branchName, row?.branchCode, row?.branchShortName].filter(Boolean).join(" "),
+    [row?.branchName, row?.branchCode, row?.branchShortName]
+      .filter(Boolean)
+      .join(" "),
   );
 
   const branchAliases: Record<string, string[]> = {
@@ -232,42 +242,105 @@ function sourceMatchesOrderBranch(source: any, branch: any, row?: any) {
   };
 
   for (const [code, names] of Object.entries(branchAliases)) {
-    const rowLooksLikeBranch = names.some((name) => normalizedRowText.includes(name));
+    const rowLooksLikeBranch = names.some((name) =>
+      normalizedRowText.includes(name),
+    );
     if (!rowLooksLikeBranch) continue;
 
     // Tên đầy đủ được phép includes, code 2 ký tự phải là token rời.
-    if (names.some((name) => name.includes(" ") && sourceText.includes(name))) return true;
+    if (names.some((name) => name.includes(" ") && sourceText.includes(name)))
+      return true;
     if (sourceParts.has(code)) return true;
   }
 
   return false;
 }
 
-function paymentSourcesForOrderBranch(sources: any[], branches: any[], row?: any) {
+function paymentSourcesForOrderBranch(
+  sources: any[],
+  branches: any[],
+  row?: any,
+) {
   if (!row) return [];
 
   const branch =
     branches.find((item) => String(item?.id) === String(row?.branchId)) ||
-    branches.find((item) => normalizeSourceText(item?.name) === normalizeSourceText(row?.branchName)) ||
+    branches.find(
+      (item) =>
+        normalizeSourceText(item?.name) ===
+        normalizeSourceText(row?.branchName),
+    ) ||
     null;
 
   // Tuyệt đối không fallback sang tất cả nguồn tiền, kể cả admin/owner.
   // Popup thanh toán đối soát chỉ được dùng nguồn tiền thuộc chi nhánh tạo đơn.
-  return sources.filter((source) => sourceMatchesOrderBranch(source, branch, row));
+  return sources.filter((source) =>
+    sourceMatchesOrderBranch(source, branch, row),
+  );
 }
 
 function isProblemRow(row: any) {
   const deliveryStatus = String(row.localStatus || "").toUpperCase();
   const orderStatus = String(row.orderStatus || "").toUpperCase();
-  const reconciliationStatus = String(row.reconciliationStatus || "").toUpperCase();
+  const reconciliationStatus = String(
+    row.reconciliationStatus || "",
+  ).toUpperCase();
 
   return (
     deliveryStatus === "FAILED" ||
     orderStatus === "CANCELLED" ||
     reconciliationStatus === "CANCELLED" ||
-    Number(row.reconciliationCodAmount || 0) !== 0 &&
+    (Number(row.reconciliationCodAmount || 0) !== 0 &&
       Number(row.needCollectAmount || 0) !== 0 &&
-      Number(row.reconciliationCodAmount || 0) !== Number(row.needCollectAmount || 0)
+      Number(row.reconciliationCodAmount || 0) !==
+        Number(row.needCollectAmount || 0))
+  );
+}
+
+function DeliveryScroll({ children }: { children: React.ReactNode }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [limit, setLimit] = useState(0);
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const measure = () => {
+      setLimit(Math.max(0, el.scrollWidth - el.clientWidth));
+      setOffset(el.scrollLeft);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="mt-4 min-w-0">
+      {limit > 0 && (
+        <label className="flex items-center gap-3 px-2 py-1 text-xs text-neutral-600">
+          Kéo ngang
+          <input
+            type="range"
+            min={0}
+            max={limit}
+            value={offset}
+            className="h-6 min-w-0 flex-1 cursor-ew-resize accent-neutral-600"
+            onChange={(e) => {
+              if (viewport.current)
+                viewport.current.scrollLeft = e.currentTarget.valueAsNumber;
+              setOffset(e.currentTarget.valueAsNumber);
+            }}
+          />
+        </label>
+      )}
+      <div
+        ref={viewport}
+        onScroll={(e) => setOffset(e.currentTarget.scrollLeft)}
+        className="ld-scroll rounded-2xl border border-neutral-200"
+      >
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -318,12 +391,17 @@ export default function LocalDeliveryReconciliationPage() {
   const [paymentRows, setPaymentRows] = useState<
     Array<{ paymentSourceId: string; amount: string }>
   >([{ paymentSourceId: "", amount: "" }]);
-  const [shippingFeePayer, setShippingFeePayer] = useState<ShippingFeePayer>("SHOP");
+  const [shippingFeePayer, setShippingFeePayer] =
+    useState<ShippingFeePayer>("SHOP");
   const [shippingFeeAmount, setShippingFeeAmount] = useState("");
   const [voucherPage, setVoucherPage] = useState(1);
   const [voucherPageSize, setVoucherPageSize] = useState(50);
   const [voucherQuery, setVoucherQuery] = useState("");
-  const [voucherList, setVoucherList] = useState<any>({ items: [], total: 0, totalPages: 1 });
+  const [voucherList, setVoucherList] = useState<any>({
+    items: [],
+    total: 0,
+    totalPages: 1,
+  });
   const [voucherLoading, setVoucherLoading] = useState(false);
   const [voucherDetail, setVoucherDetail] = useState<any>(null);
   const [voucherDetailLoading, setVoucherDetailLoading] = useState(false);
@@ -335,26 +413,37 @@ export default function LocalDeliveryReconciliationPage() {
     setVoucherLoading(true);
     try {
       const qp = new URLSearchParams({
-        page: String(voucherPage), pageSize: String(voucherPageSize), q: voucherQuery,
-        branchId: !isGlobalFinanceUser && currentBranchId ? currentBranchId : branchId,
+        page: String(voucherPage),
+        pageSize: String(voucherPageSize),
+        q: voucherQuery,
+        branchId:
+          !isGlobalFinanceUser && currentBranchId ? currentBranchId : branchId,
       });
-      const res = await apiJson<any>(`/finance/local-delivery-reconciliation/reconciliations/list?${qp}`);
+      const res = await apiJson<any>(
+        `/finance/local-delivery-reconciliation/reconciliations/list?${qp}`,
+      );
       setVoucherList(res);
     } catch (e) {
       console.error("Không tải được danh sách phiếu đối soát", e);
-    } finally { setVoucherLoading(false); }
+    } finally {
+      setVoucherLoading(false);
+    }
   };
 
   const openVoucher = async (id: string) => {
     setVoucherDetail({ id });
     setVoucherDetailLoading(true);
     try {
-      const res = await apiJson<any>(`/finance/local-delivery-reconciliation/reconciliations/${encodeURIComponent(id)}/detail`);
+      const res = await apiJson<any>(
+        `/finance/local-delivery-reconciliation/reconciliations/${encodeURIComponent(id)}/detail`,
+      );
       setVoucherDetail(res);
     } catch (e) {
       alert(e instanceof Error ? e.message : "Không tải được phiếu đối soát.");
       setVoucherDetail(null);
-    } finally { setVoucherDetailLoading(false); }
+    } finally {
+      setVoucherDetailLoading(false);
+    }
   };
 
   const openQuickRow = async (row: any) => {
@@ -365,8 +454,16 @@ export default function LocalDeliveryReconciliationPage() {
     setQuickOrder({ ...row, payments: row.paymentSourcesBreakdown || [] });
     setQuickOrderLoading(true);
     try {
-      const detail = await apiJson<any>(`/orders/${encodeURIComponent(row.orderId)}`);
-      setQuickOrder({ ...row, ...detail, payments: Array.isArray(detail?.payments) ? detail.payments : (row.paymentSourcesBreakdown || []) });
+      const detail = await apiJson<any>(
+        `/orders/${encodeURIComponent(row.orderId)}`,
+      );
+      setQuickOrder({
+        ...row,
+        ...detail,
+        payments: Array.isArray(detail?.payments)
+          ? detail.payments
+          : row.paymentSourcesBreakdown || [],
+      });
     } catch (err) {
       // Giữ dữ liệu hàng có sẵn; không làm mất popup nếu endpoint chi tiết lỗi.
       console.error("Không tải được chi tiết đơn", err);
@@ -408,18 +505,26 @@ export default function LocalDeliveryReconciliationPage() {
 
     const codLike = Array.isArray(sourceRows)
       ? sourceRows.find((s: any) =>
-          String(s?.type || s?.code || "").toUpperCase().includes("COD"),
+          String(s?.type || s?.code || "")
+            .toUpperCase()
+            .includes("COD"),
         )
       : null;
     const cashLike = Array.isArray(sourceRows)
       ? sourceRows.find(
           (s: any) =>
-            String(s?.code || s?.name || "").toUpperCase().includes("TIEN") ||
-            String(s?.code || "").toUpperCase().includes("CASH"),
+            String(s?.code || s?.name || "")
+              .toUpperCase()
+              .includes("TIEN") ||
+            String(s?.code || "")
+              .toUpperCase()
+              .includes("CASH"),
         )
       : null;
 
-    setPaymentSourceId(String(codLike?.id || cashLike?.id || sourceRows?.[0]?.id || ""));
+    setPaymentSourceId(
+      String(codLike?.id || cashLike?.id || sourceRows?.[0]?.id || ""),
+    );
   };
 
   const loadData = async () => {
@@ -457,9 +562,12 @@ export default function LocalDeliveryReconciliationPage() {
 
     setSyncingAhamove(true);
     try {
-      const result = await apiJson<any>("/shipments/ahamove/tracking/cron/run-now", {
-        method: "POST",
-      });
+      const result = await apiJson<any>(
+        "/shipments/ahamove/tracking/cron/run-now",
+        {
+          method: "POST",
+        },
+      );
 
       const checked = Number(result?.checked || 0);
       const delivered = Number(result?.delivered || 0);
@@ -481,9 +589,12 @@ export default function LocalDeliveryReconciliationPage() {
 
     setSyncingViettelPost(true);
     try {
-      const result = await apiJson<any>("/shipments/viettelpost/tracking/cron/run-now", {
-        method: "POST",
-      });
+      const result = await apiJson<any>(
+        "/shipments/viettelpost/tracking/cron/run-now",
+        {
+          method: "POST",
+        },
+      );
 
       const checked = Number(result?.checked || 0);
       const delivered = Number(result?.delivered || 0);
@@ -494,7 +605,9 @@ export default function LocalDeliveryReconciliationPage() {
       );
       await loadData();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Đồng bộ ViettelPost thất bại.");
+      alert(
+        err instanceof Error ? err.message : "Đồng bộ ViettelPost thất bại.",
+      );
     } finally {
       setSyncingViettelPost(false);
     }
@@ -524,7 +637,15 @@ export default function LocalDeliveryReconciliationPage() {
 
   useEffect(() => {
     void loadVoucherList();
-  }, [voucherPage, voucherPageSize, voucherQuery, branchId, canViewLocalDelivery, currentBranchId, isGlobalFinanceUser]);
+  }, [
+    voucherPage,
+    voucherPageSize,
+    voucherQuery,
+    branchId,
+    canViewLocalDelivery,
+    currentBranchId,
+    isGlobalFinanceUser,
+  ]);
 
   const rawRows = Array.isArray(data?.rows) ? data.rows : [];
   const visibleRows = rawRows.filter(
@@ -609,19 +730,26 @@ export default function LocalDeliveryReconciliationPage() {
 
     setActionId("__create_reconciliation__");
     try {
-      const result = await apiJson<any>("/finance/local-delivery-reconciliation", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderIds: rowsToCreate.map((row) => row.orderId).filter(Boolean),
-          shipmentIds: rowsToCreate.map((row) => row.shipmentId).filter(Boolean),
-          note: note || undefined,
-          createdById: currentUser?.id,
-          createdByName: currentUser?.name || currentUser?.fullName,
-        }),
-      });
+      const result = await apiJson<any>(
+        "/finance/local-delivery-reconciliation",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderIds: rowsToCreate.map((row) => row.orderId).filter(Boolean),
+            shipmentIds: rowsToCreate
+              .map((row) => row.shipmentId)
+              .filter(Boolean),
+            note: note || undefined,
+            createdById: currentUser?.id,
+            createdByName: currentUser?.name || currentUser?.fullName,
+          }),
+        },
+      );
 
-      setBulkMessage(`Đã tạo ${result?.createdCount || rowsToCreate.length} phiếu đối soát nội thành.`);
+      setBulkMessage(
+        `Đã tạo ${result?.createdCount || rowsToCreate.length} phiếu đối soát nội thành.`,
+      );
       await loadData();
     } catch (err) {
       alert(err instanceof Error ? err.message : "Tạo đối soát thất bại.");
@@ -638,7 +766,12 @@ export default function LocalDeliveryReconciliationPage() {
 
     const codText = prompt(
       "COD cần thu trên phiếu đối soát",
-      String(row.reconciliationCodAmount || row.needCollectAmount || row.codAmount || 0),
+      String(
+        row.reconciliationCodAmount ||
+          row.needCollectAmount ||
+          row.codAmount ||
+          0,
+      ),
     );
     if (codText === null) return;
 
@@ -648,7 +781,10 @@ export default function LocalDeliveryReconciliationPage() {
     );
     if (feeText === null) return;
 
-    const nextNote = prompt("Ghi chú đối soát", row.reconciliationNote || note || "");
+    const nextNote = prompt(
+      "Ghi chú đối soát",
+      row.reconciliationNote || note || "",
+    );
     if (nextNote === null) return;
 
     setActionId(row.reconciliationId);
@@ -737,21 +873,33 @@ export default function LocalDeliveryReconciliationPage() {
       return;
     }
 
-    const amount = Number(row.reconciliationCodAmount ?? row.needCollectAmount ?? 0);
+    const amount = Number(
+      row.reconciliationCodAmount ?? row.needCollectAmount ?? 0,
+    );
     const fee = Number(row.reconciliationShippingFee || row.shippingFee || 0);
-    const branchSources = paymentSourcesForOrderBranch(paymentSources, branches, row);
-    const defaultSourceId = branchSources.some((source) => String(source.id) === String(paymentSourceId))
+    const branchSources = paymentSourcesForOrderBranch(
+      paymentSources,
+      branches,
+      row,
+    );
+    const defaultSourceId = branchSources.some(
+      (source) => String(source.id) === String(paymentSourceId),
+    )
       ? paymentSourceId
       : String(branchSources[0]?.id || "");
 
     if (!branchSources.length) {
-      alert("Chi nhánh tạo đơn chưa có nguồn tiền phù hợp. Cần cấu hình nguồn tiền theo chi nhánh trước khi thanh toán đối soát.");
+      alert(
+        "Chi nhánh tạo đơn chưa có nguồn tiền phù hợp. Cần cấu hình nguồn tiền theo chi nhánh trước khi thanh toán đối soát.",
+      );
       return;
     }
 
     setPayingRow(row);
     setVerifiedPrepaid(false);
-    setPaymentRows([{ paymentSourceId: defaultSourceId, amount: String(Math.max(0, amount)) }]);
+    setPaymentRows([
+      { paymentSourceId: defaultSourceId, amount: String(Math.max(0, amount)) },
+    ]);
     setShippingFeePayer("SHOP");
     setShippingFeeAmount(fee ? String(fee) : "");
   };
@@ -767,16 +915,28 @@ export default function LocalDeliveryReconciliationPage() {
       .filter((row) => row.paymentSourceId && row.amount >= 0);
 
     if (!cleanRows.length) {
-      alert("Chọn nguồn tiền thanh toán. Có thể nhập 0 nếu khách đã chuyển khoản trước.");
+      alert(
+        "Chọn nguồn tiền thanh toán. Có thể nhập 0 nếu khách đã chuyển khoản trước.",
+      );
       return;
     }
 
     const total = cleanRows.reduce((sum, row) => sum + row.amount, 0);
-    const target = Number(payingRow.reconciliationCodAmount ?? payingRow.needCollectAmount ?? 0);
-    const shippingFeeValue = Number(String(shippingFeeAmount || "0").replace(/[^\d]/g, "") || 0);
+    const target = Number(
+      payingRow.reconciliationCodAmount ?? payingRow.needCollectAmount ?? 0,
+    );
+    const shippingFeeValue = Number(
+      String(shippingFeeAmount || "0").replace(/[^\d]/g, "") || 0,
+    );
 
-    if (target === 0 && Number(payingRow.finalAmount || 0) > 0 && !verifiedPrepaid) {
-      alert("Hãy kiểm tra giao dịch chuyển khoản thực nhận và tích xác nhận trước khi hoàn tất đối soát COD 0đ.");
+    if (
+      target === 0 &&
+      Number(payingRow.finalAmount || 0) > 0 &&
+      !verifiedPrepaid
+    ) {
+      alert(
+        "Hãy kiểm tra giao dịch chuyển khoản thực nhận và tích xác nhận trước khi hoàn tất đối soát COD 0đ.",
+      );
       return;
     }
     if (target > 0 && total > target) {
@@ -784,7 +944,11 @@ export default function LocalDeliveryReconciliationPage() {
       return;
     }
 
-    if (shippingFeePayer === "SHOP" && shippingFeeValue > 0 && !cleanRows[0]?.paymentSourceId) {
+    if (
+      shippingFeePayer === "SHOP" &&
+      shippingFeeValue > 0 &&
+      !cleanRows[0]?.paymentSourceId
+    ) {
       alert("Chọn nguồn tiền để ghi phiếu chi phí ship.");
       return;
     }
@@ -813,7 +977,9 @@ export default function LocalDeliveryReconciliationPage() {
       setPayingRow(null);
       await loadData();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Thanh toán đối soát thất bại.");
+      alert(
+        err instanceof Error ? err.message : "Thanh toán đối soát thất bại.",
+      );
     } finally {
       setActionId(null);
     }
@@ -830,7 +996,8 @@ export default function LocalDeliveryReconciliationPage() {
       return;
     }
 
-    if (!confirm(`Xác nhận ${candidates.length} phiếu đối soát nội thành?`)) return;
+    if (!confirm(`Xác nhận ${candidates.length} phiếu đối soát nội thành?`))
+      return;
 
     setActionId("__bulk_reconciliation__");
     try {
@@ -866,21 +1033,46 @@ export default function LocalDeliveryReconciliationPage() {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="ld-list space-y-3">
+      <style>{`
+.ld-list{min-width:0;max-width:100%;contain:inline-size}
+.ld-scroll{overflow-x:auto;scrollbar-color:#90949b #f1f2f4}
+.ld-scroll::-webkit-scrollbar{height:13px}
+.ld-scroll::-webkit-scrollbar-thumb{background:#90949b;border:3px solid white;border-radius:9px}
+.ld-table{width:100%;min-width:1060px;table-layout:fixed;font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
+.ld-table :is(th,td){padding:10px 6px;overflow-wrap:anywhere}
+.ld-table th{font-weight:600;background:#f6f7f8;color:#51545b}
+.ld-table button,.ld-table span{max-width:100%;white-space:normal}
+.ld-table span.inline-flex{padding:2px 6px;border-radius:8px}
+.ld-table summary{list-style-position:inside;cursor:pointer;color:#525962;margin-top:5px;display:list-item}
+.ld-table details:not([open]) .ld-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ld-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.ld-actions button,.ld-tools button{border:1px solid #dcdde1;border-radius:8px;background:linear-gradient(white,#f6f6f8);color:#26282d;font-size:12px;line-height:16px;font-weight:500;padding:5px 2px;box-shadow:0 1px 2px #0000000a}
+.ld-tools button{padding:7px 11px}
+.ld-actions button:first-child:last-child,.ld-actions button:nth-child(7){grid-column:1/-1}
+.ld-list :is(.ld-actions,.ld-tools) button:enabled:hover{background:#eceef2;cursor:pointer}
+.ld-list :is(.ld-actions,.ld-tools) button:disabled{opacity:.43;box-shadow:none}
+.ld-table tbody tr:hover{background-color:#f7f9fb}
+`}</style>
       <div>
-        <p className="text-sm text-neutral-500">Tài chính / Đối soát nội thành</p>
+        <p className="text-sm text-neutral-500">
+          Tài chính / Đối soát nội thành
+        </p>
         <h1 className="mt-0.5 text-lg font-semibold tabular-nums tracking-tight text-neutral-950">
           Đối soát vận chuyển nội thành
         </h1>
         <p className="mt-1 text-sm text-neutral-500">
-          Theo dõi COD, phí ship, trạng thái giao hàng, trạng thái đơn và tiến độ đối soát cho Ahamove / shipper nội thành.
+          Theo dõi COD, phí ship, trạng thái giao hàng, trạng thái đơn và tiến
+          độ đối soát cho Ahamove / shipper nội thành.
         </p>
       </div>
 
       <section className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[1.5fr_1fr_1fr_1fr_1fr]">
           <div>
-            <p className="mb-2 text-xs font-medium text-neutral-500">Khoảng thời gian</p>
+            <p className="mb-2 text-xs font-medium text-neutral-500">
+              Khoảng thời gian
+            </p>
             <div className="flex flex-wrap gap-2">
               {[
                 ["latest", "50 đơn mới nhất"],
@@ -894,7 +1086,9 @@ export default function LocalDeliveryReconciliationPage() {
                   key={value}
                   onClick={() => applyQuickRange(value as QuickRange)}
                   className={`rounded-lg px-2.5 py-1.5 text-xs ${
-                    quickRange === value ? "bg-black text-white" : "border border-neutral-200 bg-white"
+                    quickRange === value
+                      ? "bg-black text-white"
+                      : "border border-neutral-200 bg-white"
                   }`}
                 >
                   {label}
@@ -933,9 +1127,13 @@ export default function LocalDeliveryReconciliationPage() {
               onChange={(e) => setBranchId(e.target.value)}
               className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
             >
-              {isGlobalFinanceUser ? <option value="ALL">Tất cả chi nhánh</option> : null}
+              {isGlobalFinanceUser ? (
+                <option value="ALL">Tất cả chi nhánh</option>
+              ) : null}
               {branches.map((b) => (
-                <option key={b.id} value={b.id}>{b.name || b.id}</option>
+                <option key={b.id} value={b.id}>
+                  {b.name || b.id}
+                </option>
               ))}
             </select>
           </Field>
@@ -1051,7 +1249,9 @@ export default function LocalDeliveryReconciliationPage() {
           >
             <option value="">Chọn nguồn nhận COD</option>
             {paymentSources.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
             ))}
           </select>
 
@@ -1064,13 +1264,50 @@ export default function LocalDeliveryReconciliationPage() {
         </div>
 
         <div className="mt-2 flex flex-wrap gap-1">
-          <Filter active={reconciliationStatus === "ALL"} onClick={() => setReconciliationStatus("ALL")}>Tất cả</Filter>
-          <Filter active={reconciliationStatus === "NONE"} onClick={() => setReconciliationStatus("NONE")}>Chưa tạo ĐS</Filter>
-          <Filter active={reconciliationStatus === "DRAFT"} onClick={() => setReconciliationStatus("DRAFT")}>Nháp</Filter>
-          <Filter active={reconciliationStatus === "CONFIRMED"} onClick={() => setReconciliationStatus("CONFIRMED")}>Đã xác nhận</Filter>
-          <Filter active={reconciliationStatus === "PAID"} onClick={() => setReconciliationStatus("PAID")}>Đã thanh toán</Filter>
-          <Filter active={status === "DELIVERED"} onClick={() => setStatus(status === "DELIVERED" ? "ALL" : "DELIVERED")}>Đã giao</Filter>
-          <Filter active={reconciliationStatus === "PROBLEM"} onClick={() => setReconciliationStatus("PROBLEM")}>Có vấn đề</Filter>
+          <Filter
+            active={reconciliationStatus === "ALL"}
+            onClick={() => setReconciliationStatus("ALL")}
+          >
+            Tất cả
+          </Filter>
+          <Filter
+            active={reconciliationStatus === "NONE"}
+            onClick={() => setReconciliationStatus("NONE")}
+          >
+            Chưa tạo ĐS
+          </Filter>
+          <Filter
+            active={reconciliationStatus === "DRAFT"}
+            onClick={() => setReconciliationStatus("DRAFT")}
+          >
+            Nháp
+          </Filter>
+          <Filter
+            active={reconciliationStatus === "CONFIRMED"}
+            onClick={() => setReconciliationStatus("CONFIRMED")}
+          >
+            Đã xác nhận
+          </Filter>
+          <Filter
+            active={reconciliationStatus === "PAID"}
+            onClick={() => setReconciliationStatus("PAID")}
+          >
+            Đã thanh toán
+          </Filter>
+          <Filter
+            active={status === "DELIVERED"}
+            onClick={() =>
+              setStatus(status === "DELIVERED" ? "ALL" : "DELIVERED")
+            }
+          >
+            Đã giao
+          </Filter>
+          <Filter
+            active={reconciliationStatus === "PROBLEM"}
+            onClick={() => setReconciliationStatus("PROBLEM")}
+          >
+            Có vấn đề
+          </Filter>
         </div>
       </section>
 
@@ -1078,17 +1315,33 @@ export default function LocalDeliveryReconciliationPage() {
         <Stat title="Tổng đơn" value={summary.totalRows || 0} />
         <Stat title="Chưa tạo ĐS" value={summary.reconciliationNone || 0} />
         <Stat title="Nháp ĐS" value={summary.reconciliationDraft || 0} />
-        <Stat title="Đã xác nhận" value={summary.reconciliationConfirmed || 0} />
-        <Stat title="Đã thanh toán" value={summary.reconciliationPaid || 0} ok />
-        <Stat title="Có vấn đề" value={summary.problemRows ?? clientProblemCount} danger />
-        <Stat title="COD cần thu" value={currency(summary.totalNeedCollect || 0)} />
+        <Stat
+          title="Đã xác nhận"
+          value={summary.reconciliationConfirmed || 0}
+        />
+        <Stat
+          title="Đã thanh toán"
+          value={summary.reconciliationPaid || 0}
+          ok
+        />
+        <Stat
+          title="Có vấn đề"
+          value={summary.problemRows ?? clientProblemCount}
+          danger
+        />
+        <Stat
+          title="COD cần thu"
+          value={currency(summary.totalNeedCollect || 0)}
+        />
         <Stat title="Phí ship" value={currency(summary.totalFee || 0)} />
       </div>
 
       <section className="rounded-xl border border-neutral-200 bg-white p-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="ld-tools flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-neutral-950">Danh sách đối soát nội thành</h2>
+            <h2 className="text-lg font-semibold text-neutral-950">
+              Danh sách đối soát nội thành
+            </h2>
             <p className="mt-1 text-sm text-neutral-500">
               {quickRange === "latest" && !dateFrom && !dateTo
                 ? "Mặc định hiển thị 50 đơn mới nhất, không giới hạn ngày. Chọn bộ lọc thời gian để xem đơn các ngày khác."
@@ -1103,10 +1356,15 @@ export default function LocalDeliveryReconciliationPage() {
           </button>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-2">
+        <div className="ld-tools mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-2">
           <div className="text-sm text-neutral-600">
-            Đã chọn <b>{selectedRows.length}</b> đơn · Đang hiển thị <b>{rows.length}</b> đơn · Tổng còn <b>{visibleRows.length}</b> dòng
-            {bulkMessage ? <span className="ml-3 font-medium text-emerald-700">{bulkMessage}</span> : null}
+            Đã chọn <b>{selectedRows.length}</b> đơn · Đang hiển thị{" "}
+            <b>{rows.length}</b> đơn · Tổng còn <b>{visibleRows.length}</b> dòng
+            {bulkMessage ? (
+              <span className="ml-3 font-medium text-emerald-700">
+                {bulkMessage}
+              </span>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -1120,14 +1378,18 @@ export default function LocalDeliveryReconciliationPage() {
             </select>
             <button
               onClick={bulkCreate}
-              disabled={!scopeRows.length || actionId === "__create_reconciliation__"}
+              disabled={
+                !scopeRows.length || actionId === "__create_reconciliation__"
+              }
               className="rounded-xl bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
               Tạo đối soát
             </button>
             <button
               onClick={bulkConfirm}
-              disabled={!scopeRows.length || actionId === "__bulk_reconciliation__"}
+              disabled={
+                !scopeRows.length || actionId === "__bulk_reconciliation__"
+              }
               className="rounded-xl border border-neutral-200 bg-white px-4 py-2 text-sm font-medium disabled:opacity-50"
             >
               Xác nhận ĐS
@@ -1142,33 +1404,37 @@ export default function LocalDeliveryReconciliationPage() {
           </div>
         </div>
 
-        <div className="mt-5 overflow-x-auto rounded-2xl border border-neutral-200">
-          <table className="w-full min-w-[2650px] text-left text-sm">
-            <thead className="bg-neutral-50 text-neutral-500">
+        <DeliveryScroll>
+          <table className="ld-table text-left">
+            <colgroup>
+              <col style={{ width: "30px" }} />
+              <col style={{ width: "12%" }} />
+              <col style={{ width: "13%" }} />
+              <col style={{ width: "10%" }} />
+              <col style={{ width: "14%" }} />
+              <col style={{ width: "11%" }} />
+              <col style={{ width: "10%" }} />
+              <col style={{ width: "auto" }} />
+              <col style={{ width: "174px" }} />
+            </colgroup>
+            <thead>
               <tr>
-                <th className="w-10 px-2.5 py-2 font-medium">
-                  <input type="checkbox" checked={allRowsSelected} onChange={toggleAllRows} />
+                <th>
+                  {" "}
+                  <input
+                    type="checkbox"
+                    checked={allRowsSelected}
+                    onChange={toggleAllRows}
+                  />
                 </th>
-                <th className="px-2.5 py-2 font-medium">Mã đơn</th>
-                <th className="px-2.5 py-2 font-medium">Thời gian</th>
-                <th className="px-2.5 py-2 font-medium">Khách hàng</th>
-                <th className="px-2.5 py-2 font-medium">Hãng / vận đơn</th>
-                <th className="px-2.5 py-2 font-medium">Trạng thái đơn</th>
-                <th className="px-2.5 py-2 font-medium">Trạng thái giao</th>
-                <th className="px-2.5 py-2 font-medium">Đối soát</th>
-                <th className="px-2.5 py-2 text-right font-medium">Tổng đơn</th>
-                <th className="px-2.5 py-2 text-right font-medium">Tiền hàng</th>
-                <th className="px-2.5 py-2 text-right font-medium">Giảm giá</th>
-                <th className="px-2.5 py-2 text-right font-medium">Đã thanh toán trước</th>
-                <th className="px-2.5 py-2 text-right font-medium">COD còn thu</th>
-                <th className="px-2.5 py-2 text-right font-medium">Phí ship HVC</th>
-                <th className="px-2.5 py-2 text-right font-medium">Khách trả ship</th>
-                <th className="px-2.5 py-2 text-right font-medium">Shop nhận sau phí (tham khảo)</th>
-                <th className="px-2.5 py-2 font-medium">Nguồn tiền / phân bổ</th>
-                <th className="px-2.5 py-2 text-right font-medium">Đã thu</th>
-                <th className="px-2.5 py-2 text-right font-medium">Còn thu</th>
-                <th className="px-2.5 py-2 font-medium">Địa chỉ / ghi chú</th>
-                <th className="px-2.5 py-2 text-right font-medium">Thao tác</th>
+                <th>Đơn / vận đơn</th>
+                <th>Khách / địa chỉ</th>
+                <th>Trạng thái</th>
+                <th>Đối soát</th>
+                <th>Tiền đơn</th>
+                <th>Vận chuyển</th>
+                <th>Nguồn tiền</th>
+                <th>Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -1176,7 +1442,10 @@ export default function LocalDeliveryReconciliationPage() {
                 const rowKey = getLocalRowKey(row);
                 const problem = isProblemRow(row);
                 return (
-                  <tr key={rowKey} className={`border-t align-top ${problem ? "bg-red-50/40" : "bg-white"}`}>
+                  <tr
+                    key={rowKey}
+                    className={`border-t align-top ${problem ? "bg-red-50/40" : "bg-white"}`}
+                  >
                     <td className="px-2.5 py-2">
                       <input
                         type="checkbox"
@@ -1184,7 +1453,8 @@ export default function LocalDeliveryReconciliationPage() {
                         onChange={() => toggleRow(row)}
                       />
                     </td>
-                    <td className="px-2.5 py-2">
+                    <td>
+                      {" "}
                       <button
                         type="button"
                         onClick={() => openOrder(row)}
@@ -1195,59 +1465,113 @@ export default function LocalDeliveryReconciliationPage() {
                       <div className="mt-1 text-xs text-neutral-400">
                         ID: {String(row.orderId || "").slice(0, 8)}
                       </div>
-                    </td>
-                    <td className="px-2.5 py-2">
-                      <div className="font-medium text-neutral-900">
-                        Tạo đơn: {formatDateTime(row.orderCreatedAt || row.createdAt)}
-                      </div>
-                      <div className="mt-1 text-xs text-neutral-500">
-                        Tạo vận đơn: {formatDateTime(row.shipmentCreatedAt || row.createdAt)}
+                      <div className="font-semibold">{row.carrierName}</div>
+                      <div className="mt-1 font-medium text-purple-700">
+                        {row.trackingCode}
                       </div>
                       <div className="mt-1 text-xs text-neutral-400">
-                        Cập nhật: {formatDateTime(row.updatedAt)}
+                        {row.carrier || "—"}
                       </div>
+                      <details>
+                        <summary>Thời gian</summary>{" "}
+                        <div className="font-medium text-neutral-900">
+                          Tạo đơn:{" "}
+                          {formatDateTime(row.orderCreatedAt || row.createdAt)}
+                        </div>
+                        <div className="mt-1 text-xs text-neutral-500">
+                          Tạo vận đơn:{" "}
+                          {formatDateTime(
+                            row.shipmentCreatedAt || row.createdAt,
+                          )}
+                        </div>
+                        <div className="mt-1 text-xs text-neutral-400">
+                          Cập nhật: {formatDateTime(row.updatedAt)}
+                        </div>
+                      </details>
                     </td>
-                    <td className="px-2.5 py-2">
+                    <td>
+                      {" "}
                       <div className="font-medium">{row.customerName}</div>
-                      <div className="text-xs text-neutral-500">{row.customerPhone}</div>
-                      <div className="mt-1 text-xs text-neutral-400">{row.branchName || row.branchId || "—"}</div>
+                      <div className="text-xs text-neutral-500">
+                        {row.customerPhone}
+                      </div>
+                      <div className="mt-1 text-xs text-neutral-400">
+                        {row.branchName || row.branchId || "—"}
+                      </div>
+                      <details>
+                        <summary>
+                          <span className="text-neutral-500">Địa chỉ</span>
+                          <span className="ld-preview">
+                            {row.address || "—"}
+                          </span>
+                          {row.note && (
+                            <span className="ld-preview text-neutral-500">
+                              {row.note}
+                            </span>
+                          )}
+                        </summary>
+                      </details>{" "}
+                      {problem ? (
+                        <div className="mt-2 text-xs font-semibold text-red-600">
+                          Cần kiểm tra
+                        </div>
+                      ) : null}
                     </td>
-                    <td className="px-2.5 py-2">
-                      <div className="font-semibold">{row.carrierName}</div>
-                      <div className="mt-1 font-medium text-purple-700">{row.trackingCode}</div>
-                      <div className="mt-1 text-xs text-neutral-400">{row.carrier || "—"}</div>
-                    </td>
-                    <td className="px-2.5 py-2">
-                      <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.orderStatus)}`}>
+                    <td>
+                      {" "}
+                      <span
+                        className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.orderStatus)}`}
+                      >
                         {orderStatusLabel(row.orderStatus)}
                       </span>
                       <div className="mt-2">
-                        <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.paymentStatus)}`}>
+                        <span
+                          className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.paymentStatus)}`}
+                        >
                           {paymentStatusLabel(row.paymentStatus)}
                         </span>
                       </div>
-                    </td>
-                    <td className="px-2.5 py-2">
-                      <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.localStatus)}`}>
-                        {row.localStatusLabel}
-                      </span>
-                      <div className="mt-1 text-xs text-neutral-400">
-                        {row.shippingStatus || row.partnerStatus || row.ahamoveStatus || "—"}
+                      <div className="mt-2">
+                        {" "}
+                        <span
+                          className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(row.localStatus)}`}
+                        >
+                          {row.localStatusLabel}
+                        </span>
+                        <div className="mt-1 text-xs text-neutral-400">
+                          {row.shippingStatus ||
+                            row.partnerStatus ||
+                            row.ahamoveStatus ||
+                            "—"}
+                        </div>
                       </div>
                     </td>
-                    <td className="px-2.5 py-2">
+                    <td>
+                      {" "}
                       {row.reconciliationId ? (
                         <div>
-                          <button type="button" onClick={() => void openVoucher(row.reconciliationId)} className="font-semibold text-blue-700 hover:underline">{row.reconciliationCode}</button>
-                          <span className={`mt-1 inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${reconciliationStatusClass(row.reconciliationStatus)}`}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void openVoucher(row.reconciliationId)
+                            }
+                            className="font-semibold text-blue-700 hover:underline"
+                          >
+                            {row.reconciliationCode}
+                          </button>
+                          <span
+                            className={`mt-1 inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${reconciliationStatusClass(row.reconciliationStatus)}`}
+                          >
                             {row.reconciliationStatusLabel}
                           </span>
                           <div className="mt-1 text-xs text-neutral-500">
-                            Ngày tạo phiếu: {formatDateTime(row.reconciliationCreatedAt)}
+                            Ngày tạo phiếu:{" "}
+                            {formatDateTime(row.reconciliationCreatedAt)}
                           </div>
                           {row.reconciliationConfirmedAt ? (
                             <div className="text-xs text-neutral-500">
-                              Ngày đối soát: {formatDateTime(row.reconciliationConfirmedAt)}
+                              Ngày đối soát:{" "}
+                              {formatDateTime(row.reconciliationConfirmedAt)}
                             </div>
                           ) : null}
                           {row.reconciliationPaidAt ? (
@@ -1262,92 +1586,120 @@ export default function LocalDeliveryReconciliationPage() {
                         </span>
                       )}
                     </td>
-                    <td className="px-2.5 py-2 text-right font-semibold">{currency(row.finalAmount)}</td>
-                    <td className="px-2.5 py-2 text-right">{currency(row.goodsAmount)}</td>
-                    <td className="px-2.5 py-2 text-right">{currency(row.discountAmount)}</td>
-                    <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">{currency(row.paidAmount)}</td>
-                    <td className="px-2.5 py-2 text-right font-semibold">{currency(row.needCollectAmount)}</td>
-                    <td className="px-2.5 py-2 text-right">{currency(row.shippingFee)}</td>
-                    <td className="px-2.5 py-2 text-right">{currency(row.shippingFeeCustomer)}</td>
-                    <td className="px-2.5 py-2 text-right">{currency(row.shopReceiveAfterShipping)}</td>
-                    <td className="px-2.5 py-2 text-xs">
-                      {(row.paymentSourcesBreakdown || []).length
-                        ? row.paymentSourcesBreakdown.map((p: any) => (
-                          <div key={p.id} className="mb-1 text-neutral-800">{p.name}: <b>{currency(p.amount)}</b></div>
+                    <td>
+                      <b>{currency(row.finalAmount)}</b>
+                      <div className="mt-1 text-neutral-500">Đã thu</div>
+                      <b>{currency(row.paidAmount)}</b>
+                      <div className="mt-1 text-neutral-500">COD còn thu</div>
+                      <b>{currency(row.needCollectAmount)}</b>
+                      <details>
+                        <summary>Chi tiết</summary>
+                        <div className="mt-1 text-neutral-500">Tiền hàng</div>
+                        <b>{currency(row.goodsAmount)}</b>
+                        <div className="mt-1 text-neutral-500">Giảm giá</div>
+                        <b>{currency(row.discountAmount)}</b>
+                      </details>
+                    </td>
+                    <td>
+                      <div className="mt-1 text-neutral-500">Phí HVC</div>
+                      <b>{currency(row.shippingFee)}</b>
+                      <div className="mt-1 text-neutral-500">Khách trả</div>
+                      <b>{currency(row.shippingFeeCustomer)}</b>
+                      <div className="mt-1 text-neutral-500">
+                        Shop nhận (ước tính)
+                      </div>
+                      <b>{currency(row.shopReceiveAfterShipping)}</b>
+                    </td>
+                    <td>
+                      {" "}
+                      {(row.paymentSourcesBreakdown || []).length ? (
+                        row.paymentSourcesBreakdown.map((p: any) => (
+                          <div key={p.id} className="mb-1 text-neutral-800">
+                            {p.name}: <b>{currency(p.amount)}</b>
+                          </div>
                         ))
-                        : (row.reconciliationPaymentRows?.payments || []).length
-                          ? row.reconciliationPaymentRows.payments.map((p: any, i: number) => (
-                              <div key={`${p.paymentSourceId || "source"}-${i}`} className="mb-1 text-neutral-800">
-                                {p.paymentSourceName || "Nguồn tiền đối soát"}: <b>{currency(p.amount)}</b>
-                              </div>
-                            ))
-                          : <span className="text-amber-700">Chưa có dữ liệu nguồn tiền trên dòng thanh toán</span>}
+                      ) : (row.reconciliationPaymentRows?.payments || [])
+                          .length ? (
+                        row.reconciliationPaymentRows.payments.map(
+                          (p: any, i: number) => (
+                            <div
+                              key={`${p.paymentSourceId || "source"}-${i}`}
+                              className="mb-1 text-neutral-800"
+                            >
+                              {p.paymentSourceName || "Nguồn tiền đối soát"}:{" "}
+                              <b>{currency(p.amount)}</b>
+                            </div>
+                          ),
+                        )
+                      ) : (
+                        <span className="text-amber-700">
+                          Chưa có dữ liệu nguồn tiền trên dòng thanh toán
+                        </span>
+                      )}
                     </td>
-                    <td className="px-2.5 py-2 text-right">{currency(row.paidAmount)}</td>
-                    <td className="px-2.5 py-2 text-right font-semibold">{currency(row.needCollectAmount)}</td>
-                    <td className="max-w-[280px] px-2.5 py-2 text-neutral-600">
-                      <div className="line-clamp-2">{row.address}</div>
-                      {row.note ? <div className="mt-1 text-xs text-neutral-400">{row.note}</div> : null}
-                      {problem ? <div className="mt-2 text-xs font-semibold text-red-600">Cần kiểm tra</div> : null}
-                    </td>
-                    <td className="px-2.5 py-2 text-right">
-                      <div className="flex flex-wrap justify-end gap-2">
+                    <td>
+                      {" "}
+                      <div className="ld-actions">
                         <button
                           type="button"
                           onClick={() => void openQuickRow(row)}
-                          className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100"
                         >
                           Xem nhanh
                         </button>
                         <button
                           disabled={Boolean(row.reconciliationId)}
                           onClick={() => createReconciliation([row])}
-                          className="rounded-xl bg-black px-3 py-2 text-xs font-medium text-white disabled:opacity-40"
                         >
                           Tạo ĐS
                         </button>
                         <button
-                          disabled={!row.reconciliationId || row.reconciliationStatus === "PAID" || row.reconciliationStatus === "CANCELLED"}
+                          disabled={
+                            !row.reconciliationId ||
+                            row.reconciliationStatus === "PAID" ||
+                            row.reconciliationStatus === "CANCELLED"
+                          }
                           onClick={() => updateReconciliation(row)}
-                          className="rounded-xl border border-neutral-200 px-3 py-2 text-xs font-medium disabled:opacity-40"
                         >
                           Sửa
                         </button>
                         <button
-                          disabled={!row.reconciliationId || row.reconciliationStatus === "PAID" || row.reconciliationStatus === "CANCELLED"}
+                          disabled={
+                            !row.reconciliationId ||
+                            row.reconciliationStatus === "PAID" ||
+                            row.reconciliationStatus === "CANCELLED"
+                          }
                           onClick={() => confirmReconciliation(row)}
-                          className="rounded-xl border border-neutral-200 px-3 py-2 text-xs font-medium disabled:opacity-40"
                         >
                           Xác nhận
                         </button>
                         <button
-                          disabled={!row.reconciliationId || row.reconciliationStatus === "PAID" || row.reconciliationStatus === "CANCELLED"}
+                          disabled={
+                            !row.reconciliationId ||
+                            row.reconciliationStatus === "PAID" ||
+                            row.reconciliationStatus === "CANCELLED"
+                          }
                           onClick={() => openPaymentModal(row)}
-                          className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-40"
                         >
                           Thanh toán
                         </button>
                         <button
-                          disabled={!row.reconciliationId || row.reconciliationStatus !== "DRAFT"}
+                          disabled={
+                            !row.reconciliationId ||
+                            row.reconciliationStatus !== "DRAFT"
+                          }
                           onClick={() => cancelReconciliation(row)}
-                          className="rounded-xl border border-red-200 px-3 py-2 text-xs font-medium text-red-600 disabled:opacity-40"
                         >
                           Huỷ
                         </button>
-                        <button
-                          onClick={() => hideRows([rowKey])}
-                          className="rounded-xl border border-red-200 px-3 py-2 text-xs font-medium text-red-600"
-                        >
-                          Ẩn
-                        </button>
+                        <button onClick={() => hideRows([rowKey])}>Ẩn</button>
                       </div>
-                    </td>
+                    </td>{" "}
                   </tr>
                 );
               })}
             </tbody>
           </table>
-        </div>
+        </DeliveryScroll>
 
         {!rows.length ? (
           <p className="mt-5 rounded-2xl bg-neutral-50 p-4 text-sm text-neutral-500">
@@ -1367,10 +1719,27 @@ export default function LocalDeliveryReconciliationPage() {
                     {payingRow.reconciliationCode} · {payingRow.orderCode}
                   </h3>
                   <p className="mt-1 text-sm text-neutral-500">
-                    COD cần thu: <b className="text-neutral-950">{currency(payingRow.reconciliationCodAmount ?? payingRow.needCollectAmount ?? 0)}</b>
+                    COD cần thu:{" "}
+                    <b className="text-neutral-950">
+                      {currency(
+                        payingRow.reconciliationCodAmount ??
+                          payingRow.needCollectAmount ??
+                          0,
+                      )}
+                    </b>
                   </p>
                   <p className="mt-1 text-sm text-neutral-500">
-                    Phí ship cần chi: <b className="text-neutral-950">{currency(Number(shippingFeeAmount || payingRow.reconciliationShippingFee || payingRow.shippingFee || 0))}</b>
+                    Phí ship cần chi:{" "}
+                    <b className="text-neutral-950">
+                      {currency(
+                        Number(
+                          shippingFeeAmount ||
+                            payingRow.reconciliationShippingFee ||
+                            payingRow.shippingFee ||
+                            0,
+                        ),
+                      )}
+                    </b>
                   </p>
                 </div>
                 <button
@@ -1381,14 +1750,34 @@ export default function LocalDeliveryReconciliationPage() {
                 </button>
               </div>
 
-              {Number(payingRow.reconciliationCodAmount ?? payingRow.needCollectAmount ?? 0) === 0 && Number(payingRow.finalAmount || 0) > 0 ? (
+              {Number(
+                payingRow.reconciliationCodAmount ??
+                  payingRow.needCollectAmount ??
+                  0,
+              ) === 0 && Number(payingRow.finalAmount || 0) > 0 ? (
                 <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm">
-                  <div className="font-bold text-amber-900">Đơn COD 0đ — cần xác nhận tiền chuyển khoản trước</div>
-                  <div className="mt-1">Tổng đơn: <b>{currency(payingRow.finalAmount)}</b> · Hệ thống ghi nhận: <b>{currency(payingRow.paidAmount)}</b></div>
-                  <p className="mt-1 text-amber-800">Dòng thanh toán trong đơn không chứng minh ngân hàng đã nhận tiền. Admin phải kiểm tra sao kê/nguồn tiền thực tế.</p>
+                  <div className="font-bold text-amber-900">
+                    Đơn COD 0đ — cần xác nhận tiền chuyển khoản trước
+                  </div>
+                  <div className="mt-1">
+                    Tổng đơn: <b>{currency(payingRow.finalAmount)}</b> · Hệ
+                    thống ghi nhận: <b>{currency(payingRow.paidAmount)}</b>
+                  </div>
+                  <p className="mt-1 text-amber-800">
+                    Dòng thanh toán trong đơn không chứng minh ngân hàng đã nhận
+                    tiền. Admin phải kiểm tra sao kê/nguồn tiền thực tế.
+                  </p>
                   <label className="mt-3 flex cursor-pointer items-start gap-2 font-semibold">
-                    <input type="checkbox" checked={verifiedPrepaid} onChange={e => setVerifiedPrepaid(e.target.checked)} className="mt-1" />
-                    <span>Tôi đã đối chiếu và xác nhận nhận đủ khoản chuyển khoản trước của đơn này.</span>
+                    <input
+                      type="checkbox"
+                      checked={verifiedPrepaid}
+                      onChange={(e) => setVerifiedPrepaid(e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span>
+                      Tôi đã đối chiếu và xác nhận nhận đủ khoản chuyển khoản
+                      trước của đơn này.
+                    </span>
                   </label>
                 </div>
               ) : null}
@@ -1396,23 +1785,35 @@ export default function LocalDeliveryReconciliationPage() {
               <div className="mt-5 rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
                 <div className="grid gap-3 md:grid-cols-[180px_1fr]">
                   <div>
-                    <label className="text-xs font-semibold uppercase tracking-[0.12em] text-neutral-400">Tiền ship</label>
+                    <label className="text-xs font-semibold uppercase tracking-[0.12em] text-neutral-400">
+                      Tiền ship
+                    </label>
                     <input
                       value={shippingFeeAmount}
-                      onChange={(e) => setShippingFeeAmount(e.target.value.replace(/[^\d]/g, ""))}
+                      onChange={(e) =>
+                        setShippingFeeAmount(
+                          e.target.value.replace(/[^\d]/g, ""),
+                        )
+                      }
                       placeholder="Phí ship"
                       className="mt-2 h-9 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-950"
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold uppercase tracking-[0.12em] text-neutral-400">Người trả phí ship</label>
+                    <label className="text-xs font-semibold uppercase tracking-[0.12em] text-neutral-400">
+                      Người trả phí ship
+                    </label>
                     <select
                       value={shippingFeePayer}
-                      onChange={(e) => setShippingFeePayer(e.target.value as ShippingFeePayer)}
+                      onChange={(e) =>
+                        setShippingFeePayer(e.target.value as ShippingFeePayer)
+                      }
                       className="mt-2 h-9 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950"
                     >
                       <option value="SHOP">Shop trả · tự tạo phiếu chi</option>
-                      <option value="CUSTOMER">Khách trả · không tạo phiếu chi</option>
+                      <option value="CUSTOMER">
+                        Khách trả · không tạo phiếu chi
+                      </option>
                     </select>
                     <p className="mt-2 text-xs text-neutral-500">
                       {shippingFeePayer === "SHOP"
@@ -1426,21 +1827,28 @@ export default function LocalDeliveryReconciliationPage() {
               <div className="mt-5 space-y-3">
                 {payingPaymentSources.length ? (
                   <p className="text-xs text-neutral-500">
-                    Chỉ hiển thị nguồn tiền thuộc chi nhánh tạo đơn: <b>{payingRow.branchName || payingRow.branchId || "—"}</b>.
+                    Chỉ hiển thị nguồn tiền thuộc chi nhánh tạo đơn:{" "}
+                    <b>{payingRow.branchName || payingRow.branchId || "—"}</b>.
                   </p>
                 ) : (
                   <p className="rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
-                    Chưa tìm thấy nguồn tiền theo chi nhánh tạo đơn. Kiểm tra tên/code nguồn tiền hoặc branchId của nguồn tiền.
+                    Chưa tìm thấy nguồn tiền theo chi nhánh tạo đơn. Kiểm tra
+                    tên/code nguồn tiền hoặc branchId của nguồn tiền.
                   </p>
                 )}
                 {paymentRows.map((row, index) => (
-                  <div key={index} className="grid gap-3 md:grid-cols-[1fr_180px_auto]">
+                  <div
+                    key={index}
+                    className="grid gap-3 md:grid-cols-[1fr_180px_auto]"
+                  >
                     <select
                       value={row.paymentSourceId}
                       onChange={(e) =>
                         setPaymentRows((prev) =>
                           prev.map((item, i) =>
-                            i === index ? { ...item, paymentSourceId: e.target.value } : item,
+                            i === index
+                              ? { ...item, paymentSourceId: e.target.value }
+                              : item,
                           ),
                         )
                       }
@@ -1449,7 +1857,9 @@ export default function LocalDeliveryReconciliationPage() {
                       <option value="">Chọn nguồn tiền</option>
                       {payingPaymentSources.map((source) => (
                         <option key={source.id} value={source.id}>
-                          {[source.name, source.code].filter(Boolean).join(" · ")}
+                          {[source.name, source.code]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </option>
                       ))}
                     </select>
@@ -1458,7 +1868,9 @@ export default function LocalDeliveryReconciliationPage() {
                       onChange={(e) =>
                         setPaymentRows((prev) =>
                           prev.map((item, i) =>
-                            i === index ? { ...item, amount: e.target.value } : item,
+                            i === index
+                              ? { ...item, amount: e.target.value }
+                              : item,
                           ),
                         )
                       }
@@ -1468,7 +1880,9 @@ export default function LocalDeliveryReconciliationPage() {
                     <button
                       onClick={() =>
                         setPaymentRows((prev) =>
-                          prev.length === 1 ? prev : prev.filter((_, i) => i !== index),
+                          prev.length === 1
+                            ? prev
+                            : prev.filter((_, i) => i !== index),
                         )
                       }
                       className="h-9 rounded-xl border border-red-200 px-3 text-sm text-red-600"
@@ -1483,7 +1897,9 @@ export default function LocalDeliveryReconciliationPage() {
                 <button
                   onClick={() =>
                     setPaymentRows((prev) =>
-                      prev.length >= 3 ? prev : [...prev, { paymentSourceId: "", amount: "" }],
+                      prev.length >= 3
+                        ? prev
+                        : [...prev, { paymentSourceId: "", amount: "" }],
                     )
                   }
                   disabled={paymentRows.length >= 3}
@@ -1516,141 +1932,455 @@ export default function LocalDeliveryReconciliationPage() {
       <section className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold">Danh sách phiếu đối soát đã tạo</h2>
-            <p className="mt-1 text-sm text-neutral-500">{voucherList.total || 0} phiếu · Bấm mã phiếu để xem nhanh chi tiết</p>
+            <h2 className="text-lg font-semibold">
+              Danh sách phiếu đối soát đã tạo
+            </h2>
+            <p className="mt-1 text-sm text-neutral-500">
+              {voucherList.total || 0} phiếu · Bấm mã phiếu để xem nhanh chi
+              tiết
+            </p>
           </div>
           <div className="flex gap-2">
-            <input className="h-10 rounded-xl border border-neutral-200 px-3 text-sm" placeholder="Mã phiếu / mã đơn / vận đơn" value={voucherQuery} onChange={e => {setVoucherQuery(e.target.value);setVoucherPage(1);}} />
-            <select className="h-10 rounded-xl border border-neutral-200 px-3 text-sm" value={voucherPageSize} onChange={e => {setVoucherPageSize(Number(e.target.value));setVoucherPage(1);}}>
+            <input
+              className="h-10 rounded-xl border border-neutral-200 px-3 text-sm"
+              placeholder="Mã phiếu / mã đơn / vận đơn"
+              value={voucherQuery}
+              onChange={(e) => {
+                setVoucherQuery(e.target.value);
+                setVoucherPage(1);
+              }}
+            />
+            <select
+              className="h-10 rounded-xl border border-neutral-200 px-3 text-sm"
+              value={voucherPageSize}
+              onChange={(e) => {
+                setVoucherPageSize(Number(e.target.value));
+                setVoucherPage(1);
+              }}
+            >
               <option value={50}>50 phiếu/trang</option>
               <option value={100}>100 phiếu/trang</option>
             </select>
-            <button onClick={() => void loadVoucherList()} className="rounded-xl border px-3 text-sm">Làm mới</button>
+            <button
+              onClick={() => void loadVoucherList()}
+              className="rounded-xl border px-3 text-sm"
+            >
+              Làm mới
+            </button>
           </div>
         </div>
-        <div className="mt-4 overflow-x-auto rounded-2xl border border-neutral-200">
-          <table className="min-w-[1100px] w-full text-left text-sm">
-            <thead className="bg-neutral-50 text-neutral-600"><tr>
-              <th className="p-3">Mã phiếu</th><th className="p-3">Đơn hàng / vận đơn</th><th className="p-3">HVC</th><th className="p-3">Ngày tạo phiếu</th><th className="p-3">Ngày đối soát</th><th className="p-3">Ngày thanh toán</th><th className="p-3">Trạng thái</th><th className="p-3 text-right">Tổng đơn / COD / ĐS thu</th><th className="p-3 text-right">Chi tiết</th>
-            </tr></thead>
+        <DeliveryScroll>
+          <table className="ld-table text-left">
+            <thead className="bg-neutral-50 text-neutral-600">
+              <tr>
+                <th className="p-3">Mã phiếu</th>
+                <th className="p-3">Đơn hàng / vận đơn</th>
+                <th className="p-3">HVC</th>
+                <th className="p-3">Ngày tạo phiếu</th>
+                <th className="p-3">Ngày đối soát</th>
+                <th className="p-3">Ngày thanh toán</th>
+                <th className="p-3">Trạng thái</th>
+                <th className="p-3 text-right">Tổng đơn / COD / ĐS thu</th>
+                <th className="p-3 text-right">Chi tiết</th>
+              </tr>
+            </thead>
             <tbody>
               {(voucherList.items || []).map((v: any) => (
                 <tr key={v.id} className="border-t">
-                  <td className="p-3"><button className="font-semibold text-blue-700 hover:underline" onClick={() => void openVoucher(v.id)}>{v.code || v.id}</button></td>
-                  <td className="p-3">{v.orderCode || "—"}<div className="text-xs text-neutral-500">{v.trackingCode || "—"}</div></td>
+                  <td className="p-3">
+                    <button
+                      className="font-semibold text-blue-700 hover:underline"
+                      onClick={() => void openVoucher(v.id)}
+                    >
+                      {v.code || v.id}
+                    </button>
+                  </td>
+                  <td className="p-3">
+                    {v.orderCode || "—"}
+                    <div className="text-xs text-neutral-500">
+                      {v.trackingCode || "—"}
+                    </div>
+                  </td>
                   <td className="p-3">{v.carrier || "—"}</td>
                   <td className="p-3">{formatDateTime(v.createdAt)}</td>
                   <td className="p-3">{formatDateTime(v.confirmedAt)}</td>
                   <td className="p-3">{formatDateTime(v.paidAt)}</td>
                   <td className="p-3">{v.status || "—"}</td>
-                  <td className="p-3 text-right">Đơn {currency(v.finalAmount)}<div className="text-xs">COD {currency(v.codAmount)}</div><div className="text-xs text-emerald-700">ĐS thu thêm {currency(v.paidAmount)}</div></td>
                   <td className="p-3 text-right">
-                    <div className="flex justify-end gap-2">
-                      <button onClick={() => void openVoucher(v.id)} className="rounded-lg border px-3 py-1.5 hover:bg-neutral-50">Xem nhanh</button>
+                    Đơn {currency(v.finalAmount)}
+                    <div className="text-xs">COD {currency(v.codAmount)}</div>
+                    <div className="text-xs text-emerald-700">
+                      ĐS thu thêm {currency(v.paidAmount)}
+                    </div>
+                  </td>
+                  <td className="p-3 text-right">
+                    <div
+                      className="ld-actions"
+                      style={{ gridTemplateColumns: "1fr" }}
+                    >
+                      <button
+                        onClick={() => void openVoucher(v.id)}
+                        className="rounded-lg border px-3 py-1.5 hover:bg-neutral-50"
+                      >
+                        Xem nhanh
+                      </button>
                       {String(v.status || "").toUpperCase() === "DRAFT" ? (
-                        <button className="rounded-lg border border-red-200 px-3 py-1.5 text-red-600"
+                        <button
+                          className="rounded-lg border border-red-200 px-3 py-1.5 text-red-600"
                           onClick={async () => {
-                            if (!confirm(`Bỏ đơn ${v.orderCode || ""} khỏi đối soát nháp ${v.code || ""}? Thao tác này chỉ hủy phiếu, không xóa đơn gốc.`)) return;
+                            if (
+                              !confirm(
+                                `Bỏ đơn ${v.orderCode || ""} khỏi đối soát nháp ${v.code || ""}? Thao tác này chỉ hủy phiếu, không xóa đơn gốc.`,
+                              )
+                            )
+                              return;
                             try {
-                              await apiJson(`/finance/local-delivery-reconciliation/reconciliations/${v.id}/cancel`, {
-                                method: "PATCH", headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ note: "Bỏ chọn nhầm khỏi phiếu đối soát", cancelledById: currentUser?.id, cancelledByName: currentUser?.name || currentUser?.fullName }),
-                              });
-                              await Promise.all([loadData(), loadVoucherList()]);
-                            } catch (err) { alert(err instanceof Error ? err.message : "Không thể bỏ phiếu."); }
-                          }}>Bỏ đơn</button>
+                              await apiJson(
+                                `/finance/local-delivery-reconciliation/reconciliations/${v.id}/cancel`,
+                                {
+                                  method: "PATCH",
+                                  headers: {
+                                    "Content-Type": "application/json",
+                                  },
+                                  body: JSON.stringify({
+                                    note: "Bỏ chọn nhầm khỏi phiếu đối soát",
+                                    cancelledById: currentUser?.id,
+                                    cancelledByName:
+                                      currentUser?.name ||
+                                      currentUser?.fullName,
+                                  }),
+                                },
+                              );
+                              await Promise.all([
+                                loadData(),
+                                loadVoucherList(),
+                              ]);
+                            } catch (err) {
+                              alert(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Không thể bỏ phiếu.",
+                              );
+                            }
+                          }}
+                        >
+                          Bỏ đơn
+                        </button>
                       ) : null}
                     </div>
                   </td>
                 </tr>
               ))}
-              {!voucherLoading && !(voucherList.items || []).length ? <tr><td colSpan={9} className="p-8 text-center text-neutral-400">Chưa có phiếu</td></tr> : null}
+              {!voucherLoading && !(voucherList.items || []).length ? (
+                <tr>
+                  <td colSpan={9} className="p-8 text-center text-neutral-400">
+                    Chưa có phiếu
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
-        </div>
+        </DeliveryScroll>
         <div className="mt-4 flex items-center justify-end gap-3 text-sm">
-          <span>Trang {voucherList.page || voucherPage}/{voucherList.totalPages || 1}</span>
-          <button className="rounded-lg border px-3 py-2 disabled:opacity-40" disabled={voucherLoading || voucherPage <= 1} onClick={() => setVoucherPage(p => p - 1)}>Trang trước</button>
-          <button className="rounded-lg border px-3 py-2 disabled:opacity-40" disabled={voucherLoading || voucherPage >= (voucherList.totalPages || 1)} onClick={() => setVoucherPage(p => p + 1)}>Trang sau</button>
+          <span>
+            Trang {voucherList.page || voucherPage}/
+            {voucherList.totalPages || 1}
+          </span>
+          <button
+            className="rounded-lg border px-3 py-2 disabled:opacity-40"
+            disabled={voucherLoading || voucherPage <= 1}
+            onClick={() => setVoucherPage((p) => p - 1)}
+          >
+            Trang trước
+          </button>
+          <button
+            className="rounded-lg border px-3 py-2 disabled:opacity-40"
+            disabled={
+              voucherLoading || voucherPage >= (voucherList.totalPages || 1)
+            }
+            onClick={() => setVoucherPage((p) => p + 1)}
+          >
+            Trang sau
+          </button>
         </div>
       </section>
 
       {quickOrder ? (
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 p-4" onMouseDown={e => { if (e.target === e.currentTarget) setQuickOrder(null); }}>
+        <div
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setQuickOrder(null);
+          }}
+        >
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
-              <div><h2 className="text-xl font-bold">Xem nhanh đơn {quickOrder.orderCode || ""}</h2>
-                <p className="mt-1 text-sm text-neutral-500">{quickOrder.carrierName || quickOrder.carrier || "HVC"} · {quickOrder.trackingCode || quickOrder.shipment?.trackingCode || "—"}</p></div>
-              <button type="button" onClick={() => setQuickOrder(null)} className="rounded-xl border px-3 py-2 text-sm">Đóng ✕</button>
+              <div>
+                <h2 className="text-xl font-bold">
+                  Xem nhanh đơn {quickOrder.orderCode || ""}
+                </h2>
+                <p className="mt-1 text-sm text-neutral-500">
+                  {quickOrder.carrierName || quickOrder.carrier || "HVC"} ·{" "}
+                  {quickOrder.trackingCode ||
+                    quickOrder.shipment?.trackingCode ||
+                    "—"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickOrder(null)}
+                className="rounded-xl border px-3 py-2 text-sm"
+              >
+                Đóng ✕
+              </button>
             </div>
-            {quickOrderLoading ? <p className="mt-3 text-sm text-neutral-500">Đang tải chi tiết đơn...</p> : null}
+            {quickOrderLoading ? (
+              <p className="mt-3 text-sm text-neutral-500">
+                Đang tải chi tiết đơn...
+              </p>
+            ) : null}
             <div className="mt-5 grid gap-3 rounded-xl bg-neutral-50 p-4 text-sm sm:grid-cols-2">
-              <div>Khách hàng: <b>{quickOrder.customerName || "—"}</b></div>
-              <div>SĐT: <b>{quickOrder.customerPhone || "—"}</b></div>
-              <div>Ngày tạo đơn: <b>{formatDateTime(quickOrder.orderCreatedAt || quickOrder.createdAt)}</b></div>
-              <div>Trạng thái thanh toán: <b>{paymentStatusLabel(quickOrder.paymentStatus || "")}</b></div>
-              <div>COD: <b>{currency(quickOrder.codAmount ?? quickOrder.shipment?.codAmount ?? 0)}</b></div>
-              <div>Phí ship: <b>{currency(quickOrder.shippingFee ?? quickOrder.shipment?.shippingFee ?? 0)}</b></div>
-              <div>Phiếu đối soát: <b>Chưa tạo</b></div>
+              <div>
+                Khách hàng: <b>{quickOrder.customerName || "—"}</b>
+              </div>
+              <div>
+                SĐT: <b>{quickOrder.customerPhone || "—"}</b>
+              </div>
+              <div>
+                Ngày tạo đơn:{" "}
+                <b>
+                  {formatDateTime(
+                    quickOrder.orderCreatedAt || quickOrder.createdAt,
+                  )}
+                </b>
+              </div>
+              <div>
+                Trạng thái thanh toán:{" "}
+                <b>{paymentStatusLabel(quickOrder.paymentStatus || "")}</b>
+              </div>
+              <div>
+                COD:{" "}
+                <b>
+                  {currency(
+                    quickOrder.codAmount ?? quickOrder.shipment?.codAmount ?? 0,
+                  )}
+                </b>
+              </div>
+              <div>
+                Phí ship:{" "}
+                <b>
+                  {currency(
+                    quickOrder.shippingFee ??
+                      quickOrder.shipment?.shippingFee ??
+                      0,
+                  )}
+                </b>
+              </div>
+              <div>
+                Phiếu đối soát: <b>Chưa tạo</b>
+              </div>
             </div>
             <h3 className="mt-5 font-semibold">Chi tiết nguồn tiền đơn gốc</h3>
             <div className="mt-2 rounded-xl border text-sm">
-              {(quickOrder.payments || []).filter((p: any) => ["PAID", "PARTIAL"].includes(String(p.status || "PAID"))).map((p: any, i: number) => (
-                <div key={p.id || i} className="flex justify-between gap-3 border-b p-3 last:border-0">
-                  <span>{p.paymentSource?.name || p.name || p.method || "Chưa xác định nguồn"}</span><b>{currency(p.amount)}</b>
+              {(quickOrder.payments || [])
+                .filter((p: any) =>
+                  ["PAID", "PARTIAL"].includes(String(p.status || "PAID")),
+                )
+                .map((p: any, i: number) => (
+                  <div
+                    key={p.id || i}
+                    className="flex justify-between gap-3 border-b p-3 last:border-0"
+                  >
+                    <span>
+                      {p.paymentSource?.name ||
+                        p.name ||
+                        p.method ||
+                        "Chưa xác định nguồn"}
+                    </span>
+                    <b>{currency(p.amount)}</b>
+                  </div>
+                ))}
+              {!(quickOrder.payments || []).length ? (
+                <div className="p-3 text-neutral-500">
+                  Chưa có dòng thanh toán liên kết đơn
                 </div>
-              ))}
-              {!(quickOrder.payments || []).length ? <div className="p-3 text-neutral-500">Chưa có dòng thanh toán liên kết đơn</div> : null}
+              ) : null}
             </div>
-            <button type="button" onClick={() => openOrder(quickOrder)} className="mt-4 rounded-xl bg-black px-4 py-2 text-sm text-white">Mở đơn gốc</button>
+            <button
+              type="button"
+              onClick={() => openOrder(quickOrder)}
+              className="mt-4 rounded-xl bg-black px-4 py-2 text-sm text-white"
+            >
+              Mở đơn gốc
+            </button>
           </div>
         </div>
       ) : null}
 
       {voucherDetail ? (
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 p-4" onMouseDown={(e) => {if (e.target === e.currentTarget) setVoucherDetail(null);}}>
+        <div
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setVoucherDetail(null);
+          }}
+        >
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
-              <div><h2 className="text-xl font-bold">Phiếu đối soát {voucherDetail.code || ""}</h2><p className="text-sm text-neutral-500">{voucherDetail.carrier || "Hãng vận chuyển"} · {voucherDetail.status || ""}</p></div>
-              <button onClick={() => setVoucherDetail(null)} className="rounded-lg border px-3 py-1.5">Đóng ✕</button>
+              <div>
+                <h2 className="text-xl font-bold">
+                  Phiếu đối soát {voucherDetail.code || ""}
+                </h2>
+                <p className="text-sm text-neutral-500">
+                  {voucherDetail.carrier || "Hãng vận chuyển"} ·{" "}
+                  {voucherDetail.status || ""}
+                </p>
+              </div>
+              <button
+                onClick={() => setVoucherDetail(null)}
+                className="rounded-lg border px-3 py-1.5"
+              >
+                Đóng ✕
+              </button>
             </div>
-            {voucherDetailLoading ? <p className="py-8 text-center">Đang tải phiếu...</p> : (
+            {voucherDetailLoading ? (
+              <p className="py-8 text-center">Đang tải phiếu...</p>
+            ) : (
               <>
                 <div className="mt-5 grid gap-3 rounded-2xl bg-neutral-50 p-4 text-sm sm:grid-cols-2">
-                  <div>Mã đơn: <b>{voucherDetail.orderCode || "—"}</b></div>
-                  <div>Mã vận đơn: <b>{voucherDetail.trackingCode || "—"}</b></div>
-                  <div>Khách hàng: <b>{voucherDetail.customerName || "—"}</b></div>
-                  <div>Người tạo phiếu: <b>{voucherDetail.createdByName || "Chưa ghi nhận"}</b></div>
-                  <div>Người đối soát/xác nhận: <b>{voucherDetail.confirmedByName || (voucherDetail.confirmedAt ? "Không có tên trong dữ liệu cũ" : "Chưa xác nhận")}</b></div>
-                  <div>Ngày tạo phiếu: <b>{formatDateTime(voucherDetail.createdAt)}</b></div>
-                  <div>Ngày đối soát: <b>{formatDateTime(voucherDetail.confirmedAt)}</b></div>
-                  <div>Ngày thanh toán: <b>{formatDateTime(voucherDetail.paidAt)}</b></div>
-                  <div>Người thanh toán: <b>{voucherDetail.paidByName || "—"}</b></div>
+                  <div>
+                    Mã đơn: <b>{voucherDetail.orderCode || "—"}</b>
+                  </div>
+                  <div>
+                    Mã vận đơn: <b>{voucherDetail.trackingCode || "—"}</b>
+                  </div>
+                  <div>
+                    Khách hàng: <b>{voucherDetail.customerName || "—"}</b>
+                  </div>
+                  <div>
+                    Người tạo phiếu:{" "}
+                    <b>{voucherDetail.createdByName || "Chưa ghi nhận"}</b>
+                  </div>
+                  <div>
+                    Người đối soát/xác nhận:{" "}
+                    <b>
+                      {voucherDetail.confirmedByName ||
+                        (voucherDetail.confirmedAt
+                          ? "Không có tên trong dữ liệu cũ"
+                          : "Chưa xác nhận")}
+                    </b>
+                  </div>
+                  <div>
+                    Ngày tạo phiếu:{" "}
+                    <b>{formatDateTime(voucherDetail.createdAt)}</b>
+                  </div>
+                  <div>
+                    Ngày đối soát:{" "}
+                    <b>{formatDateTime(voucherDetail.confirmedAt)}</b>
+                  </div>
+                  <div>
+                    Ngày thanh toán:{" "}
+                    <b>{formatDateTime(voucherDetail.paidAt)}</b>
+                  </div>
+                  <div>
+                    Người thanh toán: <b>{voucherDetail.paidByName || "—"}</b>
+                  </div>
                 </div>
                 <div className="mt-4 grid grid-cols-3 gap-2 text-center text-sm">
-                  <div className="rounded-xl border p-3">COD hệ thống<div className="font-bold">{currency(voucherDetail.codAmount)}</div></div>
-                  <div className="rounded-xl border p-3">Đã thanh toán<div className="font-bold text-emerald-700">{currency(voucherDetail.paidAmount)}</div></div>
-                  <div className="rounded-xl border p-3">Phí ship<div className="font-bold">{currency(voucherDetail.shippingFee)}</div></div>
-                </div>
-                <h3 className="mt-5 font-semibold">Phân bổ nguồn tiền trên phiếu đối soát</h3>
-                <div className="mt-2 overflow-hidden rounded-xl border text-sm">
-                  {(voucherDetail.paymentRows?.payments || []).map((p: any, i: number) => (
-                    <div key={`${p.paymentSourceId || i}`} className="flex justify-between border-b p-3 last:border-0">
-                      <span>{p.paymentSourceName || "Nguồn tiền"}</span><b>{currency(p.amount)}</b>
+                  <div className="rounded-xl border p-3">
+                    COD hệ thống
+                    <div className="font-bold">
+                      {currency(voucherDetail.codAmount)}
                     </div>
-                  ))}
-                  {!voucherDetail.paymentRows?.payments?.length ? <div className="p-3 text-neutral-500">Chưa phân bổ nguồn tiền trên phiếu</div> : null}
-                  {voucherDetail.paymentRows?.shippingFeeSettlement?.payer === "SHOP" ? (
-                    <div className="flex justify-between bg-neutral-50 p-3"><span>Chi phí ship · {voucherDetail.paymentRows.shippingFeeSettlement.paymentSourceName || "Nguồn chưa rõ"}</span><b>{currency(voucherDetail.paymentRows.shippingFeeSettlement.amount)}</b></div>
+                  </div>
+                  <div className="rounded-xl border p-3">
+                    Đã thanh toán
+                    <div className="font-bold text-emerald-700">
+                      {currency(voucherDetail.paidAmount)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border p-3">
+                    Phí ship
+                    <div className="font-bold">
+                      {currency(voucherDetail.shippingFee)}
+                    </div>
+                  </div>
+                </div>
+                <h3 className="mt-5 font-semibold">
+                  Phân bổ nguồn tiền trên phiếu đối soát
+                </h3>
+                <div className="mt-2 overflow-hidden rounded-xl border text-sm">
+                  {(voucherDetail.paymentRows?.payments || []).map(
+                    (p: any, i: number) => (
+                      <div
+                        key={`${p.paymentSourceId || i}`}
+                        className="flex justify-between border-b p-3 last:border-0"
+                      >
+                        <span>{p.paymentSourceName || "Nguồn tiền"}</span>
+                        <b>{currency(p.amount)}</b>
+                      </div>
+                    ),
+                  )}
+                  {!voucherDetail.paymentRows?.payments?.length ? (
+                    <div className="p-3 text-neutral-500">
+                      Chưa phân bổ nguồn tiền trên phiếu
+                    </div>
+                  ) : null}
+                  {voucherDetail.paymentRows?.shippingFeeSettlement?.payer ===
+                  "SHOP" ? (
+                    <div className="flex justify-between bg-neutral-50 p-3">
+                      <span>
+                        Chi phí ship ·{" "}
+                        {voucherDetail.paymentRows.shippingFeeSettlement
+                          .paymentSourceName || "Nguồn chưa rõ"}
+                      </span>
+                      <b>
+                        {currency(
+                          voucherDetail.paymentRows.shippingFeeSettlement
+                            .amount,
+                        )}
+                      </b>
+                    </div>
                   ) : null}
                 </div>
-                <h3 className="mt-5 font-semibold">Nguồn tiền đã ghi trên đơn gốc</h3>
+                <h3 className="mt-5 font-semibold">
+                  Nguồn tiền đã ghi trên đơn gốc
+                </h3>
                 <div className="mt-2 overflow-hidden rounded-xl border text-sm">
-                  {(voucherDetail.orderPayments || []).map((p: any) => <div key={p.id} className="flex justify-between gap-3 border-b p-3 last:border-0"><span>{p.name}<span className="ml-2 text-xs text-neutral-500">{formatDateTime(p.paidAt)}</span></span><b>{currency(p.amount)}</b></div>)}
-                  {!(voucherDetail.orderPayments || []).length ? <p className="p-3 text-neutral-500">Chưa có dòng thanh toán liên kết đơn gốc</p> : null}
+                  {(voucherDetail.orderPayments || []).map((p: any) => (
+                    <div
+                      key={p.id}
+                      className="flex justify-between gap-3 border-b p-3 last:border-0"
+                    >
+                      <span>
+                        {p.name}
+                        <span className="ml-2 text-xs text-neutral-500">
+                          {formatDateTime(p.paidAt)}
+                        </span>
+                      </span>
+                      <b>{currency(p.amount)}</b>
+                    </div>
+                  ))}
+                  {!(voucherDetail.orderPayments || []).length ? (
+                    <p className="p-3 text-neutral-500">
+                      Chưa có dòng thanh toán liên kết đơn gốc
+                    </p>
+                  ) : null}
                 </div>
-                <div className="mt-4 rounded-xl bg-neutral-50 p-3 text-sm">Ghi chú: {voucherDetail.note || "—"}</div>
-                {voucherDetail.orderId ? <button className="mt-4 rounded-xl bg-black px-4 py-2 text-sm text-white" onClick={() => openOrder({orderId:voucherDetail.orderId,orderCode:voucherDetail.orderCode})}>Mở đơn gốc</button> : null}
+                <div className="mt-4 rounded-xl bg-neutral-50 p-3 text-sm">
+                  Ghi chú: {voucherDetail.note || "—"}
+                </div>
+                {voucherDetail.orderId ? (
+                  <button
+                    className="mt-4 rounded-xl bg-black px-4 py-2 text-sm text-white"
+                    onClick={() =>
+                      openOrder({
+                        orderId: voucherDetail.orderId,
+                        orderCode: voucherDetail.orderCode,
+                      })
+                    }
+                  >
+                    Mở đơn gốc
+                  </button>
+                ) : null}
               </>
             )}
           </div>
@@ -1661,10 +2391,22 @@ export default function LocalDeliveryReconciliationPage() {
 }
 
 function getLocalRowKey(row: any) {
-  return String(row?.shipmentId || row?.orderId || row?.trackingCode || row?.orderCode || "");
+  return String(
+    row?.shipmentId ||
+      row?.orderId ||
+      row?.trackingCode ||
+      row?.orderCode ||
+      "",
+  );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
   return (
     <div>
       <p className="mb-2 text-xs font-medium text-neutral-500">{label}</p>
@@ -1686,7 +2428,9 @@ function Filter({
     <button
       onClick={onClick}
       className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${
-        active ? "bg-black text-white" : "border border-neutral-200 bg-white text-neutral-700"
+        active
+          ? "bg-black text-white"
+          : "border border-neutral-200 bg-white text-neutral-700"
       }`}
     >
       {children}
