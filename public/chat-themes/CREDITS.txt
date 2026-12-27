@@ -1,0 +1,31 @@
+THE 1970 · 24 Chat Themes
+Artwork credits · Creative Commons Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Hero Patterns by Steve Schoger https://heropatterns.com/ via hero-patterns 2.1.0
+Twemoji © Twitter, Inc. and other contributors https://github.com/jdecked/twemoji via @iconify-json/twemoji
+Adaptations include recoloring, resizing, arranging, blending and WebP conversion.
+
+t01.webp · Mèo lười · Hero Patterns / polkaDots · Twemoji / cat-face yarn fish paw-prints
+t02.webp · Cún con · Hero Patterns / wiggle · Twemoji / dog-face bone paw-prints tennis
+t03.webp · Thỏ trên mây · Hero Patterns / endlessClouds · Twemoji / rabbit-face crescent-moon cloud sparkles
+t04.webp · Gấu trúc · Hero Patterns / bamboo · Twemoji / panda herb leaf-fluttering-in-wind rice-ball
+t05.webp · Vườn anh đào · Hero Patterns / fourPointStars · Twemoji / cherry-blossom butterfly pink-heart fallen-leaf
+t06.webp · Biển mùa hè · Hero Patterns / current · Twemoji / dolphin tropical-fish spouting-whale spiral-shell
+t07.webp · Chuyến bay đêm · Hero Patterns / glamorous · Twemoji / rocket ringed-planet crescent-moon shooting-star
+t08.webp · Mơ kẹo ngọt · Hero Patterns / randomShapes · Twemoji / unicorn rainbow lollipop candy
+t09.webp · Quán cà phê · Hero Patterns / graphPaper · Twemoji / hot-beverage croissant cookie chocolate-bar
+t10.webp · Đêm nhạc · Hero Patterns / signal · Twemoji / headphone musical-notes guitar microphone
+t11.webp · Cắm trại · Hero Patterns / topography · Twemoji / camping evergreen-tree mountain sunrise-over-mountains
+t12.webp · Trái tim · Hero Patterns / bubbles · Twemoji / red-heart love-letter ribbon revolving-hearts
+t13.webp · Tiệm may 1970 · Hero Patterns / diagonalLines · Twemoji / jeans thread scissors t-shirt
+t14.webp · Đường xa · Hero Patterns / rails · Twemoji / motorcycle sunglasses fuel-pump chequered-flag
+t15.webp · Đảo nhiệt đới · Hero Patterns / overcast · Twemoji / palm-tree coconut pineapple sun
+t16.webp · Mùa lễ hội · Hero Patterns / slantedStars · Twemoji / christmas-tree snowflake wrapped-gift snowman
+t17.webp · Sóng Nhật · Hero Patterns / overlappingCircles
+t18.webp · Địa hình · Hero Patterns / topography
+t19.webp · Dệt cổ điển · Hero Patterns / houndstooth
+t20.webp · Quỹ đạo · Hero Patterns / jupiter
+t21.webp · Rừng trúc · Hero Patterns / bamboo
+t22.webp · Gạch Lisbon · Hero Patterns / lisbon
+t23.webp · Mạch điện · Hero Patterns / circuitBoard
+t24.webp · Đường nét · Hero Patterns / linesInMotion

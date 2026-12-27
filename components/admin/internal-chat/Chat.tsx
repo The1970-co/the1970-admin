@@ -12,6 +12,9 @@ import {
 import { createPortal } from "react-dom";
 import {
   BellOff,
+  Bell,
+  Pencil,
+  Link2,
   MessageCircleMore,
   Store,
   Users,
@@ -50,6 +53,15 @@ import { useAuth } from "@/components/admin/auth/AuthProvider";
 import Link from "next/link";
 type Person = { id: string; name: string };
 type Room = {
+  originalTitle?: string;
+  theme?: string;
+  emoji?: string;
+  names?: Record<string, string>;
+  approval?: boolean;
+  pending?: Record<string, string>;
+  photo?: string;
+  muted?: boolean;
+
   reportOnly?: boolean;
   branch?: string;
   preview?: string;
@@ -543,7 +555,7 @@ function Desktop() {
   const play = useChatAlert(false);
   const prefs = preferences(data?.me || "");
   const unread = (data?.rooms || [])
-    .filter((r) => r.unread && !prefs.mute.includes(r.id))
+    .filter((r) => r.unread && !(r.muted ?? prefs.mute.includes(r.id)))
     .sort((a, b) => (b.lastId || 0) - (a.lastId || 0));
   const count = unread.reduce((s, r) => s + r.unread, 0);
   useEffect(() => {
@@ -691,7 +703,7 @@ function Desktop() {
                           title={r.title}
                           className="flex shrink-0 items-center gap-1 rounded-full border border-neutral-200 bg-white p-1.5 text-xs shadow"
                         >
-                          <Face name={r.title} kind={r.kind} small />
+                          <RoomFace room={r} small />
                           <span className="max-w-24 truncate">{r.title}</span>
                         </button>
                       )
@@ -891,7 +903,7 @@ function Widget({
   }, [open, mobile]);
   const mute = preferences(data?.me || "").mute;
   const unread = (data?.rooms || [])
-    .filter((r) => r.unread && !mute.includes(r.id))
+    .filter((r) => r.unread && !(r.muted ?? mute.includes(r.id)))
     .sort((a, b) => (b.lastId || 0) - (a.lastId || 0));
   const n = unread.reduce((sum, r) => sum + r.unread, 0);
   const playAlert = useChatAlert(mobile);
@@ -952,7 +964,7 @@ function Widget({
           className="flex min-w-0 flex-1 items-center gap-3 p-1 text-left"
           onClick={() => go(active.id)}
         >
-          <Face name={active.title} kind={active.kind} />
+          <RoomFace room={active} />
           <span className="min-w-0 flex-1">
             <strong className="block truncate">{active.title}</strong>
             <span className="block truncate text-[13px] text-neutral-600">
@@ -1132,6 +1144,842 @@ function avatarName(n: string) {
     .join("")
     .toUpperCase();
 }
+const palettes: Record<string, [string, string, string]> = {
+  blue: ["Xanh dương", "#1769de", "#f4f8ff"],
+  plum: ["Tím", "#7236c7", "#f9f5ff"],
+  forest: ["Xanh rêu", "#08745a", "#f0faf6"],
+  berry: ["Đỏ mận", "#bc254b", "#fff4f7"],
+  amber: ["Hổ phách", "#aa4b0c", "#fff8ef"],
+  ink: ["Than", "#27272a", "#f5f5f6"],
+  t01: ["Obsidian", "#504943", "#363538"],
+  t02: ["Midnight", "#315477", "#1c3c61"],
+  t03: ["Bordeaux", "#843e4c", "#561426"],
+  t04: ["British Racing", "#226155", "#144839"],
+  t05: ["Champagne", "#78532f", "#785539"],
+  t06: ["Titanium", "#43556a", "#435161"],
+  t07: ["Petrol", "#245764", "#0c4552"],
+  t08: ["Black Gold", "#73522e", "#322d26"],
+  t09: ["Portico", "#775849", "#c49e7d"],
+  t10: ["Riviera", "#29536a", "#94b4b4"],
+  t11: ["Brutalism", "#45494a", "#a9a7a2"],
+  t12: ["Kyoto", "#545d46", "#88977d"],
+  t13: ["Palazzo", "#75412e", "#b55d41"],
+  t14: ["Gallery", "#49443d", "#a59886"],
+  t15: ["Alpine", "#39485b", "#76889c"],
+  t16: ["Dune", "#865739", "#c08758"],
+  t17: ["Carrara", "#68615a", "#c8c3bc"],
+  t18: ["Walnut", "#78412b", "#5f3722"],
+  t19: ["Pinstripe", "#374969", "#233757"],
+  t20: ["Cognac", "#82462c", "#8c5028"],
+  t21: ["Cashmere", "#756048", "#bfa98f"],
+  t22: ["Denim", "#2d537f", "#264569"],
+  t23: ["Verde Alpi", "#2c564c", "#184737"],
+  t24: ["Graphite", "#44444b", "#39393f"],
+};
+function wallpaper(id: string, thumb = false) {
+  const bg = palettes[id]?.[2] || "#fff";
+  return /^t(0[1-9]|1[0-9]|2[0-4])$/.test(id)
+    ? bg +
+        ' url("/chat-atelier/' +
+        (thumb ? "mini/" : "") +
+        id +
+        '.webp") center / cover no-repeat'
+    : bg;
+}
+function ThemePicker({
+  room,
+  save,
+  cancel,
+}: {
+  room: Room;
+  save: (id: string) => void;
+  cancel: () => void;
+}) {
+  const active = room.theme || "blue";
+  const [id, select] = useState(active);
+  const [label, color] = palettes[id] || palettes.blue;
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row-reverse sm:items-start">
+      <div className="sticky -top-1 z-10 flex flex-col gap-2 rounded-2xl bg-white p-2 shadow-sm sm:w-1/2">
+        <div
+          className="flex min-h-32 flex-col justify-center gap-2 rounded-xl p-3 text-[13px] sm:min-h-80"
+          style={{ background: wallpaper(id) }}
+        >
+          <div
+            className="max-w-[84%] self-end rounded-2xl rounded-br-md px-3 py-2 text-white"
+            style={{ background: color }}
+          >
+            Bộ sưu tập mới đã về kho.
+          </div>
+          <div className="max-w-[84%] self-start rounded-2xl rounded-bl-md bg-white px-3 py-2 shadow-sm">
+            Em nhận đủ rồi ạ.
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-1 px-1">
+          <b>{label}</b>
+          <span className="truncate text-xs text-neutral-500">
+            {room.title}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <button
+            className="min-h-11 flex-1 rounded-xl bg-neutral-100 font-medium"
+            onClick={cancel}
+          >
+            Hủy
+          </button>
+          <button
+            className="min-h-11 flex-[2] rounded-xl font-semibold text-white disabled:opacity-60"
+            style={{ backgroundColor: color }}
+            disabled={id === active}
+            onClick={() => save(id)}
+          >
+            {id === active ? "Đang dùng" : "Áp dụng cho nhóm"}
+          </button>
+        </div>
+      </div>
+      <div className="min-w-0 flex-1 pb-3">
+        {[
+          "01   /   Ánh sáng",
+          "02   /   Không gian",
+          "03   /   Chất liệu",
+          "Màu đơn",
+        ].map((label, i) => (
+          <div key={label}>
+            <h3 className="mb-2 mt-3 text-[11px] uppercase tracking-[.14em] text-stone-600 font-semibold">
+              {label}
+            </h3>
+            <div className="grid grid-cols-2 gap-2">
+              {Object.entries(palettes)
+                .filter(([k]) =>
+                  i === 3
+                    ? !k.startsWith("t")
+                    : k.startsWith("t") &&
+                      Math.floor((Number(k.slice(1)) - 1) / 8) === i,
+                )
+                .map(([k, [name, tint]]) => (
+                  <button
+                    key={k}
+                    aria-pressed={id === k}
+                    onClick={() => select(k)}
+                    className="overflow-hidden rounded-xl border-2 bg-white text-left"
+                    style={{ borderColor: id === k ? tint : "transparent" }}
+                  >
+                    <span
+                      style={{ background: wallpaper(k, true) }}
+                      className="flex h-20 items-end justify-end p-2"
+                    >
+                      <span
+                        className="grid size-5 place-items-center rounded-full border border-white/80 text-xs text-white shadow-sm"
+                        style={{ background: tint }}
+                      >
+                        {id === k ? "✓" : ""}
+                      </span>
+                    </span>
+                    <span className="block truncate px-2 py-1.5 text-xs font-medium">
+                      {name}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RoomFace({
+  room: r,
+  small = false,
+  large = false,
+}: {
+  room: Room;
+  small?: boolean;
+  large?: boolean;
+}) {
+  const [url, set] = useState("");
+  useEffect(() => {
+    set("");
+    if (!r.photo) return;
+    let live = true;
+    apiJson<{ url: string }>(root + "/" + r.id + "/photo", {
+      cache: "no-store",
+    })
+      .then((v) => {
+        if (live) set(v.url);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [r.photo, r.id]);
+  if (url)
+    return (
+      <img
+        alt={r.title}
+        src={url}
+        onError={() => set("")}
+        className={
+          "shrink-0 rounded-full object-cover " +
+          (large ? "size-20" : small ? "size-7" : "size-10")
+        }
+      />
+    );
+  if (large)
+    return (
+      <span
+        className="grid size-20 shrink-0 place-items-center rounded-full text-2xl font-bold text-white"
+        style={{ background: palettes[r.theme || "blue"]?.[1] }}
+      >
+        {avatarName(r.title)}
+      </span>
+    );
+  return <Face name={r.title} kind={r.kind} small={small} />;
+}
+async function portrait(file: File) {
+  if (!file.type.startsWith("image/") || file.size > 15 * 1024 * 1024)
+    throw Error("Chọn ảnh tối đa 15 MB.");
+  const img = new Image(),
+    url = URL.createObjectURL(file);
+  try {
+    img.src = url;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = c.height = 384;
+    const size = Math.min(img.naturalHeight, img.naturalWidth);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 384, 384);
+    ctx.drawImage(
+      img,
+      (img.naturalWidth - size) / 2,
+      (img.naturalHeight - size) / 2,
+      size,
+      size,
+      0,
+      0,
+      384,
+      384,
+    );
+    return await new Promise<Blob>((ok, bad) =>
+      c.toBlob(
+        (blob) => (blob ? ok(blob) : bad(Error("Không đọc được ảnh."))),
+        "image/jpeg",
+        0.87,
+      ),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function ConversationInfo({
+  r,
+  data,
+  close,
+  rename,
+  edit,
+  search,
+  mode,
+  starred,
+  favorite,
+  archived,
+  archive,
+  muted,
+  clearMute,
+  bulk,
+}: {
+  r: Room;
+  data: State;
+  close: () => void;
+  rename: boolean;
+  edit: () => void;
+  search: () => void;
+  mode: (v: string) => void;
+  starred: boolean;
+  favorite: () => void;
+  archived: boolean;
+  archive: () => void;
+  muted: boolean;
+  clearMute: () => void;
+  bulk: () => void;
+}) {
+  const group = r.kind === "group",
+    system = !group && r.kind !== "dm",
+    manage = r.kind !== "dm" && data.admin;
+  const [roster, setRoster] = useState<string[] | null>(null);
+  const [rosterError, setRosterError] = useState(false);
+  useEffect(() => {
+    if (!system) return;
+    let live = true;
+    setRoster(null);
+    setRosterError(false);
+    apiJson<string[]>(root + "/" + r.id + "/roster", { cache: "no-store" })
+      .then((ids) => {
+        if (!Array.isArray(ids)) throw new Error();
+        if (live) setRoster(ids);
+      })
+      .catch(() => {
+        if (live) setRosterError(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [system, r.id]);
+  const members = system ? roster || [] : r.members;
+  const dialog = useRef<HTMLDialogElement>(null),
+    picker = useRef<HTMLInputElement>(null);
+  const [view, go] = useState(rename ? "Đổi tên đoạn chat" : ""),
+    [value, change] = useState(r.title),
+    [term, find] = useState(""),
+    [person, choose] = useState(""),
+    [busy, wait] = useState(false),
+    [error, fail] = useState(""),
+    [note, tell] = useState("");
+  const names = new Map(data.people.map((x) => [x.id, x.name]));
+  const name = (id: string) => names.get(id) || "Tài khoản cũ";
+  const pending = Object.entries(r.pending || {});
+  const current = palettes[r.theme || "blue"] || palettes.blue;
+  function page(v: string) {
+    go(v);
+    find("");
+    fail("");
+    tell("");
+    choose("");
+    change(r.title);
+  }
+  useEffect(() => {
+    const d = dialog.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  async function save(
+    action: string,
+    v?: string | boolean,
+    staff?: string,
+    file?: File,
+  ) {
+    if (busy) return;
+    wait(true);
+    fail("");
+    tell("");
+    try {
+      let payload: FormData | Record<string, unknown> = {
+        action,
+        value: v,
+        staff,
+      };
+      if (file) {
+        const f = new FormData();
+        f.set("action", "photo");
+        f.set("file", await portrait(file), "avatar.jpg");
+        payload = f;
+      }
+      const res =
+        action === "rename"
+          ? await post("/" + r.id + "/rename", { title: v })
+          : await post("/" + r.id + "/customize", payload);
+      if (action === "mute") clearMute();
+      refreshAll();
+      page("");
+      tell(
+        res?.queued
+          ? "Đã gửi yêu cầu cho Admin."
+          : action === "mute"
+            ? v
+              ? "Đã tắt thông báo cho phòng này."
+              : "Đã bật thông báo."
+            : "Đã lưu thay đổi.",
+      );
+    } catch (e) {
+      fail((e as Error).message || "Không lưu được thay đổi.");
+    } finally {
+      wait(false);
+    }
+  }
+  const item =
+    "flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium hover:bg-neutral-100 disabled:opacity-50";
+  const section =
+    "rounded-2xl border border-black/5 bg-white p-1 [&>summary]:cursor-pointer [&>summary]:px-3 [&>summary]:py-3 [&>summary]:font-semibold";
+  const input =
+    "w-full rounded-xl border border-neutral-200 bg-white px-3 py-3 text-base outline-blue-500";
+  const quick =
+    "flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-xl px-1 py-2 text-xs font-medium hover:bg-neutral-100 [&>svg]:size-10 [&>svg]:rounded-full [&>svg]:bg-neutral-100 [&>svg]:p-2.5";
+  return createPortal(
+    <dialog
+      ref={dialog}
+      style={view === "Đổi chủ đề" ? { width: "min(760px, 100vw)" } : undefined}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) view ? page("") : close();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) close();
+      }}
+      aria-label="Thông tin đoạn chat"
+      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(400px,100vw)] max-w-none overflow-hidden border-0 bg-[#f5f5f7] p-0 text-sm text-neutral-900 shadow-2xl backdrop:bg-black/20"
+    >
+      <div className="flex h-full flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+        <header className="flex shrink-0 items-center gap-2 border-b border-black/5 bg-white px-3 py-3">
+          {view && (
+            <button
+              aria-label="Quay lại"
+              className={btn}
+              disabled={busy}
+              onClick={() => page("")}
+            >
+              <ArrowLeft size={19} />
+            </button>
+          )}
+          <strong className="flex-1 px-1 text-base">
+            {view || "Thông tin đoạn chat"}
+          </strong>
+          <button
+            className={btn}
+            aria-label="Đóng"
+            disabled={busy}
+            onClick={close}
+          >
+            <X size={20} />
+          </button>
+        </header>
+        <div
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-6"
+          key={view}
+        >
+          <fieldset disabled={busy} className="min-w-0 space-y-3 pt-3">
+            <input
+              hidden
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              ref={picker}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void save("photo", undefined, undefined, f);
+              }}
+            />
+            {(!view || view === "Đổi tên đoạn chat") && (
+              <div className="flex flex-col items-center rounded-2xl border border-black/5 bg-white p-4">
+                <RoomFace room={r} large />
+                <strong className="mt-2 max-w-full break-words text-center text-lg">
+                  {r.title}
+                </strong>
+                <span className="text-xs text-neutral-500">
+                  {r.originalTitle ||
+                    (group ? members.length + " thành viên" : types[r.kind])}
+                </span>
+                {!view && (
+                  <div className="mt-3 flex w-full items-start justify-center">
+                    <button
+                      className={quick}
+                      onClick={() => void save("mute", !muted)}
+                    >
+                      {muted ? <Bell /> : <BellOff />}
+                      {muted ? "Bật thông báo" : "Tắt thông báo"}
+                    </button>
+                    <button className={quick} onClick={search}>
+                      <Search />
+                      Tìm kiếm
+                    </button>
+                    <button className={quick} onClick={favorite}>
+                      <Star fill={starred ? "#f3b53a" : "none"} />
+                      {starred ? "Bỏ ưu tiên" : "Ưu tiên"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {!view && (
+              <>
+                {manage && (
+                  <button
+                    className={item + " bg-white font-semibold text-blue-700"}
+                    onClick={() => page("Đổi tên đoạn chat")}
+                  >
+                    <Pencil size={18} />
+                    Đổi tên đoạn chat
+                  </button>
+                )}
+                {manage && pending.length > 0 && (
+                  <div className="rounded-xl bg-blue-50 p-3">
+                    <strong>Chờ duyệt · {pending.length}</strong>
+                    {pending.map(([id, by]) => (
+                      <div key={id} className="mt-2 flex items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          {name(id)}
+                          <small className="block text-neutral-500">
+                            {name(by)} mời
+                          </small>
+                        </div>
+                        <button
+                          className={btn}
+                          onClick={() => void save("reject", undefined, id)}
+                        >
+                          Từ chối
+                        </button>
+                        <button
+                          className={primary}
+                          onClick={() => void save("approve", undefined, id)}
+                        >
+                          Duyệt
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <details open className={section}>
+                  <summary>Thông tin về đoạn chat</summary>
+                  <button className={item} onClick={() => mode("pin")}>
+                    <Pin size={18} />
+                    Xem tin nhắn đã ghim
+                  </button>
+                  <button className={item} onClick={() => mode("task")}>
+                    <ClipboardList size={18} />
+                    Công việc
+                  </button>
+                  {r.kind === "finance" && (
+                    <button className={item} onClick={() => mode("my-shifts")}>
+                      <Wallet size={18} />
+                      Báo cáo của tôi
+                    </button>
+                  )}
+                  {data.admin && (
+                    <button className={item} onClick={bulk}>
+                      <CheckCheck size={18} />
+                      Chọn nhiều tin nhắn
+                    </button>
+                  )}
+                </details>
+                {manage && (
+                  <details open className={section}>
+                    <summary>Tùy chỉnh đoạn chat</summary>
+                    <button
+                      className={item}
+                      onClick={() => picker.current?.click()}
+                    >
+                      <ImageIcon size={18} />
+                      Thay đổi ảnh nhóm
+                    </button>
+                    {r.photo && (
+                      <button
+                        className={item}
+                        onClick={() => void save("clearPhoto")}
+                      >
+                        Gỡ ảnh nhóm
+                      </button>
+                    )}
+                    <button className={item} onClick={() => page("Đổi chủ đề")}>
+                      <span
+                        className="size-5 rounded-full"
+                        style={{ background: current[1] }}
+                      />
+                      Đổi chủ đề
+                      <span className="ml-auto text-xs text-neutral-500">
+                        {current[0]}
+                      </span>
+                    </button>
+                    <button
+                      className={item}
+                      onClick={() => page("Đổi biểu tượng cảm xúc")}
+                    >
+                      <span>{r.emoji || "👍"}</span>Đổi biểu tượng cảm xúc
+                    </button>
+                    <button
+                      className={item}
+                      onClick={() => page("Chỉnh sửa biệt danh")}
+                    >
+                      <b>Aa</b>Chỉnh sửa biệt danh
+                    </button>
+                  </details>
+                )}
+                {manage && group && (
+                  <details open className={section}>
+                    <summary>Tùy chọn nhóm</summary>
+                    <button
+                      role="switch"
+                      aria-checked={r.approval !== false}
+                      className={item}
+                      onClick={() => page("Phê duyệt thành viên")}
+                    >
+                      <span className="flex-1">Cần Admin duyệt lời mời</span>
+                      <span
+                        className={
+                          "flex w-11 rounded-full p-1 " +
+                          (r.approval !== false
+                            ? "justify-end bg-blue-600"
+                            : "bg-neutral-300")
+                        }
+                      >
+                        <span className="size-4 rounded-full bg-white" />
+                      </span>
+                    </button>
+                  </details>
+                )}
+                {system && (
+                  <p className="px-3 py-2 text-xs text-neutral-500">
+                    {rosterError
+                      ? "Không tải được danh sách thành viên."
+                      : roster === null
+                        ? "Đang tải thành viên…"
+                        : "Thành viên tự cập nhật theo chi nhánh, phòng ban và quyền truy cập."}
+                  </p>
+                )}
+                {!!members.length && (
+                  <details open className={section}>
+                    <summary>Thành viên · {members.length}</summary>
+                    {manage && group && (
+                      <button
+                        className={item + " text-blue-700"}
+                        onClick={edit}
+                      >
+                        <Plus size={18} />
+                        Thêm hoặc quản lý thành viên
+                      </button>
+                    )}
+                    {group && !manage && r.send && (
+                      <button
+                        className={item + " text-blue-700"}
+                        onClick={() => page("Mời người vào nhóm")}
+                      >
+                        <Plus size={18} />
+                        Mời người vào nhóm
+                      </button>
+                    )}
+                    <div className="max-h-56 overflow-auto">
+                      {members.map((id) => (
+                        <div
+                          key={id}
+                          className="flex items-center gap-3 px-3 py-2"
+                        >
+                          <Face name={name(id)} small />
+                          <span className="min-w-0 break-words">
+                            {name(id)}
+                            {id === data.me ? " (bạn)" : ""}
+                            {r.names?.[id] && (
+                              <small className="block text-neutral-500">
+                                {r.names[id]}
+                              </small>
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+                <details open className={section}>
+                  <summary>Ảnh, tệp và liên kết</summary>
+                  <button className={item} onClick={() => mode("media")}>
+                    <ImageIcon size={18} />
+                    File phương tiện
+                  </button>
+                  <button className={item} onClick={() => mode("documents")}>
+                    <FileText size={18} />
+                    Tài liệu
+                  </button>
+                  <button className={item} onClick={() => mode("links")}>
+                    <Link2 size={18} />
+                    Liên kết
+                  </button>
+                </details>
+                <details className={section}>
+                  <summary>Quyền riêng tư</summary>
+                  <p className="px-3 pb-2 text-xs text-neutral-500">
+                    Tắt thông báo áp dụng cho cả web và thông báo đẩy của tài
+                    khoản này.
+                  </p>
+                  {["dm", "group"].includes(r.kind) && (
+                    <button className={item} onClick={archive}>
+                      {archived
+                        ? "Bỏ lưu trữ trên máy này"
+                        : "Lưu trữ trên máy này"}
+                    </button>
+                  )}
+                </details>
+              </>
+            )}
+            {view === "Đổi tên đoạn chat" && (
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (value.trim()) void save("rename", value.trim());
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label="Tên nhóm"
+                  className={input}
+                  maxLength={80}
+                  value={value}
+                  onChange={(e) => change(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  disabled={!value.trim() || value.trim() === r.title}
+                  className={primary + " w-full py-3"}
+                >
+                  Lưu tên nhóm
+                </button>
+                {system && (
+                  <div className="text-sm text-neutral-600">
+                    Kênh gốc · {r.originalTitle || r.title}
+                    {r.originalTitle && (
+                      <button
+                        type="button"
+                        className="mt-2 block font-semibold text-blue-700"
+                        onClick={() => void save("resetAlias")}
+                      >
+                        Khôi phục tên mặc định
+                      </button>
+                    )}
+                  </div>
+                )}
+              </form>
+            )}
+            {view === "Đổi chủ đề" && (
+              <ThemePicker
+                room={r}
+                cancel={() => page("")}
+                save={(k) => void save("theme", k)}
+              />
+            )}
+            {view === "Đổi biểu tượng cảm xúc" && (
+              <div className="grid grid-cols-4 gap-2">
+                {[
+                  "👍",
+                  "❤️",
+                  "🔥",
+                  "👏",
+                  "✅",
+                  "😂",
+                  "😍",
+                  "🎉",
+                  "👌",
+                  "💪",
+                  "🙏",
+                  "🚀",
+                ].map((x) => (
+                  <button
+                    className="rounded-xl bg-white p-4 text-2xl hover:bg-blue-50"
+                    key={x}
+                    onClick={() => void save("emoji", x)}
+                  >
+                    {x}
+                  </button>
+                ))}
+              </div>
+            )}
+            {view === "Phê duyệt thành viên" && (
+              <div className="space-y-3 rounded-xl bg-white p-4">
+                <p>
+                  {r.approval === false
+                    ? "Khi bật, Admin sẽ duyệt từng lời mời của nhân viên."
+                    : "Khi tắt, nhân viên trong nhóm có thể thêm người trực tiếp. Người mới có thể đọc toàn bộ lịch sử nhóm."}
+                </p>
+                <button
+                  className={primary}
+                  onClick={() => void save("approval", r.approval === false)}
+                >
+                  {r.approval === false ? "Bật phê duyệt" : "Tắt phê duyệt"}
+                </button>
+              </div>
+            )}
+            {(view === "Chỉnh sửa biệt danh" ||
+              view === "Mời người vào nhóm") && (
+              <>
+                {person ? (
+                  <>
+                    <b>{name(person)}</b>
+                    <input
+                      className={input}
+                      aria-label="Biệt danh"
+                      placeholder="Để trống để xóa biệt danh"
+                      value={value}
+                      maxLength={32}
+                      onChange={(e) => change(e.target.value)}
+                    />
+                    <button
+                      className={primary}
+                      onClick={() =>
+                        void save("nickname", value.trim(), person)
+                      }
+                    >
+                      Lưu biệt danh
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {system && (rosterError || !roster) && (
+                      <p>
+                        {rosterError
+                          ? "Không tải được danh sách thành viên."
+                          : "Đang tải thành viên…"}
+                      </p>
+                    )}
+                    {view === "Mời người vào nhóm" && (
+                      <p>
+                        {r.approval === false
+                          ? "Người được mời sẽ vào nhóm ngay."
+                          : "Admin cần duyệt lời mời."}{" "}
+                        Thành viên mới xem được toàn bộ lịch sử.
+                      </p>
+                    )}
+                    <input
+                      className={input}
+                      placeholder="Tìm nhân viên"
+                      value={term}
+                      onChange={(e) => find(e.target.value)}
+                    />
+                    {data.people
+                      .filter(
+                        (x) =>
+                          (view === "Chỉnh sửa biệt danh"
+                            ? members.includes(x.id)
+                            : !members.includes(x.id)) &&
+                          vn(x.name).includes(vn(term)),
+                      )
+                      .map((x) => (
+                        <button
+                          key={x.id}
+                          className={item + " bg-white"}
+                          onClick={() => {
+                            if (view === "Chỉnh sửa biệt danh") {
+                              choose(x.id);
+                              change(r.names?.[x.id] || "");
+                            } else if (
+                              window.confirm("Mời " + x.name + " vào nhóm?")
+                            )
+                              void save("invite", undefined, x.id);
+                          }}
+                        >
+                          <Face name={x.name} small />
+                          {x.name}
+                        </button>
+                      ))}
+                  </>
+                )}
+              </>
+            )}
+          </fieldset>
+        </div>
+        {(note || error || busy) && (
+          <div
+            role="status"
+            className={
+              "shrink-0 bg-white p-4 " +
+              (error ? "text-red-700" : "text-blue-700")
+            }
+          >
+            {busy ? "Đang lưu…" : error || note}
+          </div>
+        )}
+      </div>
+    </dialog>,
+    document.body,
+  );
+}
+
 function Face({
   name,
   kind = "",
@@ -1308,7 +2156,7 @@ function Inbox({
           (active ? "bg-[#eaf2ff] text-[#154b9e]" : "hover:bg-neutral-100")
         }
       >
-        <Face name={r.title} kind={r.kind} small={nested} />
+        <RoomFace room={r} small={nested} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1">
             <span
@@ -1316,7 +2164,7 @@ function Inbox({
                 "flex-1 truncate " + (r.unread ? "font-bold" : "font-semibold")
               }
             >
-              {nested
+              {nested && !r.originalTitle
                 ? r.kind === "branch"
                   ? "Trao đổi chung"
                   : r.reportOnly
@@ -1324,7 +2172,7 @@ function Inbox({
                     : types[r.kind]
                 : r.title}
             </span>
-            {prefs.mute.includes(r.id) && <BellOff size={12} />}
+            {(r.muted ?? prefs.mute.includes(r.id)) && <BellOff size={12} />}
             {stars.includes(r.id) && (
               <Star size={12} fill="#f1b54c" stroke="#e4a033" />
             )}
@@ -1369,7 +2217,9 @@ function Inbox({
   }
   const match = rooms.filter(
     (r) =>
-      vn(r.title + " " + (r.preview || "")).includes(vn(filter)) &&
+      vn(
+        r.title + " " + (r.originalTitle || "") + " " + (r.preview || ""),
+      ).includes(vn(filter)) &&
       (tab === "Tất cả" ||
         (tab === "Chưa đọc"
           ? r.unread
@@ -1564,7 +2414,7 @@ function Inbox({
               edit={() => edit("edit")}
               favorite={() => favorite(current.id)}
               starred={stars.includes(current.id)}
-              muted={prefs.mute.includes(current.id)}
+              muted={current.muted ?? prefs.mute.includes(current.id)}
               archived={prefs.archive.includes(current.id)}
               pref={(k) => changePref(k, current.id)}
             />
@@ -2366,7 +3216,7 @@ function Thread({
     }
   }
   function send(quick = false) {
-    const text = quick ? "👍" : body.trim();
+    const text = quick ? r.emoji || "👍" : body.trim();
     if (recording || lock.current || (!text && !files.length && !ref)) return;
     if (
       task &&
@@ -2482,11 +3332,20 @@ function Thread({
     filter(v === mode ? "" : v);
     show("");
   }
+  const palette = palettes[r.theme || "blue"] || palettes.blue;
+  const atelier = r.theme?.startsWith("t");
+  const tag = atelier
+    ? " w-fit empty:hidden rounded-full bg-black/65 px-2 py-0.5 !text-white "
+    : "";
+  const bubbleEdge = atelier ? " shadow-sm ring-1 ring-white/20 " : "";
   const quick = !body.trim() && !files.length && !ref && !task;
   const actions = [
     ["pin", "Đã ghim"],
     ["task", "Công việc"],
     ["files", "Ảnh và tệp"],
+    ["documents", "Tài liệu"],
+    ["media", "File phương tiện"],
+    ["links", "Liên kết"],
     ...(r.kind === "finance" ? [["my-shifts", "Báo cáo của tôi"]] : []),
   ];
   const canForward = (m: Message) =>
@@ -2522,7 +3381,7 @@ function Thread({
           createPortal(
             <ShiftForm
               admin={data.admin}
-              branch={r.title}
+              branch={r.originalTitle || r.title}
               name={data.people.find((x) => x.id === data.me)?.name || ""}
               me={data.me}
               room={r.id}
@@ -2546,13 +3405,13 @@ function Thread({
         >
           <ArrowLeft size={19} />
         </button>
-        <Face name={r.title} kind={r.kind} />
+        <RoomFace room={r} />
         <button
           onClick={() => show("info")}
           className="min-w-0 flex-1 text-left"
         >
           <strong className="block truncate text-[15px] tracking-tight">
-            {r.kind === "branch" ? r.branch : r.title}
+            {r.kind === "branch" && !r.originalTitle ? r.branch : r.title}
           </strong>
           <span
             className={
@@ -2560,9 +3419,25 @@ function Thread({
               (typing ? "text-blue-600" : "text-neutral-500")
             }
           >
-            {typing ? "Đang nhập…" : memberLabel}
+            {typing
+              ? "Đang nhập…"
+              : r.originalTitle
+                ? r.originalTitle +
+                  (r.kind === "notice" ? " · " + memberLabel : "")
+                : memberLabel}
           </span>
         </button>
+        {data.admin && r.kind !== "dm" && (
+          <button
+            type="button"
+            title="Đổi tên nhóm"
+            aria-label="Đổi tên nhóm"
+            className="shrink-0 rounded-full bg-blue-50 p-2 text-blue-700 hover:bg-blue-100"
+            onClick={() => show("rename")}
+          >
+            <Pencil size={16} />
+          </button>
+        )}
         <button
           className={btn}
           title="Tìm tin nhắn"
@@ -2601,6 +3476,11 @@ function Thread({
           onClick={() => show("info")}
         >
           <Info size={19} />
+          {data.admin && !!Object.keys(r.pending || {}).length && (
+            <span className="rounded-full bg-red-600 px-1 text-xs text-white">
+              {Object.keys(r.pending || {}).length}
+            </span>
+          )}
         </button>
       </header>
       {r.kind === "finance" && (
@@ -2698,6 +3578,7 @@ function Thread({
       )}
       <div
         ref={list}
+        style={{ background: r.theme ? wallpaper(r.theme) : undefined }}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] sm:px-6"
         onScroll={(e) => {
           const x = e.currentTarget;
@@ -2706,7 +3587,12 @@ function Thread({
       >
         {more && items.length > 0 && (
           <button
-            className={btn + " w-full text-blue-700"}
+            className={
+              btn +
+              (atelier
+                ? " mx-auto block rounded-full bg-white px-4 text-neutral-800"
+                : " w-full text-blue-700")
+            }
             onClick={() => loadPage(items[0].id)}
           >
             Tải tin trước
@@ -2714,19 +3600,27 @@ function Thread({
         )}
         {!items.length && !local.length && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-            <Face name={r.title} kind={r.kind} />
-            <b className="text-base">{r.title}</b>
-            <span className="text-neutral-500">
-              {loading
-                ? "Đang tải…"
-                : !current
-                  ? "Không có kết quả."
-                  : r.kind === "notice"
-                    ? "Các thông báo của Admin sẽ xuất hiện tại đây."
-                    : r.kind === "finance"
-                      ? "Chọn Báo cáo ca để gửi sổ sách và ảnh tiền."
-                      : "Bắt đầu cuộc trò chuyện bằng tin nhắn đầu tiên."}
-            </span>
+            <div
+              className={
+                atelier
+                  ? "flex max-w-full flex-col items-center gap-2 rounded-2xl bg-white/95 p-5 shadow-sm"
+                  : "contents"
+              }
+            >
+              <RoomFace room={r} />
+              <b className="text-base">{r.title}</b>
+              <span className="text-neutral-500">
+                {loading
+                  ? "Đang tải…"
+                  : !current
+                    ? "Không có kết quả."
+                    : r.kind === "notice"
+                      ? "Các thông báo của Admin sẽ xuất hiện tại đây."
+                      : r.kind === "finance"
+                        ? "Chọn Báo cáo ca để gửi sổ sách và ảnh tiền."
+                        : "Bắt đầu cuộc trò chuyện bằng tin nhắn đầu tiên."}
+              </span>
+            </div>
           </div>
         )}
         {items.map((m, i) => {
@@ -2744,6 +3638,7 @@ function Thread({
               onClick={() => showActions(m)}
               className={
                 btn +
+                (atelier ? " bg-white/90 !text-black " : "") +
                 " text-neutral-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
               }
             >
@@ -2753,7 +3648,12 @@ function Thread({
           return (
             <div key={m.id}>
               {first && (
-                <div className="my-4 text-center text-[11px] font-medium text-neutral-500">
+                <div
+                  className={
+                    "my-4 text-center text-[11px] font-medium text-neutral-500 mx-auto" +
+                    tag
+                  }
+                >
                   {day(m.created) === day(new Date().toISOString())
                     ? "Hôm nay"
                     : day(m.created)}
@@ -2807,8 +3707,23 @@ function Thread({
                   }
                 >
                   {!grouped && (
-                    <div className="mb-1 flex items-center gap-2 px-1 text-[11px] text-neutral-500">
-                      {!own && <b className="text-neutral-700">{m.name}</b>}
+                    <div
+                      className={
+                        "mb-1 flex items-center gap-2 px-1 text-[11px] text-neutral-500" +
+                        tag
+                      }
+                    >
+                      {!own && (
+                        <b
+                          className={
+                            atelier ? "text-white" : "text-neutral-700"
+                          }
+                        >
+                          {r.names?.[m.author]
+                            ? r.names[m.author] + " · " + m.name
+                            : m.name}
+                        </b>
+                      )}
                       {clock(m.created)}
                     </div>
                   )}
@@ -2817,11 +3732,20 @@ function Thread({
                       if (r.send && !m.meta?.removed && !m.filename)
                         void handleReaction(m, "❤️");
                     }}
+                    style={{
+                      backgroundColor:
+                        own && !m.meta?.removed
+                          ? palette[1]
+                          : r.theme?.startsWith("t")
+                            ? "#fff"
+                            : undefined,
+                    }}
                     title={stamp(m.created)}
                     className={
+                      bubbleEdge +
                       "max-w-full whitespace-pre-wrap rounded-[19px] px-3.5 py-2 text-[14px] leading-[1.45] [overflow-wrap:anywhere] " +
                       (m.meta?.removed
-                        ? "border border-neutral-200 italic text-neutral-400"
+                        ? "border border-neutral-200 italic text-neutral-600"
                         : own
                           ? "bg-[#1769de] text-white"
                           : "bg-[#f0f2f5] text-neutral-900")
@@ -2932,7 +3856,9 @@ function Thread({
                   )}
                   {r.kind === "notice" && !own && (
                     <button
-                      className="mt-1 text-xs font-semibold text-blue-700"
+                      className={
+                        "mt-1 text-xs font-semibold text-blue-700" + tag
+                      }
                       disabled={ack(m).includes(data.me)}
                       onClick={() => update(m.id, "ack", true)}
                     >
@@ -2943,7 +3869,7 @@ function Thread({
                   )}
                   {r.kind === "notice" && data.admin && (
                     <button
-                      className="mt-1 text-xs text-neutral-500"
+                      className={"mt-1 text-xs text-neutral-500" + tag}
                       onClick={() => {
                         focus(m);
                         show("seen");
@@ -2952,7 +3878,9 @@ function Thread({
                       Đã xác nhận · {ack(m).length}
                     </button>
                   )}
-                  <div className="flex gap-2 text-[10px] text-neutral-500">
+                  <div
+                    className={"flex gap-2 text-[10px] text-neutral-500" + tag}
+                  >
                     {m.meta?.edited && <span>Đã sửa</span>}
                     {own &&
                       !m.meta?.removed &&
@@ -2968,7 +3896,11 @@ function Thread({
                             <>
                               <CheckCheck
                                 size={12}
-                                className="inline text-blue-600"
+                                className={
+                                  atelier
+                                    ? "inline text-white"
+                                    : "inline text-blue-600"
+                                }
                               />{" "}
                               Đã đọc · {m.seen}
                             </>
@@ -2991,7 +3923,10 @@ function Thread({
                       <button
                         title="Trả lời"
                         onClick={() => answer(m)}
-                        className="hidden text-neutral-500 opacity-0 group-hover:opacity-100 sm:block"
+                        className={
+                          "hidden text-neutral-500 opacity-0 group-hover:opacity-100 sm:block" +
+                          tag
+                        }
                       >
                         <Reply size={15} />
                       </button>
@@ -3004,7 +3939,13 @@ function Thread({
         })}
         {local.map((x) => (
           <div key={x.nonce} className="mt-2 flex flex-col items-end">
-            <div className="max-w-[78%] whitespace-pre-wrap rounded-[19px] bg-[#1769de] px-3.5 py-2 text-[14px] leading-[1.45] text-white [overflow-wrap:anywhere] sm:max-w-[68%]">
+            <div
+              style={{ backgroundColor: palette[1] }}
+              className={
+                bubbleEdge +
+                "max-w-[78%] whitespace-pre-wrap rounded-[19px] bg-[#1769de] px-3.5 py-2 text-[14px] leading-[1.45] text-white [overflow-wrap:anywhere] sm:max-w-[68%]"
+              }
+            >
               {x.quote && (
                 <blockquote className="mb-1 line-clamp-2 border-l-2 pl-2 text-xs opacity-80">
                   {x.quote}
@@ -3018,7 +3959,12 @@ function Thread({
               )}
             </div>
             {x.error ? (
-              <div className="flex max-w-full flex-wrap items-center gap-2 text-xs text-red-700">
+              <div
+                className={
+                  "flex max-w-full flex-wrap items-center gap-2 text-xs text-red-700" +
+                  (atelier ? " rounded-xl bg-white p-1" : "")
+                }
+              >
                 <span title={x.error}>
                   Chưa gửi được · {x.error.slice(0, 100)}
                 </span>
@@ -3043,7 +3989,7 @@ function Thread({
                 </button>
               </div>
             ) : (
-              <span className="text-[10px] text-neutral-500">
+              <span className={"text-[10px] text-neutral-500" + tag}>
                 {x.savedId ? "Đã gửi" : "Đang gửi…"}
               </span>
             )}
@@ -3294,13 +4240,18 @@ function Thread({
             </div>
             <button
               className={btn}
-              title={quick ? "Gửi thích" : "Gửi"}
+              style={{ color: palette[1] }}
+              title={quick ? "Gửi " + (r.emoji || "👍") : "Gửi"}
               aria-label="Gửi"
               disabled={recording}
               onClick={() => send(quick)}
             >
               {quick ? (
-                <ThumbsUp size={21} fill="currentColor" />
+                r.emoji && r.emoji !== "👍" ? (
+                  <span className="text-xl">{r.emoji}</span>
+                ) : (
+                  <ThumbsUp size={21} fill="currentColor" />
+                )
               ) : (
                 <Send size={21} />
               )}
@@ -3366,7 +4317,41 @@ function Thread({
           </div>,
           document.body,
         )}
-      {menu && (
+      {(menu === "info" || menu === "rename") && (
+        <ConversationInfo
+          r={r}
+          data={data}
+          rename={menu === "rename"}
+          close={() => show("")}
+          edit={() => {
+            show("");
+            edit();
+          }}
+          search={() => {
+            show("");
+            filter("");
+            setSearching(true);
+          }}
+          mode={(v) => {
+            search("");
+            setSearching(false);
+            setMode(v);
+          }}
+          starred={starred}
+          favorite={favorite}
+          archived={archived}
+          archive={() => {
+            pref("archive");
+            show("");
+          }}
+          muted={muted}
+          clearMute={() => {
+            if (preferences(data.me).mute.includes(r.id)) pref("mute");
+          }}
+          bulk={() => startSelection()}
+        />
+      )}
+      {menu && menu !== "info" && menu !== "rename" && (
         <div
           className="absolute inset-0 z-20 flex items-end justify-center bg-black/15 p-3 sm:items-center"
           onClick={() => show("")}
@@ -3474,63 +4459,6 @@ function Thread({
                   >
                     Giao việc
                   </button>
-                )}
-              </>
-            )}
-            {menu === "info" && (
-              <>
-                {data.admin && (
-                  <button onClick={() => startSelection()}>
-                    Chọn nhiều tin nhắn
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    favorite();
-                    show("");
-                  }}
-                >
-                  {starred ? "Bỏ ưu tiên" : "Ưu tiên hội thoại trên máy này"}
-                </button>
-                <button
-                  onClick={() => {
-                    pref("mute");
-                    show("");
-                  }}
-                >
-                  {muted
-                    ? "Bật lại banner, âm và số tin trong app"
-                    : "Ẩn banner, âm và số tin trong app (vẫn nhận push)"}
-                </button>
-                {["group", "dm"].includes(r.kind) && (
-                  <button
-                    onClick={() => {
-                      pref("archive");
-                      show("");
-                    }}
-                  >
-                    {archived ? "Bỏ lưu trữ" : "Lưu trữ hội thoại trên máy này"}
-                  </button>
-                )}
-                {actions.map(([k, v]) => (
-                  <button key={k} onClick={() => setMode(k)}>
-                    {v}
-                  </button>
-                ))}
-                {r.kind === "group" && data.admin && (
-                  <button
-                    onClick={() => {
-                      show("");
-                      edit();
-                    }}
-                  >
-                    Đổi tên và quản lý nhóm
-                  </button>
-                )}
-                {!!r.members.length && (
-                  <p className="mt-2 border-t border-neutral-100 p-2 text-neutral-600">
-                    {r.members.map(name).join(", ")}
-                  </p>
                 )}
               </>
             )}

@@ -1053,157 +1053,206 @@ export default function LocalDeliveryReconciliationPage() {
 .ld-list :is(.ld-actions,.ld-tools) button:enabled:hover{background:#eceef2;cursor:pointer}
 .ld-list :is(.ld-actions,.ld-tools) button:disabled{opacity:.43;box-shadow:none}
 .ld-table tbody tr:hover{background-color:#f7f9fb}
+
+.ld-panel{container-type:inline-size;background:#f6f6f8;border:1px solid #dedee3;border-radius:14px;padding:10px;box-shadow:0 1px 3px #00000006}
+.ld-bar{display:grid;align-items:center;gap:7px;grid-template-columns:minmax(0,1fr) 142px 136px 136px 11% 12% auto auto auto}
+.ld-bar+.ld-bar{margin-top:8px;grid-template-columns:auto repeat(3,1fr) 1.1fr 1.4fr}
+.ld-panel :is(input,select,button){appearance:auto;box-sizing:border-box;min-width:0;width:100%;height:34px;background:white;border:1px solid #dedee3;border-radius:9px;padding:0 9px;font:inherit;font-size:13px;color:#27272a;white-space:nowrap;text-overflow:ellipsis;box-shadow:0 1px 2px #00000006}
+.ld-panel :is(button,select){cursor:pointer}
+.ld-panel button:hover{background:#eeeef1}
+.ld-panel button:disabled{opacity:.55}
+.ld-panel .ld-apply{background:#303035;color:white;padding:0 16px}
+.ld-panel .ld-apply:hover{background:#18181b}
+.ld-segs{display:flex;padding:3px;background:#e7e7eb;border-radius:10px}
+.ld-segs button{width:auto;background:transparent;border:0;height:28px;box-shadow:none;font-size:12px;padding:0 8px;color:#52525b}
+.ld-segs button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #0002;font-weight:600;color:#18181b}
+.ld-panel .ld-ds{display:none}
+@container (max-width:1470px){
+.ld-segs{display:none}
+.ld-panel .ld-ds{display:block}
+.ld-bar+.ld-bar{grid-template-columns:repeat(5,1fr) 1.25fr}
+.ld-panel :is(input,button,select){font-size:12px;padding:0 5px}
+.ld-bar{grid-template-columns:1fr 128px 124px 124px 12% 12% auto auto auto}
+}
+@container (max-width:1120px){
+.ld-bar,.ld-bar+.ld-bar{grid-template-columns:repeat(6,minmax(0,1fr))}
+.ld-bar:first-child input:first-child{grid-column:span 3}
+.ld-bar:first-child button:last-child{grid-column:span 2}
+}
+@container (max-width:900px){
+.ld-bar,.ld-bar+.ld-bar{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ld-bar:first-child button:last-child{grid-column:auto}
+}
+@container (max-width:530px){
+.ld-bar,.ld-bar+.ld-bar{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ld-bar:first-child input:first-child,.ld-bar:first-child select:first-of-type,.ld-apply{grid-column:1/-1}
+}
 `}</style>
-      <div>
-        <p className="text-sm text-neutral-500">
-          Tài chính / Đối soát nội thành
-        </p>
-        <h1 className="mt-0.5 text-lg font-semibold tabular-nums tracking-tight text-neutral-950">
-          Đối soát vận chuyển nội thành
-        </h1>
-        <p className="mt-1 text-sm text-neutral-500">
-          Theo dõi COD, phí ship, trạng thái giao hàng, trạng thái đơn và tiến
-          độ đối soát cho Ahamove / shipper nội thành.
-        </p>
-      </div>
-
-      <section className="rounded-xl border border-neutral-200 bg-white p-3">
-        <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[1.5fr_1fr_1fr_1fr_1fr]">
-          <div>
-            <p className="mb-2 text-xs font-medium text-neutral-500">
-              Khoảng thời gian
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {[
-                ["latest", "50 đơn mới nhất"],
-                ["today", "Hôm nay"],
-                ["yesterday", "Hôm qua"],
-                ["7d", "7 ngày"],
-                ["30d", "30 ngày"],
-                ["custom", "Tuỳ chọn"],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  onClick={() => applyQuickRange(value as QuickRange)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs ${
-                    quickRange === value
-                      ? "bg-black text-white"
-                      : "border border-neutral-200 bg-white"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <Field label="Từ ngày">
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => {
-                setQuickRange("custom");
-                setDateFrom(e.target.value);
-              }}
-              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
-            />
-          </Field>
-
-          <Field label="Đến ngày">
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => {
-                setQuickRange("custom");
-                setDateTo(e.target.value);
-              }}
-              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
-            />
-          </Field>
-
-          <Field label="Chi nhánh">
-            <select
-              value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
-              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
-            >
-              {isGlobalFinanceUser ? (
-                <option value="ALL">Tất cả chi nhánh</option>
-              ) : null}
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name || b.id}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <Field label="Hãng nội thành">
-            <select
-              value={carrier}
-              onChange={(e) => setCarrier(e.target.value)}
-              className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
-            >
-              <option value="ALL">Tất cả nội thành</option>
-              <option value="AHAMOVE">Ahamove</option>
-              <option value="VIETTELPOST">ViettelPost</option>
-              <option value="SHIPPER">Shipper nội bộ</option>
-              <option value="GRAB">Grab</option>
-            </select>
-          </Field>
-
-          <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-5">
-            <button
-              onClick={() => void loadData()}
-              className="h-9 rounded-xl bg-black px-5 text-sm font-medium text-white"
-            >
-              {loading ? "Đang lọc..." : "Lọc"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void syncAhamoveNow()}
-              disabled={syncingAhamove}
-              className="h-9 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
-              title="Gọi AhaMove live để cập nhật nhanh các vận đơn nội thành đang giao"
-            >
-              {syncingAhamove ? "Đang sync Aha..." : "Đồng bộ AhaMove"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void syncViettelPostNow()}
-              disabled={syncingViettelPost}
-              className="h-9 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
-              title="Gọi ViettelPost live để cập nhật nhanh các vận đơn nội thành đang giao"
-            >
-              {syncingViettelPost ? "Đang sync Viettel..." : "Đồng bộ Viettel"}
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))]">
+      <h1 className="text-lg font-semibold tracking-tight">
+        Đối soát vận chuyển nội thành
+      </h1>
+      <section className="ld-panel" aria-label="Bộ lọc đối soát">
+        <div className="ld-bar">
+          {" "}
           <input
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing)
+                void loadData();
+            }}
+            aria-label="Tìm đơn, vận đơn, khách hoặc SĐT"
+            title="Tìm đơn, vận đơn, khách hoặc SĐT"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Tìm mã đơn, mã vận đơn, khách hàng, SĐT..."
-            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
+            placeholder="Tìm đơn, vận đơn, khách, SĐT…"
           />
-
           <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
+            aria-label="Khoảng thời gian"
+            value={quickRange}
+            onChange={(e) => applyQuickRange(e.target.value as QuickRange)}
           >
-            <option value="ALL">Tất cả trạng thái giao</option>
-            <option value="PENDING">Chờ giao / chờ xử lý</option>
-            <option value="DELIVERING">Đang giao</option>
-            <option value="DELIVERED">Đã giao thành công</option>
-            <option value="FAILED">Giao thất bại / đã huỷ</option>
-          </select>
-
+            {" "}
+            {[
+              ["latest", "50 đơn mới nhất"],
+              ["today", "Hôm nay"],
+              ["yesterday", "Hôm qua"],
+              ["7d", "7 ngày"],
+              ["30d", "30 ngày"],
+              ["custom", "Tuỳ chọn"],
+            ].map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>{" "}
+          <input
+            aria-label="Từ ngày"
+            title="Từ ngày"
+            type="date"
+            value={dateFrom}
+            onChange={(e) => {
+              setQuickRange("custom");
+              setDateFrom(e.target.value);
+            }}
+          />
+          <input
+            aria-label="Đến ngày"
+            title="Đến ngày"
+            type="date"
+            value={dateTo}
+            onChange={(e) => {
+              setQuickRange("custom");
+              setDateTo(e.target.value);
+            }}
+          />
           <select
+            aria-label="Chi nhánh"
+            title="Chi nhánh"
+            value={branchId}
+            onChange={(e) => setBranchId(e.target.value)}
+          >
+            {isGlobalFinanceUser ? (
+              <option value="ALL">Tất cả chi nhánh</option>
+            ) : null}
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name || b.id}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Hãng nội thành"
+            title="Hãng nội thành"
+            value={carrier}
+            onChange={(e) => setCarrier(e.target.value)}
+          >
+            <option value="ALL">Tất cả nội thành</option>
+            <option value="AHAMOVE">Ahamove</option>
+            <option value="VIETTELPOST">ViettelPost</option>
+            <option value="SHIPPER">Shipper nội bộ</option>
+            <option value="GRAB">Grab</option>
+          </select>
+          <button className="ld-apply" onClick={() => void loadData()}>
+            {loading ? "Đang lọc..." : "Lọc"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void syncAhamoveNow()}
+            disabled={syncingAhamove}
+
+            title="Gọi AhaMove live để cập nhật nhanh các vận đơn nội thành đang giao"
+          >
+            {syncingAhamove ? "Đang sync Aha..." : "Đồng bộ AhaMove"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void syncViettelPostNow()}
+            disabled={syncingViettelPost}
+
+            title="Gọi ViettelPost live để cập nhật nhanh các vận đơn nội thành đang giao"
+          >
+            {syncingViettelPost ? "Đang sync Viettel..." : "Đồng bộ Viettel"}
+          </button>
+        </div>
+        <div className="ld-bar">
+          <div className="ld-segs" role="group" aria-label="Đối soát">
+            {" "}
+            <Filter
+              active={reconciliationStatus === "ALL"}
+              onClick={() => setReconciliationStatus("ALL")}
+            >
+              Tất cả
+            </Filter>
+            <Filter
+              active={reconciliationStatus === "NONE"}
+              onClick={() => setReconciliationStatus("NONE")}
+            >
+              Chưa tạo ĐS
+            </Filter>
+            <Filter
+              active={reconciliationStatus === "DRAFT"}
+              onClick={() => setReconciliationStatus("DRAFT")}
+            >
+              Nháp
+            </Filter>
+            <Filter
+              active={reconciliationStatus === "CONFIRMED"}
+              onClick={() => setReconciliationStatus("CONFIRMED")}
+            >
+              Đã xác nhận
+            </Filter>
+            <Filter
+              active={reconciliationStatus === "PAID"}
+              onClick={() => setReconciliationStatus("PAID")}
+            >
+              Đã thanh toán
+            </Filter>
+            <Filter
+              active={reconciliationStatus === "CANCELLED"}
+              onClick={() => setReconciliationStatus("CANCELLED")}
+            >
+              Đã huỷ
+            </Filter>{" "}
+            <Filter
+              active={status === "DELIVERED"}
+              onClick={() =>
+                setStatus(status === "DELIVERED" ? "ALL" : "DELIVERED")
+              }
+            >
+              Đã giao
+            </Filter>
+            <Filter
+              active={reconciliationStatus === "PROBLEM"}
+              onClick={() => setReconciliationStatus("PROBLEM")}
+            >
+              Có vấn đề
+            </Filter>
+          </div>{" "}
+          <select
+            className="ld-ds"
+            aria-label="Đối soát"
+            title="Đối soát"
             value={reconciliationStatus}
             onChange={(e) => setReconciliationStatus(e.target.value)}
-            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="ALL">Tất cả đối soát</option>
             <option value="NONE">Chưa tạo đối soát</option>
@@ -1213,11 +1262,23 @@ export default function LocalDeliveryReconciliationPage() {
             <option value="CANCELLED">Đã huỷ đối soát</option>
             <option value="PROBLEM">Có vấn đề</option>
           </select>
-
           <select
+            aria-label="Trạng thái giao"
+            title="Trạng thái giao"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+          >
+            <option value="ALL">Tất cả trạng thái giao</option>
+            <option value="PENDING">Chờ giao / chờ xử lý</option>
+            <option value="DELIVERING">Đang giao</option>
+            <option value="DELIVERED">Đã giao thành công</option>
+            <option value="FAILED">Giao thất bại / đã huỷ</option>
+          </select>
+          <select
+            aria-label="Trạng thái đơn"
+            title="Trạng thái đơn"
             value={orderStatus}
             onChange={(e) => setOrderStatus(e.target.value)}
-            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="ALL">Tất cả trạng thái đơn</option>
             <option value="NEW">Mới tạo</option>
@@ -1227,11 +1288,11 @@ export default function LocalDeliveryReconciliationPage() {
             <option value="COMPLETED">Đơn thành công</option>
             <option value="CANCELLED">Đơn đã huỷ</option>
           </select>
-
           <select
+            aria-label="Thanh toán"
+            title="Thanh toán"
             value={paymentStatus}
             onChange={(e) => setPaymentStatus(e.target.value)}
-            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="ALL">Tất cả thanh toán</option>
             <option value="UNPAID">Chưa thanh toán</option>
@@ -1239,13 +1300,11 @@ export default function LocalDeliveryReconciliationPage() {
             <option value="PARTIAL">Thanh toán một phần</option>
             <option value="PAID">Đã thanh toán</option>
           </select>
-        </div>
-
-        <div className="mt-2 grid gap-2 md:grid-cols-[240px_1fr]">
           <select
+            aria-label="Nguồn tiền"
+            title="Nguồn tiền"
             value={paymentSourceId}
             onChange={(e) => setPaymentSourceId(e.target.value)}
-            className="h-9 rounded-xl border border-neutral-200 px-3 text-sm"
           >
             <option value="">Chọn nguồn nhận COD</option>
             {paymentSources.map((s) => (
@@ -1254,63 +1313,15 @@ export default function LocalDeliveryReconciliationPage() {
               </option>
             ))}
           </select>
-
           <input
+            aria-label="Ghi chú đối soát"
+            title="Ghi chú đối soát"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Ghi chú đối soát nội thành..."
-            className="h-9 w-full rounded-xl border border-neutral-200 px-3 text-sm"
           />
         </div>
-
-        <div className="mt-2 flex flex-wrap gap-1">
-          <Filter
-            active={reconciliationStatus === "ALL"}
-            onClick={() => setReconciliationStatus("ALL")}
-          >
-            Tất cả
-          </Filter>
-          <Filter
-            active={reconciliationStatus === "NONE"}
-            onClick={() => setReconciliationStatus("NONE")}
-          >
-            Chưa tạo ĐS
-          </Filter>
-          <Filter
-            active={reconciliationStatus === "DRAFT"}
-            onClick={() => setReconciliationStatus("DRAFT")}
-          >
-            Nháp
-          </Filter>
-          <Filter
-            active={reconciliationStatus === "CONFIRMED"}
-            onClick={() => setReconciliationStatus("CONFIRMED")}
-          >
-            Đã xác nhận
-          </Filter>
-          <Filter
-            active={reconciliationStatus === "PAID"}
-            onClick={() => setReconciliationStatus("PAID")}
-          >
-            Đã thanh toán
-          </Filter>
-          <Filter
-            active={status === "DELIVERED"}
-            onClick={() =>
-              setStatus(status === "DELIVERED" ? "ALL" : "DELIVERED")
-            }
-          >
-            Đã giao
-          </Filter>
-          <Filter
-            active={reconciliationStatus === "PROBLEM"}
-            onClick={() => setReconciliationStatus("PROBLEM")}
-          >
-            Có vấn đề
-          </Filter>
-        </div>
       </section>
-
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
         <Stat title="Tổng đơn" value={summary.totalRows || 0} />
         <Stat title="Chưa tạo ĐS" value={summary.reconciliationNone || 0} />
@@ -2400,21 +2411,6 @@ function getLocalRowKey(row: any) {
   );
 }
 
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <p className="mb-2 text-xs font-medium text-neutral-500">{label}</p>
-      {children}
-    </div>
-  );
-}
-
 function Filter({
   active,
   onClick,
@@ -2425,14 +2421,7 @@ function Filter({
   children: React.ReactNode;
 }) {
   return (
-    <button
-      onClick={onClick}
-      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${
-        active
-          ? "bg-black text-white"
-          : "border border-neutral-200 bg-white text-neutral-700"
-      }`}
-    >
+    <button onClick={onClick} aria-pressed={active}>
       {children}
     </button>
   );
