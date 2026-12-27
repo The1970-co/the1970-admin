@@ -1,4 +1,5 @@
 "use client";
+import { PhotoViewer } from "./ChatPhoto";
 import { useState, useEffect, useRef } from "react";
 import { ChevronLeft, ChevronRight, X, Table2, RefreshCw } from "lucide-react";
 import { apiJson } from "@/lib/api";
@@ -29,6 +30,7 @@ export function ShiftLedger({
   current: string;
   close: () => void;
 }) {
+  const [photo, setPhoto] = useState<{ endpoint: string; src: string }>();
   const ref = useRef<HTMLDialogElement>(null);
   const [date, pick] = useState(today),
     [room, choose] = useState(current),
@@ -79,7 +81,11 @@ export function ShiftLedger({
           id +
           "?view=1",
       );
-      window.open(file.url, "_blank", "noopener,noreferrer");
+      setPhoto({
+        src: file.url,
+        endpoint:
+          "/internal-chat/" + encodeURIComponent(roomId) + "/file/" + id,
+      });
     } catch {
       window.alert("Không mở được ảnh.");
     }
@@ -388,6 +394,7 @@ export function ShiftLedger({
           </>
         )}
       </div>
+      {photo && <PhotoViewer {...photo} close={() => setPhoto(undefined)} />}
     </dialog>
   );
 }

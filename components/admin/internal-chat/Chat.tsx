@@ -1,4 +1,12 @@
 "use client";
+import {
+  PhotoViewer,
+  LocalPhoto,
+  isPhoto,
+  prepareImage,
+  sentPhoto,
+  useLocalPhoto,
+} from "./ChatPhoto";
 import { ShiftLedger } from "./ShiftLedger";
 import { ShiftForm, ShiftSummary, type Report } from "./ShiftReport";
 import {
@@ -89,6 +97,7 @@ type State = {
 };
 type Message = {
   clientNonce?: string;
+  photoUrl?: string;
   meta?: {
     reactions?: Record<string, string>;
     ack?: string[];
@@ -160,6 +169,7 @@ const post = (path: string, data: unknown) =>
   });
 // In-memory per-account/room queues survive switching rooms or closing the popup.
 type Outgoing = {
+  previewFile?: Blob;
   key: string;
   path: string;
   nonce: string;
@@ -220,7 +230,11 @@ async function flush(key: string) {
       }
       if (!batch.length) batch.push(first);
       try {
-        if (first.payload.has("file")) await prepareImage(first.payload);
+        if (first.payload.has("file")) {
+          await prepareImage(first.payload);
+          const img = sentPhoto(first.nonce);
+          if (img) patchLocal(first.nonce, { previewFile: img });
+        }
         const results =
           batch.length === 1
             ? [await post(first.path + "/posts", first.payload)]
@@ -458,46 +472,6 @@ function ProfileButton({ data }: { data: State }) {
     </>
   );
 }
-async function prepareImage(form: FormData) {
-  const f = form.get("file");
-  if (
-    !f ||
-    typeof f === "string" ||
-    !/[.](jpe?g|heic|heif|png|webp)$/i.test(f.name)
-  )
-    return;
-  const convert = /[.](heic|heif)$/i.test(f.name);
-  if (!convert && f.size <= 1800000) return;
-  const img = new Image(),
-    url = URL.createObjectURL(f);
-  try {
-    img.src = url;
-    await img.decode();
-    const c = document.createElement("canvas"),
-      scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
-    c.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    c.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    const blob = await new Promise<Blob | null>((ok) =>
-      c.toBlob(ok, "image/jpeg", 0.88),
-    );
-    c.width = c.height = 1;
-    if (!blob) throw Error();
-    if (convert || blob.size < f.size)
-      form.set("file", blob, f.name.replace(/\.[^.]+$/, ".jpg"));
-  } catch {
-    if (convert)
-      throw Error(
-        "Thiết bị không đọc được ảnh HEIC. Hãy chọn ảnh JPG hoặc PNG.",
-      );
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 function useRooms() {
   const [data, set] = useState<State>(),
     [error, fail] = useState("");
@@ -1328,7 +1302,7 @@ function Widget({
               <strong>
                 Trao đổi nội bộ{" "}
                 <small className="text-[10px] font-normal text-neutral-500">
-                  4.8.1
+                  4.9
                 </small>
               </strong>
               {testPush}
@@ -3102,7 +3076,7 @@ function Thread({
     itemsRef.current = items;
   }, [items]);
   const latest = items.at(-1)?.id;
-  const query = "?" + new URLSearchParams({ q, mode });
+  const query = "?" + new URLSearchParams({ q, mode, photos: "1" });
   const current = mode === "" && !q;
   const queue = useSyncExternalStore(subscribe, snapshot, snapshot);
   const local = current
@@ -3540,9 +3514,15 @@ function Thread({
           nonce,
           text: i ? "" : text || ref,
           filename: file?.name,
+          previewFile: file && isPhoto(file.name) ? file : undefined,
           quote:
             !i && reply
-              ? reply.name + " · " + reply.body.slice(0, 140)
+              ? reply.name +
+                " · " +
+                (reply.body === reply.filename && isPhoto(reply.filename)
+                  ? "Ảnh"
+                  : reply.body
+                ).slice(0, 140)
               : undefined,
         };
       },
@@ -3982,6 +3962,13 @@ function Thread({
           </div>
         )}
         {items.map((m, i) => {
+          const plainPhoto =
+            isPhoto(m.filename) &&
+            m.body === m.filename &&
+            !m.quote &&
+            !m.pinned &&
+            !m.card &&
+            !m.assignee;
           const own = m.author === data.me,
             prev = items[i - 1],
             first = !prev || day(prev.created) !== day(m.created),
@@ -4091,8 +4078,9 @@ function Thread({
                         void handleReaction(m, "❤️");
                     }}
                     style={{
-                      backgroundColor:
-                        own && !m.meta?.removed
+                      backgroundColor: plainPhoto
+                        ? "transparent"
+                        : own && !m.meta?.removed
                           ? palette[1]
                           : r.theme?.startsWith("t")
                             ? "#fff"
@@ -4100,13 +4088,15 @@ function Thread({
                     }}
                     title={stamp(m.created)}
                     className={
-                      bubbleEdge +
-                      "max-w-full whitespace-pre-wrap rounded-[19px] px-3.5 py-2 text-[14px] leading-[1.45] [overflow-wrap:anywhere] " +
-                      (m.meta?.removed
-                        ? "border border-neutral-200 italic text-neutral-600"
-                        : own
-                          ? "bg-[#1769de] text-white"
-                          : "bg-[#f0f2f5] text-neutral-900")
+                      plainPhoto
+                        ? "max-w-full overflow-hidden rounded-2xl"
+                        : bubbleEdge +
+                          "max-w-full whitespace-pre-wrap rounded-[19px] px-3.5 py-2 text-[14px] leading-[1.45] [overflow-wrap:anywhere] " +
+                          (m.meta?.removed
+                            ? "border border-neutral-200 italic text-neutral-600"
+                            : own
+                              ? "bg-[#1769de] text-white"
+                              : "bg-[#f0f2f5] text-neutral-900")
                     }
                   >
                     {m.pinned && <Pin className="mr-1 inline" size={13} />}
@@ -4171,6 +4161,9 @@ function Thread({
 
                     {m.filename && (
                       <Media
+                        key={m.id}
+                        nonce={m.clientNonce}
+                        photoUrl={m.photoUrl}
                         id={m.id}
                         path={path}
                         filename={m.filename}
@@ -4298,10 +4291,17 @@ function Thread({
         {local.map((x) => (
           <div key={x.nonce} className="mt-2 flex flex-col items-end">
             <div
-              style={{ backgroundColor: palette[1] }}
+              style={{
+                backgroundColor:
+                  x.previewFile && !x.text && !x.quote
+                    ? "transparent"
+                    : palette[1],
+              }}
               className={
-                bubbleEdge +
-                "max-w-[78%] whitespace-pre-wrap rounded-[19px] bg-[#1769de] px-3.5 py-2 text-[14px] leading-[1.45] text-white [overflow-wrap:anywhere] sm:max-w-[68%]"
+                x.previewFile && !x.text && !x.quote
+                  ? "max-w-[78%] overflow-hidden rounded-2xl sm:max-w-[68%]"
+                  : bubbleEdge +
+                    "max-w-[78%] whitespace-pre-wrap rounded-[19px] bg-[#1769de] px-3.5 py-2 text-[14px] leading-[1.45] text-white [overflow-wrap:anywhere] sm:max-w-[68%]"
               }
             >
               {x.quote && (
@@ -4310,10 +4310,14 @@ function Thread({
                 </blockquote>
               )}
               {x.text && <TextBody body={x.text} />}
-              {x.filename && (
-                <div>
-                  <Paperclip size={14} className="inline" /> {x.filename}
-                </div>
+              {x.previewFile ? (
+                <LocalPhoto blob={x.previewFile} />
+              ) : (
+                x.filename && (
+                  <div>
+                    <Paperclip size={14} className="inline" /> {x.filename}
+                  </div>
+                )
               )}
             </div>
             {x.error ? (
@@ -4403,7 +4407,10 @@ function Thread({
                 quote(undefined);
               }}
             >
-              × Trả lời {reply.name} · {reply.body}
+              × Trả lời {reply.name} ·{" "}
+              {reply.body === reply.filename && isPhoto(reply.filename)
+                ? "Ảnh"
+                : reply.body}
             </button>
           )}
           {files.length > 0 && (
@@ -4417,7 +4424,13 @@ function Thread({
                     input.current?.focus({ preventScroll: true });
                   }}
                 >
-                  × {f.name}
+                  {isPhoto(f.name) ? (
+                    <>
+                      <LocalPhoto blob={f} small /> ×
+                    </>
+                  ) : (
+                    <>× {f.name}</>
+                  )}
                 </button>
               ))}
             </div>
@@ -4654,7 +4667,9 @@ function Thread({
                   >
                     <b>{x.name}</b> · {stamp(x.created)}
                     <p className="line-clamp-2 break-words">
-                      {x.body || x.filename}
+                      {x.body === x.filename && isPhoto(x.filename)
+                        ? "Ảnh"
+                        : x.body || x.filename}
                     </p>
                   </div>
                 ))}
@@ -4938,7 +4953,9 @@ function Thread({
                         <div className="my-2 rounded-xl bg-neutral-100 p-3 text-sm">
                           <strong>{m.name}</strong> · {stamp(m.created)}
                           <p className="mt-1 line-clamp-3 break-words">
-                            {m.body || m.filename}
+                            {m.body === m.filename && isPhoto(m.filename)
+                              ? "Ảnh"
+                              : m.body || m.filename}
                           </p>
                         </div>
                         <p className="mb-3 px-1 text-sm text-neutral-600">
@@ -5085,6 +5102,8 @@ function TextBody({ body }: { body: string }) {
   );
 }
 function Media({
+  nonce,
+  photoUrl,
   id,
   path,
   filename,
@@ -5094,8 +5113,13 @@ function Media({
   path: string;
   filename: string;
   download: () => void;
+  nonce?: string;
+  photoUrl?: string;
 }) {
-  const [url, set] = useState(""),
+  const [cached] = useState(() => sentPhoto(nonce));
+  const local = useLocalPhoto(cached);
+  const [url, set] = useState(photoUrl || ""),
+    [reload, again] = useState(0),
     [large, zoom] = useState(false),
     [error, fail] = useState(false);
   const image = /\.(jpe?g|webp|png)$/i.test(filename),
@@ -5103,38 +5127,91 @@ function Media({
     video = /\.mp4$/i.test(filename);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!(image || audio || video) || !ref.current) return;
+    if (!(image || audio || video) || !ref.current || url || local) return;
     let live = true;
-    const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) {
-        io.disconnect();
-        void apiJson(root + path + "/file/" + id + "?view=1")
-          .then((x) => {
-            if (live) set(x.url);
-          })
-          .catch(() => fail(true));
-      }
-    });
+    const io = new IntersectionObserver(
+      (es) => {
+        if (es.some((e) => e.isIntersecting)) {
+          io.disconnect();
+          void apiJson(root + path + "/file/" + id + "?view=1")
+            .then((x) => {
+              if (live) set(x.url);
+            })
+            .catch(() => fail(true));
+        }
+      },
+      { rootMargin: "450px" },
+    );
     io.observe(ref.current);
     return () => {
       live = false;
       io.disconnect();
     };
-  }, [image, audio, video, path, id]);
+  }, [image, audio, video, path, id, url, local, reload]);
+  if (image) {
+    const link = local || url;
+    return (
+      <div
+        ref={ref}
+        className="my-0.5 w-60 max-w-full overflow-hidden rounded-2xl"
+      >
+        {link && !error ? (
+          <button
+            type="button"
+            aria-label="Mở ảnh"
+            className="block w-full"
+            onClick={() => zoom(true)}
+          >
+            <img
+              loading={local ? "eager" : "lazy"}
+              decoding="async"
+              src={link}
+              alt="Ảnh"
+              className="max-h-72 w-full rounded-2xl object-contain"
+              onLoad={(e) => {
+                const el = e.currentTarget.closest("[data-chat-wall]");
+                if (
+                  el &&
+                  el.scrollHeight - el.scrollTop - el.clientHeight <
+                    e.currentTarget.clientHeight + 45
+                )
+                  el.scrollTop = el.scrollHeight;
+              }}
+              onError={() => fail(true)}
+            />
+          </button>
+        ) : error ? (
+          <button
+            className="p-3"
+            onClick={() => {
+              fail(false);
+              set("");
+              again((x) => x + 1);
+            }}
+          >
+            Tải lại ảnh
+          </button>
+        ) : (
+          <div
+            className="h-40 animate-pulse rounded-2xl bg-neutral-400/30"
+            aria-label="Đang tải ảnh"
+          />
+        )}
+        {large && link && (
+          <PhotoViewer
+            src={link}
+            endpoint={root + path + "/file/" + id}
+            close={() => zoom(false)}
+          />
+        )}
+      </div>
+    );
+  }
   return (
     <div ref={ref} className="my-1 max-w-full">
       {url &&
         !error &&
-        (image ? (
-          <button onClick={() => zoom(true)}>
-            <img
-              alt={filename}
-              src={url}
-              onError={() => fail(true)}
-              className="max-h-64 w-60 rounded-xl object-contain"
-            />
-          </button>
-        ) : audio ? (
+        (audio ? (
           <audio
             className="max-w-full"
             controls
@@ -5158,22 +5235,6 @@ function Media({
         <Paperclip size={13} />
         <span className="truncate">{filename}</span>
       </button>
-      {large &&
-        createPortal(
-          <button
-            aria-label="Đóng ảnh"
-            className="fixed inset-0 z-[10030] flex items-center justify-center bg-black/90"
-            onClick={() => zoom(false)}
-          >
-            <img
-              alt={filename}
-              src={url}
-              className="max-h-[94dvh] max-w-[94vw] object-contain"
-            />
-            <X className="absolute right-5 top-5 text-white" />
-          </button>,
-          document.body,
-        )}
     </div>
   );
 }
