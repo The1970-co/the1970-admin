@@ -50,7 +50,7 @@ function monthWeeks(month:string){
  return starts;
 }
 function CalendarView(){
- const [date,setDate]=useState(today),[monthly,setMonthly]=useState(true),[tab,setTab]=useState<Tab>("schedule");
+ const [date,setDate]=useState(()=>addDays(monday(today()),7)),[monthly,setMonthly]=useState(false),[tab,setTab]=useState<Tab>("schedule");
  const [filter,setFilter]=useState(""),[staffFilter,setStaffFilter]=useState(""),[version,reloadAll]=useState(0);
  const [guard]=useState(()=>({dirty:new Set<string>(),busy:new Set<string>()}));
  const month=date.slice(0,7), expanded=monthly&&tab==="schedule";
@@ -61,17 +61,20 @@ function CalendarView(){
   fn();
  };
  useEffect(()=>{if(new URLSearchParams(window.location.search).get("tab")==="requests")setTab("requests")},[]);
- const shared={tab,month,expanded,filter,setFilter,staffFilter,setStaffFilter,guard,
+ const shared={openWeek:(d:string)=>change(()=>{setMonthly(false);setDate(d)}),tab,month,expanded,filter,setFilter,staffFilter,setStaffFilter,guard,
   switchTab:(t:Tab)=>change(()=>{setMonthly(false);setTab(t)}),
   openMonth:()=>change(()=>{setMonthly(true);setTab("schedule")}),
   navigate:(d:string)=>change(()=>setDate(d)),
   refreshAll:()=>change(()=>reloadAll(v=>v+1))};
  return <>{starts.map((start,i)=><ScheduleContent key={version+":"+tab+":"+expanded+":"+start} start={start} first={i===0} shared={shared}/>)}</>
 }
-type Shared={tab:Tab;month:string;expanded:boolean;filter:string;setFilter:(s:string)=>void;staffFilter:string;setStaffFilter:(s:string)=>void;guard:{dirty:Set<string>;busy:Set<string>};switchTab:(t:Tab)=>void;openMonth:()=>void;navigate:(d:string)=>void;refreshAll:()=>void};
+type Shared={openWeek:(d:string)=>void;tab:Tab;month:string;expanded:boolean;filter:string;setFilter:(s:string)=>void;staffFilter:string;setStaffFilter:(s:string)=>void;guard:{dirty:Set<string>;busy:Set<string>};switchTab:(t:Tab)=>void;openMonth:()=>void;navigate:(d:string)=>void;refreshAll:()=>void};
 function ScheduleContent({start,first,shared}:{start:string;first:boolean;shared:Shared}){
  const {tab,month,expanded,filter,setFilter,staffFilter,setStaffFilter,guard,switchTab,openMonth,navigate,refreshAll}=shared;
  const [data,setData]=useState<Data|null>(null),[week,setWeek]=useState<Week|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[reload,setReload]=useState(0),[showOT,setShowOT]=useState(false),[pick,setPick]=useState(""),[requestMode,setRequestMode]=useState(false),[reason,setReason]=useState(""),[requests,setRequests]=useState<RequestRow[]>([]),[people,setPeople]=useState<PersonEdit[]>([]),[accounts,setAccounts]=useState<{id:string;name:string;code:string}[]>([]),[person,setPerson]=useState<PersonEdit>(blank),[personSearch,setPersonSearch]=useState(""),[paste,setPaste]=useState(""),[actualPerson,setActualPerson]=useState(""),[actualHours,setActualHours]=useState("");
+ const quick=!!data&&!data.canAdmin&&!data.rights.edit&&!data.rights.capacity&&data.rights.self&&!!data.myPersonId&&!data.locked&&!requestMode;
+ const nextMonday=addDays(monday(today()),7);
+ const firstOpen=today()>=addDays(nextMonday,-2)?addDays(nextMonday,7):nextMonday;
  const dirty=!!data&&!!week&&JSON.stringify(data.week)!==JSON.stringify(week);
  useEffect(()=>{
   if(dirty||requestMode)guard.dirty.add(start);
@@ -108,14 +111,17 @@ function ScheduleContent({start,first,shared}:{start:string;first:boolean;shared
   if(shifts.some(x=>overlap(range(b,x),range(b,k))&&coverage(b,x,day)>=max))return "Đã đủ "+max+" người";
   return null;
  };
- const add=(b:Branch,k:Shift,day:number,ot:boolean,p:Person)=>{if(!week||!canTouch(b.id,p.id))return;const why=blocked(b,k,day,p);if(why){setError(why);return}const r=range(b,k);setWeek({...week,assignments:[...week.assignments,{day,branchId:b.id,staffId:p.id,shift:k,overtime:ot,minutes:r[1]-r[0]}]});setPick("");setError("")};
- const remove=(a:Assignment)=>{if(week&&canTouch(a.branchId,a.staffId))setWeek({...week,assignments:week.assignments.filter(x=>key(x)!==key(a))})};
+ const add=(b:Branch,k:Shift,day:number,ot:boolean,p:Person)=>{if(!week||!canTouch(b.id,p.id))return;const why=blocked(b,k,day,p);if(why){setError(why);return}const r=range(b,k);const next={...week,assignments:[...week.assignments,{day,branchId:b.id,staffId:p.id,shift:k,overtime:ot,minutes:r[1]-r[0]}]};setPick("");setError("");if(quick)void save(false,next);else setWeek(next)};
+ const remove=(a:Assignment)=>{if(!week||!canTouch(a.branchId,a.staffId))return;
+ const next={...week,assignments:week.assignments.filter(x=>key(x)!==key(a))};
+ if(quick){if(window.confirm("Hủy đăng ký ca "+labels[a.shift]+" ngày "+dateLabel(addDays(start,a.day))+"?"))void save(false,next)}else setWeek(next)};
  const loadRequests=()=>api<RequestRow[]>("requests").then(setRequests);
- const save=async(publish=false)=>{if(!week||!data||busy)return;setBusy(true);setError("");setNotice("");try{
+ const currentWeek=week;
+ const save=async(publish=false,week:Week|null=currentWeek)=>{if(!week||!data||busy)return;setBusy(true);setError("");setNotice("");try{
   if(requestMode){if(!reason.trim())throw new Error("Nhập lý do xin đổi ca.");await api(start+"/request","POST",{revision:data.revision,week,reason});setWeek(data.week);setRequestMode(false);setReason("");setNotice("Đã gửi yêu cầu. Lịch chưa thay đổi.");await loadRequests();}
   else{const mine=(a:Assignment)=>a.staffId===data.myPersonId;
    const personal=!publish&&!data.canAdmin&&!data.rights.edit&&!data.rights.capacity&&data.rights.self&&data.myPersonId;
-   const d=await api<Data>(start,"PUT",personal?{mineOnly:true,baseKeys:data.week.assignments.filter(mine).map(key).sort(),week:{capacities:{},assignments:week.assignments.filter(mine)}}:{revision:data.revision,week,publish});setData(d);setWeek(d.week);setNotice(publish?"Đã công bố bản lịch.":"Đã lưu lịch.");}
+   const d=await api<Data>(start,"PUT",personal?{mineOnly:true,baseKeys:data.week.assignments.filter(mine).map(key).sort(),week:{capacities:{},assignments:week.assignments.filter(mine)}}:{revision:data.revision,week,publish});setData(d);setWeek(d.week);setNotice(publish?"Đã công bố bản lịch.":quick?(week.assignments.length>data.week.assignments.length?"Đã đăng ký ca.":"Đã hủy đăng ký ca."):"Đã lưu lịch.");}
  }catch(e){setError(err(e))}finally{setBusy(false)}};
  const copy=async()=>{if(!week||!data?.rights.copy||!manage(data.active)||busy||!window.confirm("Sao chép lịch tuần trước? Các ca trong phạm vi chỉnh sửa sẽ được thay bằng bản sao chưa lưu."))return;setBusy(true);try{const d=await api<Data>(addDays(start,-7));const active=new Set(data.staff.filter(x=>x.isActive).map(x=>x.id)),bs=new Set(data.branches.filter(x=>x.isActive).map(x=>x.id));if(!d.hasDraft)throw new Error("Tuần trước chưa có lịch.");setWeek({assignments:[...week.assignments.filter(a=>!manage(a.branchId)),...d.week.assignments.filter(a=>manage(a.branchId)&&active.has(a.staffId)&&bs.has(a.branchId))],capacities:data.canAdmin?Object.fromEntries(Object.entries(d.week.capacities).filter(([id])=>bs.has(id))):week.capacities});setNotice("Đã sao chép. Kiểm tra trước khi lưu.")}catch(e){setError(err(e))}finally{setBusy(false)}};
  const toggleGlobal=async()=>{
@@ -139,7 +145,7 @@ function ScheduleContent({start,first,shared}:{start:string;first:boolean;shared
  {days.map((_,day)=>{const assigned=visible.filter(a=>a.branchId===b.id&&a.shift===k&&a.day===day&&a.overtime===ot),id=b.id+":"+k+":"+day+":"+ot,n=coverage(b,k,day),limit=cap(week!,b.id),options=candidates(b),showCount=!ot&&k!=="F";return <td key={day} style={expanded&&!addDays(start,day).startsWith(month)?{background:"#f2f3f5"}:undefined} className={addDays(start,day)===today()?s.today:""}><div className={s.cell}>
  {showCount&&<span className={n>limit.max?s.over:n<limit.min?s.under:s.count}>{n}/{limit.max}{n<limit.min?" · thiếu "+(limit.min-n):n>limit.max?" · vượt":""}</span>}
  {assigned.map(a=><div key={a.staffId} className={s.chip} style={tone(a.staffId)} title={hours(a.minutes)+" giờ"+(staffMap.get(a.staffId)?.branchId!==b.id?" · hỗ trợ":"")}><span>{staffMap.get(a.staffId)?.name||a.staffId}{staffMap.get(a.staffId)?.branchId!==b.id?" ↗":""}</span>{canTouch(b.id,a.staffId)&&<button onClick={()=>remove(a)} aria-label="Xóa ca">×</button>}</div>)}
- {options.length>0&&b.isActive&&<>{!manage(b.id)&&options.length===1&&options[0].id===data?.myPersonId?<button type="button" className={s.add} disabled={!!blocked(b,k,day,options[0])} onClick={()=>add(b,k,day,ot,options[0])}>{blocked(b,k,day,options[0])||"+ Đăng ký"}</button>:pick===id?<Picker people={options} branch={b} blocked={p=>blocked(b,k,day,p)} onSelect={p=>add(b,k,day,ot,p)} onClose={()=>setPick("")}/>:<button type="button" className={s.add} onClick={()=>setPick(id)}>+ Chọn nhân viên</button>}</>}
+ {options.length>0&&b.isActive&&<>{!manage(b.id)&&options.length===1&&options[0].id===data?.myPersonId?<button type="button" className={s.add} style={{fontSize:12,fontWeight:600,color:"#08644e",background:"#e9f8ef",padding:6}} disabled={!!blocked(b,k,day,options[0])} onClick={()=>add(b,k,day,ot,options[0])}>{blocked(b,k,day,options[0])||"+ Đăng ký"}</button>:pick===id?<Picker people={options} branch={b} blocked={p=>blocked(b,k,day,p)} onSelect={p=>add(b,k,day,ot,p)} onClose={()=>setPick("")}/>:<button type="button" className={s.add} onClick={()=>setPick(id)}>+ Chọn nhân viên</button>}</>}
  {!assigned.length&&!options.length&&<span className={s.empty}>—</span>}</div></td>})}</tr>;
  return <section className={s.page} style={expanded?{minHeight:0,paddingBottom:6}:undefined} id={"week-"+start}>
  {first&&<>
@@ -151,19 +157,21 @@ function ScheduleContent({start,first,shared}:{start:string;first:boolean;shared
  <button aria-label="Tháng sau" onClick={()=>navigate(addDays(month+"-01",32).slice(0,7)+"-01")}>›</button>
  <button onClick={()=>navigate(today())}>Tháng này</button>
  <button onClick={refreshAll}>Tải lại tháng</button>
-  {tab==="schedule"&&<><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Tất cả chi nhánh</option>{data?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select><select value={staffFilter} onChange={e=>setStaffFilter(e.target.value)}><option value="">Tất cả nhân viên</option>{data?.staff.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></>}
+  {tab==="schedule"&&<><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Tất cả chi nhánh</option>{data?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>{(data?.canAdmin||data?.rights.edit)&&<select value={staffFilter} onChange={e=>setStaffFilter(e.target.value)}><option value="">Tất cả nhân viên</option>{data?.staff.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select>}</>}
  </div>:<>
-  <div className={s.toolbar}><button disabled={busy} onClick={()=>navigate(addDays(start,-7))}>‹</button><input type="date" value={start} disabled={busy} onChange={e=>{if(e.target.value)navigate(e.target.value)}}/><button disabled={busy} onClick={()=>navigate(addDays(start,7))}>›</button><button disabled={busy} onClick={()=>navigate(today())}>Tuần này</button><button disabled={busy} onClick={refresh}>Tải lại</button>
-  {tab==="schedule"&&<><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Tất cả chi nhánh</option>{data?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select><select value={staffFilter} onChange={e=>setStaffFilter(e.target.value)}><option value="">Tất cả nhân viên</option>{data?.staff.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select><label className={s.check}><input type="checkbox" checked={showOT} onChange={e=>setShowOT(e.target.checked)}/> Tăng ca</label></>}
+  <div className={s.toolbar}><button disabled={busy} onClick={()=>navigate(addDays(start,-7))}>‹</button><input type="date" value={start} disabled={busy} onChange={e=>{if(e.target.value)navigate(e.target.value)}}/><button disabled={busy} onClick={()=>navigate(addDays(start,7))}>›</button><button disabled={busy} onClick={()=>navigate(today())}>Tuần này</button><button disabled={busy} onClick={()=>navigate(nextMonday)}>Tuần kế tiếp</button><button disabled={busy} onClick={refresh}>Tải lại</button>
+  {tab==="schedule"&&<><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Tất cả chi nhánh</option>{data?.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>{(data?.canAdmin||data?.rights.edit)&&<select value={staffFilter} onChange={e=>setStaffFilter(e.target.value)}><option value="">Tất cả nhân viên</option>{data?.staff.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select>}<label className={s.check}><input type="checkbox" checked={showOT} onChange={e=>setShowOT(e.target.checked)}/> Tăng ca</label></>}
   <span className={data?.locked?s.locked:s.status}>{dirty?"Chưa lưu · ":""}{data?.locked?"Đã khóa từ "+dateLabel(data.lockDate):"Mở đến thứ Bảy "+(data?dateLabel(data.lockDate):"")}</span></div>
  </>}
- {expanded&&<div className={s.toolbar} style={{marginTop:8}}><b>Tuần bắt đầu</b>{monthWeeks(month).map(d=><button key={d} className={d===monday(today())?s.primary:undefined} onClick={()=>document.getElementById("week-title-"+d)?.scrollIntoView({block:"start"})}>{dateLabel(d)}</button>)}<span className={s.hint}>Lưu riêng từng tuần. Ngày ngoài tháng được tô xám.</span></div>}
+ {expanded&&<div className={s.toolbar} style={{marginTop:8}}><b>Tuần bắt đầu</b>{monthWeeks(month).map(d=><button key={d} className={d===monday(today())?s.primary:undefined} onClick={()=>document.getElementById("week-title-"+d)?.scrollIntoView({block:"start"})}>{dateLabel(d)}</button>)}<span className={s.hint}>{quick?"Bấm đăng ký để lưu ngay.":"Mỗi tuần có trạng thái riêng."} Ngày ngoài tháng được tô xám.</span></div>}
  </>}
  <header className={s.header} id={"week-title-"+start} style={{margin:"14px 0 8px",scrollMarginTop:85}}>
  <div><h2 style={{fontSize:17,fontWeight:700}}>Tuần {dateLabel(start)} – {dateLabel(addDays(start,6))}/{addDays(start,6).slice(0,4)} {start===monday(today())?" · Tuần này":""}</h2>
  {expanded&&data&&<span className={data.locked?s.locked:s.status}>{dirty?"Chưa lưu · ":""}{data.locked?"Đã khóa từ ":"Mở đến thứ Bảy "}{dateLabel(data.lockDate)}</span>}</div>
- <div className={s.actions}>{expanded&&<><label className={s.check}><input type="checkbox" checked={showOT} onChange={e=>setShowOT(e.target.checked)}/> Tăng ca</label><button disabled={busy} onClick={refresh}>Tải lại tuần</button></>}{tab==="schedule"&&data&&<>{data.rights.copy&&manage(data.active)&&<button disabled={busy||requestMode} onClick={copy}>Sao chép tuần trước</button>}{data.locked&&data.rights.request&&data.myPersonId&&!requestMode&&!data.canAdmin&&<button disabled={dirty||busy} onClick={()=>{setRequestMode(true);setNotice("Chọn các ca cần đổi rồi gửi yêu cầu duyệt.")}}>Xin sửa lịch</button>}{requestMode&&<button onClick={()=>{setWeek(data.week);setRequestMode(false);setReason("");setPick("")}}>Hủy đề xuất</button>}{(requestMode||data.canAdmin||data.rights.capacity||manage(data.active)||(!data.locked&&data.rights.self&&data.myPersonId))&&<button className={s.primary} disabled={busy||!dirty} onClick={()=>save()}>{requestMode?"Gửi yêu cầu":"Lưu lịch"}</button>}{data.rights.publish&&!requestMode&&<button disabled={busy||!week} onClick={()=>{if(window.confirm("Công bố bản lịch tuần này?"))void save(true)}}>Công bố</button>}{data.rights.export&&<button disabled={!week||busy} onClick={csv}>Xuất CSV</button>}</>}</div></header>
-  {error&&<p role="alert" className={s.error}>{error}</p>}{notice&&<p role="status" className={s.notice}>{notice}</p>}
+ <div className={s.actions}>{expanded&&<><label className={s.check}><input type="checkbox" checked={showOT} onChange={e=>setShowOT(e.target.checked)}/> Tăng ca</label><button disabled={busy} onClick={refresh}>Tải lại tuần</button></>}{tab==="schedule"&&data&&<>{data.rights.copy&&manage(data.active)&&<button disabled={busy||requestMode} onClick={copy}>Sao chép tuần trước</button>}{data.locked&&data.rights.request&&data.myPersonId&&!requestMode&&!data.canAdmin&&<button disabled={dirty||busy} onClick={()=>{setRequestMode(true);setNotice("Chọn các ca cần đổi rồi gửi yêu cầu duyệt.")}}>Xin sửa lịch</button>}{requestMode&&<button onClick={()=>{setWeek(data.week);setRequestMode(false);setReason("");setPick("")}}>Hủy đề xuất</button>}{(requestMode||data.canAdmin||data.rights.capacity||manage(data.active)||(!quick&&!data.locked&&data.rights.self&&data.myPersonId))&&<button className={s.primary} disabled={busy||!dirty} onClick={()=>save()}>{requestMode?"Gửi yêu cầu":"Lưu lịch"}</button>}{data.rights.publish&&!requestMode&&<button disabled={busy||!week} onClick={()=>{if(window.confirm("Công bố bản lịch tuần này?"))void save(true)}}>Công bố</button>}{data.rights.export&&<button disabled={!week||busy} onClick={csv}>Xuất CSV</button>}</>}</div></header>
+  {tab==="schedule"&&data&&!data.canAdmin&&!requestMode&&data.rights.self&&data.myPersonId&&<div className={s.toolbar}>
+ {data.locked?<><span>Tuần đã khóa.{data.rights.request?" Muốn đổi ca, bấm Xin sửa lịch.":""}</span><button className={s.primary} onClick={()=>shared.openWeek(firstOpen)}>Đến tuần mở đăng ký · {dateLabel(firstOpen)}</button></>:quick?<strong style={{color:"#08644e"}}>{busy?"Đang lưu…":"Bấm + Đăng ký trong ô ca để lưu ngay cho chính mình."}</strong>:null}</div>}
+ {error&&<p role="alert" className={s.error}>{error}</p>}{notice&&<p role="status" className={s.notice}>{notice}</p>}
  {loading?<p className={s.panel}>Đang tải…</p>:!data||!week?<p className={s.panel}>Không có dữ liệu. Bấm Tải lại.</p>:tab==="schedule"?<>
  {!data.myPersonId&&!data.canAdmin&&!data.managedBranches.length&&<p className={s.hint}>Tài khoản chưa được liên kết tên trong danh bạ. Liên hệ Admin để đăng ký ca.</p>}
  {requestMode&&<label className={s.reason}>Lý do xin sửa lịch <input value={reason} maxLength={500} placeholder="Nhập lý do..." onChange={e=>setReason(e.target.value)}/></label>}

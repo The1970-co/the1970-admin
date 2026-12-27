@@ -86,6 +86,7 @@ type Message = {
   name: string;
   body: string;
   created: string;
+  reply?: number | null;
   quote?: { name: string; body: string };
   seen: number;
   pinned: boolean;
@@ -312,7 +313,15 @@ function useRooms() {
             buf = lines.pop() || "";
             for (const line of lines) {
               const signal = line.replace(/^data:\s*/, "").trim();
-              if (signal.startsWith("typing:"))
+              if (signal.startsWith("deleted:")) {
+                const [, room, id] = signal.split(":");
+                if (room && Number.isSafeInteger(Number(id)))
+                  window.dispatchEvent(
+                    new CustomEvent("chat:deleted", {
+                      detail: { room, id: Number(id) },
+                    }),
+                  );
+              } else if (signal.startsWith("typing:"))
                 window.dispatchEvent(
                   new CustomEvent("ops:typing", { detail: signal.slice(7) }),
                 );
@@ -2156,6 +2165,87 @@ function Thread({
   ).filter((p) => p.id !== data.me);
   const mention = body.match(/(?:^|\s)@([^@\s]{0,30})$/);
   const selectedMessage = items.find((x) => x.id === target?.id);
+  const canDelete = (m: Message) =>
+    data.admin &&
+    m.author !== "system:chat" &&
+    !m.card?.shiftReport &&
+    !(r.kind === "finance" && m.card?.title);
+  const [marked, mark] = useState<number[] | null>(null);
+  const [review, confirmBatch] = useState<Message[] | null>(null);
+  const [deleting, busyDelete] = useState(false);
+  const selecting = data.admin && marked !== null;
+  const eligible = selecting ? items.filter(canDelete) : [];
+  const chosen = eligible.filter((x) => marked?.includes(x.id));
+  const pageIds = eligible.slice(0, 100).map((x) => x.id);
+  useEffect(() => {
+    mark(null);
+    confirmBatch(null);
+  }, [query, data.admin]);
+  function startSelection(id?: number) {
+    show("");
+    focus(undefined);
+    mark(id ? [id] : []);
+    fail("");
+  }
+  function toggleOne(id: number) {
+    if (deleting) return;
+    if (chosen.some((x) => x.id === id))
+      mark(chosen.filter((x) => x.id !== id).map((x) => x.id));
+    else if (chosen.length >= 100) toast("Mỗi lần chọn tối đa 100 tin.");
+    else mark([...chosen.map((x) => x.id), id]);
+  }
+  async function removeBatch() {
+    if (!review?.length || !data.admin || deleting) return;
+    const ids = review.map((x) => x.id);
+    busyDelete(true);
+    fail("");
+    try {
+      const result = await post(path + "/change", {
+        action: "deleteMany",
+        ids,
+        value: true,
+      });
+      if (!result?.deleted) throw Error("Chưa nhận được xác nhận xóa.");
+      for (const id of ids)
+        window.dispatchEvent(
+          new CustomEvent("chat:deleted", { detail: { room: r.id, id } }),
+        );
+      mark(null);
+      refreshAll();
+      if (result.cleanupFailed)
+        fail("Đã xóa tin nhưng chưa dọn hết tệp trên R2.");
+      else toast("Đã xóa " + result.count + " tin nhắn");
+    } catch (err) {
+      fail((err as Error).message || "Không thể xóa tin nhắn.");
+    } finally {
+      confirmBatch(null);
+      busyDelete(false);
+    }
+  }
+  useEffect(() => {
+    function deleted(event: Event) {
+      const detail = (event as CustomEvent<{ room: string; id: number }>)
+        .detail;
+      if (detail.room !== r.id) return;
+      const id = detail.id;
+      mark((old) => (old?.includes(id) ? old.filter((n) => n !== id) : old));
+      put((old) =>
+        old
+          .filter((m) => m.id !== id)
+          .map((m) => (m.reply === id ? { ...m, quote: undefined } : m)),
+      );
+      quote((old) => (old?.id === id ? undefined : old));
+      if (target?.id === id) {
+        show("");
+        focus(undefined);
+        setEdit("");
+      }
+      const rest = outgoing.filter((x) => x.key !== key || x.savedId !== id);
+      if (rest.length !== outgoing.length) publish(rest);
+    }
+    window.addEventListener("chat:deleted", deleted);
+    return () => window.removeEventListener("chat:deleted", deleted);
+  }, [r.id, key, target?.id]);
   function toast(s: string) {
     tell(s);
     clearTimeout(notes.current);
@@ -2346,6 +2436,18 @@ function Thread({
     show("");
     try {
       const result = await post(path + "/change", { id, action, value });
+      if (action === "delete") {
+        window.dispatchEvent(
+          new CustomEvent("chat:deleted", { detail: { room: r.id, id } }),
+        );
+        toast(
+          result.cleanupFailed
+            ? "Đã xóa tin. Chưa xóa được tệp trên R2."
+            : "Đã xóa tin nhắn cho mọi người",
+        );
+        refreshAll();
+        return;
+      }
       put((old) =>
         old.map((x) =>
           x.id === id
@@ -2571,6 +2673,29 @@ function Thread({
           </button>
         </div>
       )}
+      {selecting && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-y border-blue-100 bg-blue-50 px-3 py-2 text-xs">
+          <b className="text-blue-900">Đã chọn {chosen.length}/100</b>
+          <button
+            className="font-semibold text-blue-700"
+            disabled={deleting || !eligible.length}
+            onClick={() => mark(chosen.length ? [] : pageIds)}
+          >
+            {chosen.length
+              ? "Bỏ chọn tất cả"
+              : eligible.length > 100
+                ? "Chọn 100 tin đầu"
+                : "Chọn tất cả tin đã tải"}
+          </button>
+          <button
+            className="px-1 py-1"
+            disabled={deleting}
+            onClick={() => mark(null)}
+          >
+            Hủy
+          </button>
+        </div>
+      )}
       <div
         ref={list}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] sm:px-6"
@@ -2636,11 +2761,40 @@ function Thread({
               )}
               <article
                 className={
-                  "group flex gap-2 " +
+                  (selecting
+                    ? "group relative flex gap-2 rounded-xl py-1 pl-8 " +
+                      (marked?.includes(m.id) ? "bg-blue-50 " : "")
+                    : "group flex gap-2 ") +
                   (grouped ? "mt-1 " : "mt-4 ") +
                   (own ? "flex-row-reverse" : "")
                 }
               >
+                {selecting && (
+                  <button
+                    role="checkbox"
+                    aria-checked={!!marked?.includes(m.id)}
+                    aria-label={
+                      "Chọn tin của " + m.name + " · " + m.body.slice(0, 60)
+                    }
+                    disabled={!canDelete(m) || deleting}
+                    title={canDelete(m) ? "Chọn tin" : "Báo cáo được bảo vệ"}
+                    className="absolute inset-0 z-10 flex items-center pl-1 text-left"
+                    onClick={() => toggleOne(m.id)}
+                  >
+                    <span
+                      className={
+                        "grid size-5 place-items-center rounded-full border text-xs " +
+                        (!canDelete(m)
+                          ? "bg-neutral-100 text-neutral-500"
+                          : marked?.includes(m.id)
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-neutral-400 bg-white")
+                      }
+                    >
+                      {!canDelete(m) ? "–" : marked?.includes(m.id) ? "✓" : ""}
+                    </span>
+                  </button>
+                )}
                 {!own && (
                   <div className="w-7 shrink-0">
                     {!grouped && <Face name={m.name} small />}
@@ -2825,7 +2979,7 @@ function Thread({
                       )}
                   </div>
                 </div>
-                {!m.meta?.removed && (
+                {!selecting && (!m.meta?.removed || canDelete(m)) && (
                   <div
                     className={
                       "flex items-center self-center " +
@@ -2833,7 +2987,7 @@ function Thread({
                     }
                   >
                     {menuButton}
-                    {r.send && (
+                    {r.send && !m.meta?.removed && (
                       <button
                         title="Trả lời"
                         onClick={() => answer(m)}
@@ -2918,7 +3072,17 @@ function Thread({
           {error} ×
         </button>
       )}
-      {r.send ? (
+      {selecting ? (
+        <div className="shrink-0 border-t border-neutral-200 bg-white p-2">
+          <button
+            className="w-full rounded-xl bg-red-600 py-2.5 text-sm font-semibold text-white disabled:bg-neutral-200 disabled:text-neutral-500"
+            disabled={!chosen.length || deleting}
+            onClick={() => confirmBatch(chosen)}
+          >
+            Xóa {chosen.length} tin đã chọn
+          </button>
+        </div>
+      ) : r.send ? (
         <fieldset
           className="relative min-w-0 border-t border-neutral-100 bg-white p-2 sm:px-4 sm:py-3"
 
@@ -3148,6 +3312,60 @@ function Thread({
           Chỉ Admin được đăng thông báo hoặc tài khoản của bạn chỉ có quyền xem.
         </p>
       )}
+      {review &&
+        data.admin &&
+        createPortal(
+          <div className="fixed inset-0 z-[10500] flex items-center justify-center bg-black/30 p-3">
+            <div
+              role="alertdialog"
+              aria-label="Xác nhận xóa nhiều tin"
+              className="flex max-h-[85dvh] w-full max-w-sm flex-col gap-3 rounded-3xl bg-white p-5 text-sm text-neutral-900 shadow-xl"
+            >
+              <strong className="text-base">
+                Xóa {review.length} tin cho mọi người?
+              </strong>
+              <p className="break-words">
+                {r.title} · {new Set(review.map((x) => x.author)).size} người
+                gửi
+              </p>
+              <div className="min-h-0 overflow-y-auto rounded-xl bg-neutral-50 p-3">
+                {review.map((x) => (
+                  <div
+                    key={x.id}
+                    className="border-b border-neutral-200 py-1.5 last:border-0"
+                  >
+                    <b>{x.name}</b> · {stamp(x.created)}
+                    <p className="line-clamp-2 break-words">
+                      {x.body || x.filename}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-neutral-600">
+                Tin và tệp đính kèm sẽ bị xóa khỏi phòng này. Không thể hoàn
+                tác. Bản đã tải về hoặc chuyển tiếp vẫn còn.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  autoFocus
+                  disabled={deleting}
+                  className="flex-1 rounded-xl bg-neutral-100 py-3 font-medium"
+                  onClick={() => confirmBatch(null)}
+                >
+                  Quay lại
+                </button>
+                <button
+                  disabled={deleting}
+                  className="flex-1 rounded-xl bg-red-600 py-3 font-semibold text-white"
+                  onClick={() => void removeBatch()}
+                >
+                  {deleting ? "Đang xóa…" : "Xác nhận xóa"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
       {menu && (
         <div
           className="absolute inset-0 z-20 flex items-end justify-center bg-black/15 p-3 sm:items-center"
@@ -3170,6 +3388,7 @@ function Thread({
                       forward: "Chuyển tiếp đến",
                       edit: "Chỉnh sửa",
                       recall: "Thu hồi tin nhắn?",
+                      delete: "Xóa tin nhắn cho mọi người?",
                       seen: "Thông tin tin nhắn",
                     } as Record<string, string>
                   )[menu]
@@ -3260,6 +3479,11 @@ function Thread({
             )}
             {menu === "info" && (
               <>
+                {data.admin && (
+                  <button onClick={() => startSelection()}>
+                    Chọn nhiều tin nhắn
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     favorite();
@@ -3395,6 +3619,44 @@ function Thread({
                             </button>
                           </>
                         )}
+                      </>
+                    )}
+                    {menu === "actions" && canDelete(m) && (
+                      <button
+                        className="font-semibold text-blue-700"
+                        onClick={() => startSelection(m.id)}
+                      >
+                        Chọn nhiều tin nhắn
+                      </button>
+                    )}
+                    {menu === "actions" && canDelete(m) && (
+                      <button
+                        className="mt-1 border-t border-neutral-100 font-semibold text-red-600"
+                        onClick={() => show("delete")}
+                      >
+                        Xóa tin nhắn
+                      </button>
+                    )}
+                    {menu === "delete" && canDelete(m) && (
+                      <>
+                        <div className="my-2 rounded-xl bg-neutral-100 p-3 text-sm">
+                          <strong>{m.name}</strong> · {stamp(m.created)}
+                          <p className="mt-1 line-clamp-3 break-words">
+                            {m.body || m.filename}
+                          </p>
+                        </div>
+                        <p className="mb-3 px-1 text-sm text-neutral-600">
+                          Tin nhắn và tệp đính kèm sẽ biến mất khỏi cuộc trò
+                          chuyện của mọi người. Không thể hoàn tác. Bản đã
+                          chuyển tiếp hoặc tải về vẫn còn.
+                        </p>
+                        <button
+                          className="font-semibold text-red-600"
+                          onClick={() => update(m.id, "delete", true)}
+                        >
+                          Xóa cho mọi người
+                        </button>
+                        <button onClick={() => show("")}>Hủy</button>
                       </>
                     )}
                     {menu === "seen" && (
