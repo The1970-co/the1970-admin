@@ -26,13 +26,21 @@ type Info = {
   customers: string;
 };
 export type Report = Info &
-  Record<Key, number> & { confirmed: boolean; difference?: number };
+  Record<Key, number> & {
+    confirmed: boolean;
+    opening?: number;
+    expected?: number;
+    previousId?: number | null;
+    previousShift?: string;
+    previousDate?: string;
+    difference?: number;
+  };
 const amount = (n: number) => n.toLocaleString("vi-VN") + " đ";
 const keys = Object.keys(labels) as Key[];
 const inputClass =
-  "mt-1 block min-h-10 w-full min-w-0 rounded-xl border border-neutral-200 bg-white px-2.5 py-2 text-base font-normal text-neutral-950 outline-none focus:border-blue-500";
+  "mt-1 block min-h-10 w-full min-w-0 rounded-xl border border-black/10 bg-white shadow-sm px-2.5 py-2 text-base font-normal text-neutral-950 outline-none focus:border-blue-500";
 const primary =
-  "rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white disabled:opacity-40";
+  "rounded-xl bg-[#007aff] px-4 py-3 font-semibold shadow-sm hover:bg-[#006de0] text-white disabled:opacity-40";
 function valueOf(raw: string, k: Key) {
   const v = raw.trim().toLowerCase();
   if (k in counts) return /^\d{1,5}$/.test(v) ? Number(v) : NaN;
@@ -69,12 +77,23 @@ export function ShiftSummary({ d, author }: { d: Report; author: string }) {
       <div className="text-xs text-neutral-500">
         {d.start} – {d.end} · Giờ Việt Nam
       </div>
+      {d.opening != null && (
+        <div className="flex flex-wrap justify-between gap-1">
+          <span>Đầu ca · {d.previousId ? d.previousShift : "Nhập tay"}</span>
+          <b>{amount(d.opening)}</b>
+        </div>
+      )}
       {d.difference !== undefined && (
         <>
           <div className="flex flex-wrap justify-between gap-x-3">
-            <span>Tiền mặt POS trên hệ thống</span>
+            <span>Tiền mặt POS ca này</span>
             <b>{amount(d.pos)}</b>
           </div>
+          {d.expected != null && (
+            <div className="flex flex-wrap justify-between rounded-lg bg-blue-50 p-2 font-bold text-blue-800">
+              Tiền mặt dự kiến <span>{amount(d.expected)}</span>
+            </div>
+          )}
           <div className="flex flex-wrap justify-between gap-x-3">
             <span>Tiền mặt thực tế tại shop</span>
             <b>{amount(d.remaining)}</b>
@@ -130,6 +149,13 @@ export function ShiftSummary({ d, author }: { d: Report; author: string }) {
     </div>
   );
 }
+type Carry = {
+  date: string;
+  shift: string;
+  opening: number | null;
+  previousId: number | null;
+  author: string | null;
+};
 type Slot = { shift: string; start: string; end: string };
 type Hours = { slots: Slot[]; configured: boolean };
 function currentSlot(list: Slot[]) {
@@ -242,8 +268,12 @@ export function ShiftForm({
       live = false;
     };
   }, [base, attempt]);
+  const [carry, setCarry] = useState<Carry>(),
+    [manual, setManual] = useState("");
   function chooseSlot(s?: Slot) {
-    fill((old) => ({ ...old, pos: "", expenses: "" }));
+    setCarry(undefined);
+    setManual("");
+    fill((old) => ({ ...old, remaining: "", pos: "", expenses: "" }));
     expenseEdited.current = false;
     detailsEdited.current = false;
     note("");
@@ -292,8 +322,13 @@ export function ShiftForm({
   function update(k: keyof Info, v: string) {
     if (["date", "start", "end", "shift"].includes(k)) {
       if (info[k] === v) return;
+      expenseEdited.current = false;
+      detailsEdited.current = false;
+      setCarry(undefined);
+      setManual("");
       fill((old) => ({
         ...old,
+        remaining: "",
         pos: "",
         expenses: expenseEdited.current ? old.expenses : "",
       }));
@@ -339,6 +374,7 @@ export function ShiftForm({
       try {
         const q = new URLSearchParams({ date, shift, start, end });
         const t = await apiJson<{
+          carry: Carry;
           pos: number;
           expenses: number;
           details: string;
@@ -347,7 +383,9 @@ export function ShiftForm({
           cache: "no-store",
         });
         if (!live) return;
-        if (!Number.isSafeInteger(t.pos) || t.pos < 0) throw Error();
+        if (!Number.isSafeInteger(t.pos) || t.pos < 0 || !t.carry)
+          throw Error();
+        setCarry(t.carry);
         fill((old) => ({
           ...old,
           pos: String(t.pos),
@@ -362,18 +400,20 @@ export function ShiftForm({
         if (live) {
           fill((old) => ({ ...old, pos: "" }));
           note("");
-          fail("Không lấy được tiền mặt POS. Bấm Cập nhật POS để thử lại.");
+          fail("Không lấy được tiền mặt POS. Kiểm tra kết nối rồi thử lại.");
         }
       } finally {
         if (live) setLoading(false);
       }
-    }, 250);
+    }, 60);
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [ready, base, shift, date, start, end, refresh]);
   const pos = valueOf(values.pos, "pos");
+  const opening = carry ? (carry.opening ?? valueOf(manual, "remaining")) : NaN;
+  const expected = opening + pos;
   const counted = valueOf(values.remaining, "remaining");
   function updatePos() {
     fail("");
@@ -381,7 +421,7 @@ export function ShiftForm({
     reload((x) => x + 1);
   }
   function prepare() {
-    if (!period()) return;
+    if (!period() || !carry || !Number.isFinite(expected)) return;
     const numbers = {} as Record<Key, number>;
     for (const k of keys) {
       numbers[k] = valueOf(values[k], k);
@@ -403,7 +443,12 @@ export function ShiftForm({
     show({
       ...info,
       ...numbers,
-      difference: numbers.remaining - numbers.pos,
+      opening,
+      expected,
+      previousId: carry.previousId,
+      previousShift: carry.shift,
+      previousDate: carry.date,
+      difference: numbers.remaining - expected,
       confirmed: false,
     });
   }
@@ -493,11 +538,15 @@ export function ShiftForm({
         e.preventDefault();
         dismiss();
       }}
-      className="fixed inset-0 m-auto w-[min(480px,96vw)] max-w-none rounded-3xl border-0 bg-white p-0 text-sm text-neutral-900 shadow-2xl backdrop:bg-black/40 max-sm:m-0 max-sm:w-full max-sm:rounded-none"
-      style={{ maxHeight: "none", top: "var(--report-top,0px)" }}
+      className="fixed inset-0 m-auto w-[min(536px,96vw)] max-w-none rounded-[24px] border border-black/10 bg-[#f5f5f7] p-0 text-sm text-[#1d1d1f] shadow-2xl backdrop:bg-slate-950/25 backdrop:backdrop-blur-sm max-sm:m-0 max-sm:w-full max-sm:rounded-none max-sm:border-0"
+      style={{
+        fontFamily: "-apple-system,BlinkMacSystemFont,system-ui,sans-serif",
+        maxHeight: "none",
+        top: "var(--report-top,0px)",
+      }}
     >
       <div className="flex h-[var(--report-height,100dvh)] min-h-0 flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-auto sm:max-h-[min(800px,94dvh)]">
-        <div className="flex shrink-0 items-center gap-3 border-b border-neutral-100 p-4">
+        <div className="flex shrink-0 items-center gap-3 border-b border-black/10 bg-white/80 p-4">
           <ClipboardList size={24} className="text-blue-600" />
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-bold">
@@ -602,7 +651,7 @@ export function ShiftForm({
                 {admin && hours && (
                   <button
                     type="button"
-                    className="rounded-lg bg-neutral-100 px-3 py-2 font-semibold text-blue-700"
+                    className="rounded-lg border border-black/5 bg-white px-3 py-2 font-semibold text-blue-700 shadow-sm"
                     onClick={() => {
                       fail("");
                       editHours(hours.slots);
@@ -673,39 +722,73 @@ export function ShiftForm({
                   cửa hàng.
                 </p>
               )}
-              <div className="space-y-2 rounded-2xl border border-neutral-200 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span>Tiền mặt POS trên hệ thống</span>
-                  <button
-                    type="button"
-                    className="text-xs font-semibold text-blue-700 disabled:text-neutral-400"
-                    disabled={!ready || loading}
-                    onClick={updatePos}
-                  >
-                    Cập nhật POS
-                  </button>
+              <div className="overflow-hidden rounded-2xl border border-black/[0.07] bg-white shadow-sm">
+                <div className="space-y-3 px-4 py-4 tabular-nums">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <b>Tiền mặt ca trước</b>
+                      <p className="mt-1 text-xs font-normal text-neutral-500">
+                        {carry
+                          ? carry.shift +
+                            " · " +
+                            carry.date.split("-").reverse().join("/") +
+                            (carry.author ? " · " + carry.author : "")
+                          : "Số thực đếm bàn giao"}
+                      </p>
+                    </div>
+                    <strong className="text-[15px]">
+                      {loading
+                        ? "…"
+                        : carry?.opening != null
+                          ? amount(carry.opening)
+                          : "—"}
+                    </strong>
+                  </div>
+                  {carry?.opening === null && (
+                    <label className="block rounded-xl bg-amber-50 p-3 text-xs text-amber-950">
+                      Chưa có báo cáo ca trước. Nhập tiền bàn giao thực tế, nhập
+                      0 nếu không có.
+                      <input
+                        className={inputClass}
+                        inputMode="numeric"
+                        placeholder="Tiền đầu ca"
+                        aria-label="Tiền đầu ca"
+                        maxLength={17}
+                        value={manual}
+                        onChange={(e) => setManual(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span>Tiền mặt POS ca này</span>
+                    <output className="text-[15px] font-semibold">
+                      {loading ? "…" : Number.isFinite(pos) ? amount(pos) : "—"}
+                    </output>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/10 pt-3">
+                    <b>Tiền mặt dự kiến</b>
+                    <span className="text-xl font-bold tracking-tight text-blue-700">
+                      {Number.isFinite(expected) ? amount(expected) : "—"}
+                    </span>
+                  </div>
+                  {ready && !loading && !Number.isFinite(pos) && (
+                    <button
+                      type="button"
+                      className="font-semibold text-blue-700"
+                      onClick={updatePos}
+                    >
+                      Thử lại
+                    </button>
+                  )}
                 </div>
-                <output className="block text-xl font-bold tabular-nums">
-                  {loading
-                    ? "Đang tính…"
-                    : Number.isFinite(pos)
-                      ? amount(pos)
-                      : "—"}
-                </output>
-                <p className="text-xs font-normal text-neutral-500">
-                  {ready
-                    ? "Chỉ tính phần tiền mặt của đơn POS hoàn tất trong ca."
-                    : "Chọn ca để tự lấy số POS."}
-                </p>
-                {field("remaining")}
-                <p className="text-xs font-normal text-neutral-500">
-                  Nhập số đếm thực tế, ví dụ 1100000 hoặc 1100k.
-                </p>
-                <Balance delta={counted - pos} />
+                <div className="space-y-2 border-t border-black/5 bg-slate-50/70 p-4">
+                  {field("remaining")}
+                  <Balance delta={counted - expected} />
+                </div>
               </div>
-              <p className="text-xs font-normal text-neutral-500">
-                So trực tiếp với POS. Các khoản bên dưới ghi riêng, không cộng
-                trừ vào chênh lệch.
+              <p className="text-xs font-normal leading-5 text-neutral-500">
+                Dự kiến = tiền bàn giao + POS trong ca. Chi tiêu, tiền phạt và
+                NT được ghi riêng.
               </p>
               {source && (
                 <p className="text-xs font-semibold text-blue-800">{source}</p>
@@ -764,7 +847,7 @@ export function ShiftForm({
             </div>
           )}
         </div>
-        <div className="shrink-0 border-t border-neutral-100 p-3">
+        <div className="shrink-0 border-t border-black/10 bg-white/80 p-3">
           {error && (
             <p role="alert" className="mb-2 text-xs text-red-700">
               {error}
@@ -808,6 +891,7 @@ export function ShiftForm({
                   onClick={() => {
                     nonce.current = "";
                     show(undefined);
+                    updatePos();
                     check(false);
                     fail("");
                   }}
@@ -826,7 +910,7 @@ export function ShiftForm({
           ) : (
             <button
               className={primary + " w-full"}
-              disabled={busy || loading || !Number.isFinite(pos)}
+              disabled={busy || loading || !Number.isFinite(expected)}
               onClick={prepare}
             >
               {loading ? "Đang lấy số liệu…" : "Xem lại báo cáo"}

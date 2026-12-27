@@ -1,4 +1,5 @@
 "use client";
+import { ShiftLedger } from "./ShiftLedger";
 import { ShiftForm, ShiftSummary, type Report } from "./ShiftReport";
 import {
   useSyncExternalStore,
@@ -1271,6 +1272,7 @@ function Thread({
 }) {
   const path = "/" + r.id,
     key = data.me + "/" + r.id;
+  const [ledger, setLedger] = useState(false);
   const [shiftForm, setShiftForm] = useState(false);
   const [receipts, setReceipts] = useState<{ staffId: string; last: number }[]>(
     [],
@@ -1811,6 +1813,21 @@ function Thread({
           >
             Báo cáo của tôi
           </button>
+          {data.admin && (
+            <button
+              type="button"
+              onClick={() => setLedger(true)}
+              className="min-h-10 flex-1 rounded-xl border border-black/10 bg-white px-2 py-2 font-semibold text-blue-700 shadow-sm sm:ml-auto sm:flex-none sm:px-4"
+            >
+              Sổ sách
+            </button>
+          )}
+          {data.admin &&
+            ledger &&
+            createPortal(
+              <ShiftLedger current={r.id} close={() => setLedger(false)} />,
+              document.body,
+            )}
         </div>
       )}
       {(searching || mode) && (
