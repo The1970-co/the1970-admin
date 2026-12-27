@@ -130,7 +130,15 @@ export function ShiftSummary({ d, author }: { d: Report; author: string }) {
     </div>
   );
 }
+type Slot = { shift: string; start: string; end: string };
+type Hours = { slots: Slot[]; configured: boolean };
+function currentSlot(list: Slot[]) {
+  const t = new Date(Date.now() + 7 * 3600000).toISOString().slice(11, 16);
+  return list.find((x) => x.start <= t && t < x.end);
+}
+
 export function ShiftForm({
+  admin,
   branch,
   me,
   name,
@@ -138,6 +146,7 @@ export function ShiftForm({
   close,
   sent,
 }: {
+  admin: boolean;
   branch: string;
   me: string;
   name: string;
@@ -193,6 +202,93 @@ export function ShiftForm({
     scroll.current?.scrollTo(0, 0);
   }, [review]);
   const base = "/internal-chat/" + encodeURIComponent(room);
+  const [hours, setHours] = useState<Hours>(),
+    [draft, editHours] = useState<Slot[]>(),
+    [attempt, retryHours] = useState(0);
+  const [unavailable, markUnavailable] = useState(false);
+  useEffect(() => {
+    const dialogEl = dialog.current!;
+    const v = window.visualViewport;
+    function fit() {
+      const h = v?.height || window.innerHeight;
+      dialogEl.style.setProperty("--report-height", h + "px");
+      dialogEl.style.setProperty("--report-top", (v?.offsetTop || 0) + "px");
+    }
+    fit();
+    v?.addEventListener("resize", fit);
+    v?.addEventListener("scroll", fit);
+    return () => {
+      v?.removeEventListener("resize", fit);
+      v?.removeEventListener("scroll", fit);
+    };
+  }, []);
+  useEffect(() => {
+    let live = true;
+    markUnavailable(false);
+    apiJson<Hours>(base + "/shift-hours", {
+      cache: "no-store",
+      timeoutMs: 12000,
+    })
+      .then((h) => {
+        if (!live) return;
+        const selected = currentSlot(h.slots);
+        setHours(h);
+        if (selected) change((old) => ({ ...old, ...selected }));
+      })
+      .catch(() => {
+        if (live) markUnavailable(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [base, attempt]);
+  function chooseSlot(s?: Slot) {
+    fill((old) => ({ ...old, pos: "", expenses: "" }));
+    expenseEdited.current = false;
+    detailsEdited.current = false;
+    note("");
+    fail("");
+    change((old) => ({
+      ...old,
+      details: "",
+      shift: s?.shift || "",
+      start: s?.start || "",
+      end: s?.end || "",
+    }));
+  }
+  async function saveHours() {
+    if (!admin || busy || !draft) return;
+    wait(true);
+    fail("");
+    try {
+      const saved = await apiJson<Hours>(base + "/shift-hours", {
+        method: "POST",
+        body: JSON.stringify({ slots: draft }),
+        timeoutMs: 15000,
+      });
+      setHours(saved);
+      chooseSlot(
+        saved.slots.find((x) => x.shift === info.shift) ||
+          currentSlot(saved.slots),
+      );
+      reload((x) => x + 1);
+      editHours(undefined);
+    } catch (e) {
+      fail((e as Error).message || "Không lưu được giờ ca.");
+    } finally {
+      wait(false);
+    }
+  }
+  function editSlot(i: number, k: keyof Slot, v: string) {
+    editHours((old) =>
+      old?.map((x, index) => (index === i ? { ...x, [k]: v } : x)),
+    );
+    fail("");
+  }
+  useEffect(() => {
+    scroll.current?.scrollTo(0, 0);
+  }, [!!draft]);
+
   function update(k: keyof Info, v: string) {
     if (["date", "start", "end", "shift"].includes(k)) {
       if (info[k] === v) return;
@@ -221,7 +317,7 @@ export function ShiftForm({
       !info.end ||
       info.start >= info.end
     ) {
-      fail("Chọn ngày, ca và khoảng giờ trong cùng ngày.");
+      fail("Chọn ngày và ca làm việc.");
       return false;
     }
     return true;
@@ -241,7 +337,7 @@ export function ShiftForm({
     setLoading(true);
     const timer = setTimeout(async () => {
       try {
-        const q = new URLSearchParams({ date, start, end });
+        const q = new URLSearchParams({ date, shift, start, end });
         const t = await apiJson<{
           pos: number;
           expenses: number;
@@ -382,6 +478,11 @@ export function ShiftForm({
     );
   }
   function dismiss() {
+    if (draft && !busy) {
+      editHours(undefined);
+      fail("");
+      return;
+    }
     if (!busy && window.confirm("Đóng và bỏ báo cáo đang nhập?")) close();
   }
   return (
@@ -392,24 +493,19 @@ export function ShiftForm({
         e.preventDefault();
         dismiss();
       }}
-      className="fixed inset-0 m-auto w-[min(480px,96vw)] max-w-none rounded-3xl bg-white p-0 text-sm text-neutral-900 shadow-2xl backdrop:bg-black/40"
-      style={{
-        maxHeight:
-          "calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px)",
-      }}
+      className="fixed inset-0 m-auto w-[min(480px,96vw)] max-w-none rounded-3xl border-0 bg-white p-0 text-sm text-neutral-900 shadow-2xl backdrop:bg-black/40 max-sm:m-0 max-sm:w-full max-sm:rounded-none"
+      style={{ maxHeight: "none", top: "var(--report-top,0px)" }}
     >
-      <div
-        className="flex flex-col"
-        style={{
-          maxHeight:
-            "min(800px, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px))",
-        }}
-      >
+      <div className="flex h-[var(--report-height,100dvh)] min-h-0 flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-auto sm:max-h-[min(800px,94dvh)]">
         <div className="flex shrink-0 items-center gap-3 border-b border-neutral-100 p-4">
           <ClipboardList size={24} className="text-blue-600" />
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-bold">
-              {review ? "Xem lại báo cáo" : "Sổ sách theo ca"}
+              {draft
+                ? "Cài đặt ca"
+                : review
+                  ? "Xem lại báo cáo"
+                  : "Sổ sách theo ca"}
             </h2>
             <div className="truncate text-xs text-neutral-500">{branch}</div>
           </div>
@@ -427,12 +523,71 @@ export function ShiftForm({
           ref={scroll}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
         >
-          {review ? (
+          {draft ? (
+            <fieldset className="space-y-3" disabled={busy}>
+              <p className="text-sm text-neutral-600">
+                Giờ Việt Nam · Áp dụng cho chi nhánh này. Báo cáo đã gửi giữ
+                nguyên giờ cũ.
+              </p>
+              {draft.map((s, i) => (
+                <div
+                  key={i}
+                  className="space-y-2 rounded-2xl border border-neutral-200 bg-neutral-50 p-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      aria-label={"Tên ca " + (i + 1)}
+                      className={inputClass + " flex-1 font-semibold"}
+                      maxLength={40}
+                      value={s.shift}
+                      onChange={(e) => editSlot(i, "shift", e.target.value)}
+                      placeholder="Tên ca"
+                    />
+                    <button
+                      type="button"
+                      disabled={draft.length <= 1}
+                      className="p-2 text-red-700 disabled:opacity-30"
+                      onClick={() => editHours(draft.filter((_, j) => j !== i))}
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(["start", "end"] as const).map((k) => (
+                      <label className="min-w-0 text-xs" key={k}>
+                        {k === "start" ? "Bắt đầu" : "Kết thúc"}
+                        <input
+                          className={inputClass}
+                          type="time"
+                          value={s[k]}
+                          onChange={(e) => editSlot(i, k, e.target.value)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <button
+                className="w-full rounded-xl border border-dashed border-blue-300 p-3 font-semibold text-blue-700 disabled:opacity-40"
+                disabled={draft.length >= 10}
+                type="button"
+                onClick={() =>
+                  editHours([
+                    ...draft,
+                    { shift: "", start: draft.at(-1)?.end || "", end: "" },
+                  ])
+                }
+              >
+                + Thêm ca
+              </button>
+            </fieldset>
+          ) : review ? (
             <>
               <b>
                 Ca {info.shift.toLowerCase()} ·{" "}
                 {info.date.split("-").reverse().join("/")}
               </b>
+              <p className="mt-1 text-xs">Người báo cáo · {name || me}</p>
               <ShiftSummary d={review} author={name} />
             </>
           ) : (
@@ -440,6 +595,23 @@ export function ShiftForm({
               disabled={busy}
               className="min-w-0 space-y-3 text-[13px] font-medium"
             >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-neutral-500">
+                  Người báo cáo <b className="text-neutral-900">{name || me}</b>
+                </span>
+                {admin && hours && (
+                  <button
+                    type="button"
+                    className="rounded-lg bg-neutral-100 px-3 py-2 font-semibold text-blue-700"
+                    onClick={() => {
+                      fail("");
+                      editHours(hours.slots);
+                    }}
+                  >
+                    Cài đặt ca
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="min-w-0">
                   Ngày
@@ -450,31 +622,57 @@ export function ShiftForm({
                     onChange={(e) => update("date", e.target.value)}
                   />
                 </label>
-                <label>
-                  Ca
+                <label className="min-w-0">
+                  Ca làm việc
                   <select
                     className={inputClass}
+                    disabled={!hours}
                     value={info.shift}
-                    onChange={(e) => update("shift", e.target.value)}
+                    onChange={(e) =>
+                      chooseSlot(
+                        hours?.slots.find((x) => x.shift === e.target.value),
+                      )
+                    }
                   >
-                    <option value="">Chọn ca</option>
-                    {["Sáng", "Chiều", "Tối", "Cả ngày", "Khác"].map((v) => (
-                      <option key={v}>{v}</option>
+                    <option value="">
+                      {hours
+                        ? "Chọn ca"
+                        : unavailable
+                          ? "Lỗi tải ca"
+                          : "Đang tải…"}
+                    </option>
+                    {hours?.slots.map((s) => (
+                      <option key={s.shift} value={s.shift}>
+                        {s.shift}
+                      </option>
                     ))}
                   </select>
                 </label>
-                {(["start", "end"] as const).map((k) => (
-                  <label key={k} className="min-w-0">
-                    {k === "start" ? "Bắt đầu" : "Kết thúc"}
-                    <input
-                      type="time"
-                      className={inputClass}
-                      value={info[k]}
-                      onChange={(e) => update(k, e.target.value)}
-                    />
-                  </label>
-                ))}
               </div>
+              {unavailable ? (
+                <button
+                  type="button"
+                  onClick={() => retryHours((x) => x + 1)}
+                  className="rounded-lg bg-red-50 p-3 text-red-700"
+                >
+                  Không tải được ca. Thử lại
+                </button>
+              ) : (
+                info.shift && (
+                  <div className="flex items-center justify-between rounded-xl bg-blue-50 px-3 py-2 text-blue-950">
+                    <b>
+                      {info.start} – {info.end}
+                    </b>
+                    <span>Giờ Việt Nam</span>
+                  </div>
+                )
+              )}
+              {admin && hours && !hours.configured && (
+                <p className="text-xs text-amber-800">
+                  Đang dùng giờ mẫu. Kiểm tra Cài đặt ca trước khi áp dụng tại
+                  cửa hàng.
+                </p>
+              )}
               <div className="space-y-2 rounded-2xl border border-neutral-200 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span>Tiền mặt POS trên hệ thống</span>
@@ -497,7 +695,7 @@ export function ShiftForm({
                 <p className="text-xs font-normal text-neutral-500">
                   {ready
                     ? "Chỉ tính phần tiền mặt của đơn POS hoàn tất trong ca."
-                    : "Chọn ngày, ca và giờ để tự lấy số POS."}
+                    : "Chọn ca để tự lấy số POS."}
                 </p>
                 {field("remaining")}
                 <p className="text-xs font-normal text-neutral-500">
@@ -547,7 +745,7 @@ export function ShiftForm({
               </label>
             </fieldset>
           )}
-          {url && (
+          {!draft && url && (
             <div className="mt-3">
               <img
                 alt="Ảnh tiền tại shop"
@@ -572,7 +770,26 @@ export function ShiftForm({
               {error}
             </p>
           )}
-          {review ? (
+          {draft ? (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="rounded-xl bg-neutral-100 px-4"
+                disabled={busy}
+                onClick={dismiss}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className={primary + " flex-1"}
+                onClick={saveHours}
+              >
+                {busy ? "Đang lưu…" : "Lưu cài đặt ca"}
+              </button>
+            </div>
+          ) : review ? (
             <>
               <label className="mb-3 flex items-start gap-2 text-[13px]">
                 <input

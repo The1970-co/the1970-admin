@@ -1675,6 +1675,7 @@ function Thread({
     ["pin", "Đã ghim"],
     ["task", "Công việc"],
     ["files", "Ảnh và tệp"],
+    ...(r.kind === "finance" ? [["my-shifts", "Báo cáo của tôi"]] : []),
   ];
   const canForward = (m: Message) =>
     !m.card &&
@@ -1708,6 +1709,7 @@ function Thread({
           r.send &&
           createPortal(
             <ShiftForm
+              admin={data.admin}
               branch={r.title}
               name={data.people.find((x) => x.id === data.me)?.name || ""}
               me={data.me}
@@ -1781,6 +1783,36 @@ function Thread({
           <Info size={19} />
         </button>
       </header>
+      {r.kind === "finance" && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-neutral-100 bg-white px-3 py-2 text-xs">
+          {r.send && (
+            <button
+              type="button"
+              onClick={() => setShiftForm(true)}
+              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-blue-600 px-2 py-2 font-semibold text-white sm:flex-none sm:px-4"
+            >
+              <ClipboardList size={16} />
+              Báo cáo ca
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              search("");
+              setSearching(false);
+              setMode("my-shifts");
+            }}
+            className={
+              "min-h-10 flex-1 rounded-xl px-2 py-2 font-semibold sm:flex-none sm:px-4 " +
+              (mode === "my-shifts"
+                ? "bg-blue-100 text-blue-800"
+                : "bg-neutral-100 text-neutral-700")
+            }
+          >
+            Báo cáo của tôi
+          </button>
+        </div>
+      )}
       {(searching || mode) && (
         <div className="flex items-center gap-2 border-b border-neutral-100 px-4 py-2 text-xs text-blue-700">
           {mode && <strong>{actions.find((a) => a[0] === mode)?.[1]}</strong>}
@@ -2245,27 +2277,35 @@ function Thread({
                 ))}
             </div>
           )}
-          {["finance", "orders", "stock"].includes(r.kind) && (
-            <div className="mb-1 flex flex-wrap items-center gap-2 px-1 text-xs text-neutral-600">
-              {r.kind === "finance" && (
-                <button
-                  type="button"
-                  onClick={() => setShiftForm(true)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-2 font-semibold text-blue-700"
-                >
-                  <ClipboardList size={15} />
-                  Báo cáo ca
+          {r.kind === "finance" && (
+            <details className="mb-1 px-2 text-xs text-neutral-600">
+              <summary className="cursor-pointer py-1 font-medium">
+                {ref ? "Sổ đã chốt · " + ref : "Đính kèm sổ đã chốt theo ngày"}
+              </summary>
+              <label>
+                Ngày chốt{" "}
+                <input
+                  aria-label="Ngày chốt"
+                  type="date"
+                  value={ref}
+                  className="rounded-md bg-neutral-100 px-2 py-1"
+                  onChange={(e) => share(e.target.value)}
+                />
+              </label>
+              {ref && (
+                <button type="button" onClick={() => share("")}>
+                  Bỏ
                 </button>
               )}
+            </details>
+          )}
+          {["orders", "stock"].includes(r.kind) && (
+            <div className="mb-1 flex flex-wrap items-center gap-2 px-1 text-xs text-neutral-600">
               <label className="flex items-center gap-1">
                 <FileText size={14} />
-                {r.kind === "finance"
-                  ? "Gửi sổ đã chốt"
-                  : r.kind === "orders"
-                    ? "Gửi đơn hàng"
-                    : "Gửi phiếu chuyển"}
+                {r.kind === "orders" ? "Gửi đơn hàng" : "Gửi phiếu chuyển"}
                 <input
-                  type={r.kind === "finance" ? "date" : "text"}
+                  type="text"
                   className="min-w-0 rounded-md bg-neutral-100 px-2 py-1"
                   value={ref}
                   onChange={(e) => share(e.target.value)}
