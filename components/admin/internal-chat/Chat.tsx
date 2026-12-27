@@ -1328,7 +1328,7 @@ function Widget({
               <strong>
                 Trao đổi nội bộ{" "}
                 <small className="text-[10px] font-normal text-neutral-500">
-                  4.8
+                  4.8.1
                 </small>
               </strong>
               {testPush}
@@ -3422,6 +3422,7 @@ function Thread({
     }
 
     setFiles((old) => [...old, ...fs]);
+    requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
     show("");
   }
   async function voice() {
@@ -3482,6 +3483,27 @@ function Thread({
       fail("Không ghi được âm thanh. Kiểm tra quyền micro.");
     }
   }
+  // Soft keyboards can emit beforeinput without a usable Enter keydown.
+  const allowLineBreak = useRef(false);
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    function handleBreak(e: InputEvent) {
+      if (
+        (e.inputType !== "insertLineBreak" &&
+          e.inputType !== "insertParagraph") ||
+        e.isComposing ||
+        allowLineBreak.current ||
+        !e.cancelable
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      send();
+    }
+    el.addEventListener("beforeinput", handleBreak);
+    return () => el.removeEventListener("beforeinput", handleBreak);
+  });
   function send(quick = false) {
     const text = quick ? r.emoji || "👍" : body.trim();
     if (recording || lock.current || (!text && !files.length && !ref)) return;
@@ -4392,6 +4414,7 @@ function Thread({
                   className="max-w-52 shrink-0 truncate rounded-lg bg-blue-50 p-2 text-xs text-blue-800"
                   onClick={() => {
                     setFiles(files.filter((_, n) => n !== i));
+                    input.current?.focus({ preventScroll: true });
                   }}
                 >
                   × {f.name}
@@ -4553,15 +4576,25 @@ function Thread({
                     add(fs);
                   }
                 }}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    void send();
-                  }
+                enterKeyHint="send"
+                title="Enter để gửi · Shift + Enter để xuống dòng"
+                onKeyDownCapture={(e) => {
+                  if (e.key !== "Enter" && e.code !== "NumpadEnter") return;
+                  e.stopPropagation();
+                  allowLineBreak.current =
+                    e.shiftKey || e.nativeEvent.isComposing;
+                  if (allowLineBreak.current) return;
+                  e.preventDefault();
+                  if (!e.repeat) send();
+                }}
+                onKeyUp={() => {
+                  allowLineBreak.current = false;
+                }}
+                onBlur={() => {
+                  allowLineBreak.current = false;
+                }}
+                onCompositionEnd={() => {
+                  allowLineBreak.current = false;
                 }}
               />
               <button
