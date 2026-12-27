@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   BellOff,
+  MessageCircleMore,
   Store,
   Users,
   Wallet,
@@ -49,6 +50,7 @@ import { useAuth } from "@/components/admin/auth/AuthProvider";
 import Link from "next/link";
 type Person = { id: string; name: string };
 type Room = {
+  reportOnly?: boolean;
   branch?: string;
   preview?: string;
   sender?: string;
@@ -355,7 +357,7 @@ export function ChatButton({
   mobile = false,
   testPush,
 }: { mobile?: boolean; testPush?: React.ReactNode } = {}) {
-  return <Widget mobile={mobile} testPush={testPush} />;
+  return mobile ? <Widget mobile testPush={testPush} /> : <Desktop />;
 }
 export default function Chat() {
   const { user, activeBranchId } = useAuth();
@@ -503,6 +505,312 @@ function FloatingChat({ children }: { children: React.ReactNode }) {
   );
 }
 
+type Pane = {
+  key: number;
+  room: string;
+  passive: boolean;
+  hidden: boolean;
+  viewed: { current: string };
+};
+let paneKey = 0;
+function pane(room: string, passive = false): Pane {
+  return {
+    key: ++paneKey,
+    room,
+    passive,
+    hidden: false,
+    viewed: { current: "" },
+  };
+}
+function Desktop() {
+  const model = useRooms(),
+    data = model.data;
+  const [panes, set] = useState<Pane[]>([]),
+    [wide, expand] = useState<number | null>(null);
+  const [tick, bump] = useState(0);
+  const [width, resize] = useState(1280);
+  const scroll = useRef<HTMLDivElement>(null);
+  const seen = useRef(new Map<string, number>());
+  const play = useChatAlert(false);
+  const prefs = preferences(data?.me || "");
+  const unread = (data?.rooms || [])
+    .filter((r) => r.unread && !prefs.mute.includes(r.id))
+    .sort((a, b) => (b.lastId || 0) - (a.lastId || 0));
+  const count = unread.reduce((s, r) => s + r.unread, 0);
+  useEffect(() => {
+    const fit = () => resize(window.innerWidth);
+    const sync = () => bump((t) => t + 1);
+    const resume = () => {
+      if (!document.hidden) {
+        sync();
+        refreshAll();
+      }
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    window.addEventListener("ops:pref", sync);
+    window.addEventListener("storage", sync);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("resize", fit);
+      window.removeEventListener("ops:pref", sync);
+      window.removeEventListener("storage", sync);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, []);
+  useEffect(() => {
+    if (!data || document.hidden) return;
+    const fresh: Pane[] = [];
+    let latest = 0;
+    for (const r of unread) {
+      if (
+        !r.lastId ||
+        r.lastAuthor === data.me ||
+        (!r.lastAuthor && r.sender === "Bạn")
+      )
+        continue;
+      const key = "chat.seen." + data.me + "." + r.id;
+      let last = seen.current.get(key) || 0;
+      try {
+        last = Math.max(last, Number(sessionStorage.getItem(key) || 0));
+      } catch {}
+      if (last >= r.lastId) continue;
+      seen.current.set(key, r.lastId);
+      try {
+        sessionStorage.setItem(key, String(r.lastId));
+      } catch {}
+      latest = Math.max(latest, r.lastId);
+      fresh.push(pane(r.id, true));
+    }
+    play(data.rooms, latest);
+    set((old) => {
+      const keep = old.filter(
+        (x) => !x.room || data.rooms.some((r) => r.id === x.room),
+      );
+      const extra = fresh.filter((p) => !keep.some((x) => x.room === p.room));
+      const returned = keep.map((x) =>
+        x.hidden && fresh.some((p) => p.room === x.room)
+          ? { ...x, hidden: false, passive: true }
+          : x,
+      );
+      return [...extra, ...returned];
+    });
+    if (fresh.length && scroll.current) scroll.current.scrollLeft = 0;
+  }, [data, tick]);
+  const active = panes.filter((x) => !x.hidden);
+  const big = active.find((x) => x.key === wide);
+  function change(key: number, props: Partial<Pane>) {
+    set((old) => old.map((x) => (x.key === key ? { ...x, ...props } : x)));
+  }
+  function restore(x: Pane, full = false) {
+    expand(full ? x.key : null);
+    set((old) => [
+      { ...x, hidden: false, passive: false },
+      ...old.filter((y) => y.key !== x.key),
+    ]);
+    if (scroll.current) scroll.current.scrollLeft = 0;
+  }
+  function close(x: Pane, hide = false) {
+    if (wide === x.key) expand(null);
+    if (hide && x.room) change(x.key, { hidden: true, passive: true });
+    else set((old) => old.filter((y) => y.key !== x.key));
+  }
+  function open(full: boolean) {
+    if (big) {
+      expand(null);
+      return;
+    }
+    const old = panes.find((x) => x.hidden) || panes.find((x) => !x.room);
+    const target =
+      old ||
+      (full ? active[0] : undefined) ||
+      pane(full ? selected.get(data?.me || "") || "" : "");
+    restore(target, full);
+  }
+  const perPage = Math.max(
+    1,
+    Math.min(active.length, 3, Math.floor((width - 12) / 308)),
+  );
+  const size = Math.min(392, Math.floor((width - 12) / perPage) - 10);
+  function icon(floating = false) {
+    return (
+      <button
+        type="button"
+        aria-label={"Chat nội bộ · " + count + " chưa đọc"}
+        title={floating ? "Mở chat nhanh" : "Trao đổi nội bộ"}
+        onClick={() => open(!floating)}
+        className={
+          floating
+            ? "relative grid size-12 place-items-center rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700"
+            : btn + " relative border border-neutral-200"
+        }
+      >
+        <MessageCircleMore size={floating ? 27 : 21} />
+        {count > 0 && (
+          <b className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full border-2 border-white bg-red-600 px-1 text-[11px] leading-4 text-white">
+            {count > 99 ? "99+" : count}
+          </b>
+        )}
+      </button>
+    );
+  }
+  return (
+    <>
+      {icon()}
+      {data &&
+        createPortal(
+          <>
+            {!big && (
+              <div
+                data-chat-dock=""
+                className="fixed right-4 z-[110] flex max-w-[90vw] items-center gap-2 overflow-x-auto p-2"
+                style={{
+                  bottom: active.length
+                    ? "min(556px, calc(100dvh - 62px))"
+                    : 12,
+                }}
+              >
+                {panes
+                  .filter((x) => x.hidden)
+                  .map((x) => {
+                    const r = data.rooms.find((r) => r.id === x.room);
+                    return (
+                      r && (
+                        <button
+                          key={x.key}
+                          onClick={() => restore(x)}
+                          title={r.title}
+                          className="flex shrink-0 items-center gap-1 rounded-full border border-neutral-200 bg-white p-1.5 text-xs shadow"
+                        >
+                          <Face name={r.title} kind={r.kind} small />
+                          <span className="max-w-24 truncate">{r.title}</span>
+                        </button>
+                      )
+                    );
+                  })}
+                {active.length > perPage && (
+                  <button
+                    title="Xem khung khác"
+                    className="shrink-0 rounded-full bg-neutral-900 px-3 py-2 text-xs text-white"
+                    onClick={() => set((old) => [...old.slice(1), old[0]])}
+                  >
+                    {active.length} khung ↔
+                  </button>
+                )}
+                {icon(true)}
+              </div>
+            )}
+            <div
+              ref={scroll}
+              className={
+                big
+                  ? "fixed inset-0 z-[111] flex"
+                  : "fixed bottom-0 right-0 z-[110] flex max-w-full flex-row-reverse gap-2 overflow-x-auto p-2"
+              }
+              style={{ pointerEvents: active.length ? "auto" : "none" }}
+            >
+              {panes.map((x) => {
+                const full = x.key === big?.key;
+                const hidden = x.hidden || (!!big && !full);
+                const engage = (e: React.SyntheticEvent) => {
+                  if (
+                    x.passive &&
+                    !(e.target as Element).closest("[data-dismiss-chat]")
+                  )
+                    change(x.key, { passive: false });
+                };
+                return (
+                  <aside
+                    key={x.key}
+                    data-room={x.room}
+                    data-chat-size={hidden ? "hidden" : full ? "full" : "mini"}
+                    onFocusCapture={engage}
+                    onPointerDownCapture={engage}
+                    className={
+                      (hidden ? "hidden" : "flex") +
+                      " shrink-0 flex-col overflow-hidden bg-white text-neutral-900 " +
+                      (full
+                        ? "h-full w-full"
+                        : "rounded-[20px] border border-black/10 shadow-xl")
+                    }
+                    style={
+                      full
+                        ? undefined
+                        : {
+                            width: size,
+                            height: "min(544px, calc(100dvh - 80px))",
+                          }
+                    }
+                  >
+                    <div className="flex shrink-0 items-center justify-between gap-1 bg-neutral-50 px-3 py-1 text-xs">
+                      <strong className="flex items-center gap-2">
+                        <span
+                          className={
+                            "size-2 rounded-full " +
+                            (x.passive ? "bg-blue-600" : "bg-neutral-300")
+                          }
+                        />
+                        {x.passive ? "Tin nhắn mới" : "Trao đổi nội bộ"}
+                      </strong>
+                      <div className="flex items-center">
+                        <button
+                          className={btn}
+                          data-dismiss-chat=""
+                          onClick={() => close(x, true)}
+                          title="Thu vào biểu tượng"
+                        >
+                          <Minus size={16} />
+                        </button>
+                        <button
+                          className={btn}
+                          onClick={() => expand(full ? null : x.key)}
+                          title={full ? "Thu nhỏ" : "Toàn màn hình"}
+                        >
+                          {full ? (
+                            <Minimize2 size={15} />
+                          ) : (
+                            <Maximize2 size={15} />
+                          )}
+                        </button>
+                        <button
+                          className={btn}
+                          data-dismiss-chat=""
+                          onClick={() => close(x)}
+                          aria-label="Đóng"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+                    </div>
+                    <Panel
+                      model={model}
+                      viewed={x.viewed}
+                      initialRoom={x.room}
+                      passive={x.passive || hidden}
+                      compact={!full}
+                      onPick={(id) => {
+                        const other = panes.find(
+                          (y) => y.room === id && y.key !== x.key,
+                        );
+                        if (other) {
+                          close(x);
+                          restore(other, full);
+                          return;
+                        }
+                        change(x.key, { room: id, passive: false });
+                      }}
+                    />
+                  </aside>
+                );
+              })}
+            </div>
+          </>,
+          document.body,
+        )}
+    </>
+  );
+}
+
 function Widget({
   testPush,
   mobile = false,
@@ -518,15 +826,6 @@ function Widget({
     [jump, setJump] = useState({ room: "", seq: 0 });
   const [toast, alertRoom] = useState(""),
     [tick, bump] = useState(0);
-  const desktop = !mobile && !full;
-  const minimized = useRef("");
-  function engage(e: React.SyntheticEvent) {
-    if (passive && !(e.target as HTMLElement).closest("[data-dismiss-chat]"))
-      preview(false);
-  }
-  const [wide, expand] = useState(false);
-  const [passive, preview] = useState(false);
-  const baseline = useRef<number | null>(null);
   const viewed = useRef("");
   const seen = useRef(new Map<string, number>());
   const panel = useRef<HTMLElement>(null);
@@ -539,10 +838,7 @@ function Widget({
     setSlot(document.querySelector<HTMLElement>("[data-ops-chat-slot]"));
     return () => window.removeEventListener("ops:chat-slot", onSlot);
   }, [mobile]);
-  const go = useCallback((room: string, automatic = false) => {
-    minimized.current = "";
-    preview(automatic);
-    if (automatic) expand(false);
+  const go = useCallback((room: string) => {
     alertRoom("");
     setJump((x) => ({ room, seq: x.seq + 1 }));
     show(true);
@@ -625,21 +921,7 @@ function Widget({
       if (!next && (!open || viewed.current !== r.id)) next = r.id;
     }
     playAlert(data.rooms, target ? 0 : incoming);
-    const previous = baseline.current;
-    baseline.current = data.rooms.reduce(
-      (max, r) => Math.max(max, r.lastId || 0),
-      previous || 0,
-    );
-    if (
-      desktop &&
-      !open &&
-      next &&
-      previous !== null &&
-      (data.rooms.find((r) => r.id === next)?.lastId || 0) > previous &&
-      window.matchMedia("(min-width:640px)").matches
-    ) {
-      go(next, true);
-    } else if (!target && next) alertRoom(next);
+    if (!target && next) alertRoom(next);
     else if (!active || (open && active.id === viewed.current)) alertRoom("");
   }, [data, tick, open, go]);
   useEffect(() => {
@@ -686,8 +968,8 @@ function Widget({
     <Panel
       key={jump.seq}
       model={model}
-      compact={desktop && !wide}
-      passive={passive}
+      compact={false}
+      passive={false}
       initialRoom={jump.room}
       viewed={viewed}
     />
@@ -727,17 +1009,8 @@ function Widget({
           : undefined
       }
       onClick={() => {
-        if (open) {
-          show(false);
-          expand(false);
-        } else {
-          if (desktop) expand(!floating);
-          go(
-            inNav || (desktop && !floating)
-              ? ""
-              : (floating && minimized.current) || unread[0]?.id || "",
-          );
-        }
+        if (open) show(false);
+        else go(inNav ? "" : unread[0]?.id || "");
       }}
     >
       <span
@@ -777,91 +1050,33 @@ function Widget({
   return (
     <>
       {notice}
-      {mobile
-        ? !open && (
-            <>
-              {slot && createPortal(button(true), slot)}
-              {createPortal(
-                <FloatingChat>{button(false)}</FloatingChat>,
-                document.body,
-              )}
-            </>
-          )
-        : button(false)}
-      {desktop &&
-        data &&
-        !open &&
-        createPortal(
-          <div
-            className="fixed bottom-6 right-5 z-[110] hidden sm:block"
-            data-chat-dock=""
-          >
-            {button(false, true)}
-          </div>,
-          document.body,
-        )}
+      {!open && (
+        <>
+          {slot && createPortal(button(true), slot)}
+          {createPortal(
+            <FloatingChat>{button(false)}</FloatingChat>,
+            document.body,
+          )}
+        </>
+      )}
       {open &&
         createPortal(
           <aside
             ref={panel}
-            onPointerDownCapture={engage}
-            onFocusCapture={engage}
-            data-chat-size={mobile ? "mobile" : wide ? "full" : "mini"}
+            data-chat-size="mobile"
             aria-label="Trao đổi nội bộ"
-            className={
-              "fixed flex flex-col overflow-hidden bg-white text-neutral-900 shadow-2xl " +
-              (mobile
-                ? "inset-x-0 top-0 z-[10000] h-dvh pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-                : wide
-                  ? "inset-0 z-[110]"
-                  : "bottom-3 right-3 z-[110] h-[min(544px,calc(100dvh-24px))] w-[min(396px,calc(100vw-24px))] rounded-[22px] border border-neutral-200")
-            }
+            className="fixed inset-x-0 top-0 z-[10000] flex h-dvh flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-2xl"
           >
             <div className="flex shrink-0 items-center justify-between bg-white px-3 py-1 text-sm">
-              <strong className="flex items-center gap-2">
-                <span className="size-2 rounded-full bg-blue-600" />
-                Trao đổi nội bộ
-              </strong>
-              {mobile && testPush}
-              <div className="flex items-center gap-1">
-                {desktop && (
-                  <>
-                    <button
-                      type="button"
-                      className={btn}
-                      onClick={() => {
-                        minimized.current = viewed.current;
-                        show(false);
-                        expand(false);
-                      }}
-                      data-dismiss-chat=""
-                      title="Thu vào biểu tượng"
-                    >
-                      <Minus size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      className={btn}
-                      onClick={() => expand((v) => !v)}
-                      title={wide ? "Thu nhỏ" : "Toàn màn hình"}
-                    >
-                      {wide ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className={btn}
-                  onClick={() => {
-                    show(false);
-                    expand(false);
-                  }}
-                  data-dismiss-chat=""
-                  aria-label="Đóng"
-                >
-                  <X size={19} />
-                </button>
-              </div>
+              <strong>Trao đổi nội bộ</strong>
+              {testPush}
+              <button
+                className={btn}
+                onClick={() => show(false)}
+                aria-label="Đóng"
+              >
+                <X size={19} />
+              </button>
             </div>
             {content}
           </aside>,
@@ -871,6 +1086,7 @@ function Widget({
   );
 }
 type NavigationProps = {
+  onPick?: (id: string) => void;
   compact: boolean;
   passive: boolean;
   initialRoom: string;
@@ -978,6 +1194,7 @@ function Panel({
   );
 }
 function Inbox({
+  onPick,
   data,
   error,
   initialRoom,
@@ -990,7 +1207,13 @@ function Inbox({
     [creating, edit] = useState(""),
     [list, back] = useState(!initialRoom),
     [tab, setTab] = useState("Tất cả"),
-    [expanded, toggle] = useState<string[]>([]);
+    [expanded, toggle] = useState<string[]>(() =>
+      data.admin
+        ? []
+        : Array.from(
+            new Set(data.rooms.flatMap((r) => (r.branch ? [r.branch] : []))),
+          ),
+    );
   const [prefs, savePrefs] = useState(() => preferences(data.me));
   function changePref(k: "mute" | "archive", room: string) {
     const next = {
@@ -1040,7 +1263,7 @@ function Inbox({
     rooms.find((r) => r.kind === "all");
   useEffect(() => {
     if (current && (!id || rooms.some((r) => r.id === id))) {
-      selected.set(data.me, current.id);
+      if (!passive && (!list || !compact)) selected.set(data.me, current.id);
       if (!id) choose(current.id);
     }
   }, [id, current?.id, data.me]);
@@ -1058,6 +1281,7 @@ function Inbox({
     };
   }, [current?.id, list, viewed, compact]);
   function select(v: string) {
+    onPick?.(v);
     choose(v);
     selected.set(data.me, v);
     edit("");
@@ -1086,7 +1310,9 @@ function Inbox({
               {nested
                 ? r.kind === "branch"
                   ? "Trao đổi chung"
-                  : types[r.kind]
+                  : r.reportOnly
+                    ? "Sổ quỹ · Báo cáo ca"
+                    : types[r.kind]
                 : r.title}
             </span>
             {prefs.mute.includes(r.id) && <BellOff size={12} />}
@@ -1118,7 +1344,9 @@ function Inbox({
                   ? "Thông tin từ Admin"
                   : r.kind === "all"
                     ? "Trao đổi giữa các cửa hàng"
-                    : types[r.kind]}
+                    : r.reportOnly
+                      ? "Sổ quỹ · Báo cáo ca"
+                      : types[r.kind]}
             </span>
           )}
         </span>
@@ -1294,7 +1522,7 @@ function Inbox({
           select={select}
         />
       )}
-      {current && (
+      {current && (!compact || !list) && (
         <div
           className={
             (list ? "hidden" : "flex") +
@@ -1302,20 +1530,36 @@ function Inbox({
             (compact ? "" : "sm:flex")
           }
         >
-          <Thread
-            compact={compact}
-            passive={passive}
-            key={current.id}
-            room={current}
-            data={data}
-            back={() => back(true)}
-            edit={() => edit("edit")}
-            favorite={() => favorite(current.id)}
-            starred={stars.includes(current.id)}
-            muted={prefs.mute.includes(current.id)}
-            archived={prefs.archive.includes(current.id)}
-            pref={(k) => changePref(k, current.id)}
-          />
+          {current.reportOnly ? (
+            <OwnReports
+              key={current.id}
+              room={current}
+              data={data}
+              compact={compact}
+              back={() => {
+                back(true);
+                onPick?.("");
+              }}
+            />
+          ) : (
+            <Thread
+              compact={compact}
+              passive={passive}
+              key={current.id}
+              room={current}
+              data={data}
+              back={() => {
+                back(true);
+                onPick?.("");
+              }}
+              edit={() => edit("edit")}
+              favorite={() => favorite(current.id)}
+              starred={stars.includes(current.id)}
+              muted={prefs.mute.includes(current.id)}
+              archived={prefs.archive.includes(current.id)}
+              pref={(k) => changePref(k, current.id)}
+            />
+          )}
         </div>
       )}
     </div>
@@ -1332,87 +1576,341 @@ function Group({
   close: () => void;
   select: (id: string) => void;
 }) {
-  const [term, setTerm] = useState("");
-  const [title, set] = useState(room?.title || ""),
-    [members, change] = useState(
-      room?.members.filter((id) => data.people.some((x) => x.id === id)) || [],
-    ),
-    [group, toggle] = useState(!!room),
+  const [term, search] = useState(""),
+    [title, setTitle] = useState(room?.title || ""),
+    [group, toggle] = useState(!!room);
+  const people = data.people.filter((x) => x.id !== data.me);
+  const original = people
+    .filter((x) => room?.members.includes(x.id))
+    .map((x) => x.id);
+  const [ids, set] = useState(original),
+    [busy, wait] = useState(false),
     [error, fail] = useState("");
-  async function save(ids: string[]) {
-    try {
-      const x = await post("/rooms", {
-        kind: group ? "group" : "dm",
-        title,
-        members: ids,
-        id: room?.id,
+  const [branches, options] = useState<
+    { id: string; name: string; members: string[] }[]
+  >([]);
+  useEffect(() => {
+    if (!group || !data.admin) return;
+    let live = true;
+    apiJson<typeof branches>(root + "/group-options", { cache: "no-store" })
+      .then((v) => {
+        if (live && Array.isArray(v)) options(v);
+      })
+      .catch(() => {
+        if (live) fail("Chưa lấy được danh sách chi nhánh.");
       });
+    return () => {
+      live = false;
+    };
+  }, [group, data.admin]);
+  const selected = new Set(ids);
+  const all = people.map((x) => x.id),
+    active = new Set(all);
+  const byBranch = branches.map((b) => ({
+    ...b,
+    members: b.members.filter((id) => active.has(id)),
+  }));
+  const linked = Array.from(new Set(byBranch.flatMap((b) => b.members)));
+  function choice(label: string, keys: string[]) {
+    const checked = keys.length > 0 && keys.every((id) => selected.has(id));
+    return (
+      <button
+        key={label}
+        type="button"
+        disabled={!keys.length || busy}
+        aria-pressed={checked}
+        onClick={() => {
+          const next = new Set(ids);
+          for (const id of keys)
+            if (checked) next.delete(id);
+            else next.add(id);
+          set([...next]);
+        }}
+        className={
+          "shrink-0 rounded-lg border px-2.5 py-2 text-xs font-medium disabled:opacity-50 " +
+          (checked
+            ? "border-blue-200 bg-blue-50 text-blue-700"
+            : "border-neutral-200 bg-white")
+        }
+      >
+        {checked ? "✓ " : ""}
+        {label} · {keys.length}
+      </button>
+    );
+  }
+  async function save(members: string[]) {
+    if (busy) return;
+    wait(true);
+    fail("");
+    const rename =
+      room &&
+      ids.length === original.length &&
+      original.every((id) => selected.has(id));
+    try {
+      const x = rename
+        ? await post("/" + room.id + "/rename", { title })
+        : await post("/rooms", {
+            kind: group ? "group" : "dm",
+            title,
+            members,
+            id: room?.id,
+          });
       refreshAll();
       select(x.id);
     } catch (e) {
       fail((e as Error).message);
+      wait(false);
     }
   }
-  return (
-    <div className="absolute inset-0 z-10 grid place-items-center bg-black/20 p-3">
-      <div className="flex max-h-[95%] w-full max-w-sm flex-col gap-3 rounded-xl bg-white p-4 shadow-xl">
-        <div className="flex items-center justify-between">
-          <strong>{group ? "Thành viên nhóm" : "Nhắn tin riêng"}</strong>
-          <button onClick={close}>
-            <X size={16} />
-          </button>
-        </div>
-        {data.admin && !room && (
-          <button className={field} onClick={() => toggle(!group)}>
-            {group ? "Nhắn riêng" : "Tạo nhóm mới"}
-          </button>
-        )}
-        {group && (
-          <>
-            <input
-              className={field}
-              placeholder="Tên nhóm"
-              value={title}
-              onChange={(e) => set(e.target.value)}
-            />
-            <small>Thành viên mới xem được cả lịch sử nhóm.</small>
-          </>
-        )}
-        <input
-          className={field}
-          value={term}
-          placeholder="Tìm nhân viên"
-          onChange={(e) => setTerm(e.target.value)}
-        />
-        <div className="overflow-auto">
-          {data.people
-            .filter((x) => x.id !== data.me && vn(x.name).includes(vn(term)))
-            .map((x) => (
+  return createPortal(
+    <div className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/25 p-2 text-sm text-neutral-900 backdrop-blur-sm">
+      <div
+        role="dialog"
+        aria-label="Chọn nhân viên"
+        aria-modal="true"
+        className="flex h-[min(720px,92dvh)] min-h-0 w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-black/10 bg-[#f5f5f7] shadow-2xl"
+      >
+        <header className="flex shrink-0 items-center justify-between border-b border-black/5 bg-white px-4 py-3">
+          <strong>
+            {room
+              ? "Đổi tên và quản lý nhóm"
+              : group
+                ? "Tạo nhóm mới"
+                : "Nhắn tin riêng"}
+          </strong>
+          <div className="flex items-center gap-3">
+            {data.admin && !room && (
               <button
-                className="flex w-full gap-2 border-b border-neutral-100 p-2 hover:bg-neutral-50"
-                key={x.id}
-                onClick={() =>
-                  group
-                    ? change(
-                        members.includes(x.id)
-                          ? members.filter((v) => v !== x.id)
-                          : [...members, x.id],
-                      )
-                    : void save([x.id])
-                }
+                className="text-sm font-semibold text-blue-600"
+                onClick={() => toggle(!group)}
               >
-                {group && (members.includes(x.id) ? "✓" : "○")} {x.name}
+                {group ? "Nhắn riêng" : "Tạo nhóm mới"}
               </button>
-            ))}
+            )}
+            <button aria-label="Đóng" disabled={busy} onClick={close}>
+              <X size={18} />
+            </button>
+          </div>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-3">
+          {group && (
+            <div className="space-y-2 pt-3">
+              <input
+                className={field + " w-full bg-white"}
+                placeholder="Tên nhóm"
+                aria-label="Tên nhóm"
+                maxLength={80}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {choice("Tất cả nhân viên", all)}
+                {choice("Tất cả chi nhánh", linked)}
+                <button
+                  className="ml-auto text-xs text-blue-600"
+                  onClick={() => set([])}
+                >
+                  Bỏ chọn
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {byBranch.map((b) => choice(b.name, b.members))}
+              </div>
+              <p className="text-xs leading-5 text-neutral-500">
+                Gồm nhân viên chính và hỗ trợ có quyền xem chi nhánh. Thành viên
+                mới xem được lịch sử nhóm.
+              </p>
+            </div>
+          )}
+          <div className="sticky top-0 bg-[#f5f5f7] py-2">
+            <input
+              className={field + " w-full bg-white"}
+              value={term}
+              placeholder="Tìm nhân viên"
+              onChange={(e) => search(e.target.value)}
+            />
+          </div>
+          <div className="divide-y divide-black/5 overflow-hidden rounded-xl bg-white">
+            {people
+              .filter((x) => vn(x.name).includes(vn(term)))
+              .map((x) => (
+                <button
+                  className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-blue-50"
+                  key={x.id}
+                  disabled={busy}
+                  aria-pressed={group ? selected.has(x.id) : undefined}
+                  onClick={() =>
+                    group
+                      ? set(
+                          selected.has(x.id)
+                            ? ids.filter((id) => id !== x.id)
+                            : [...ids, x.id],
+                        )
+                      : void save([x.id])
+                  }
+                >
+                  <Face name={x.name} small />
+                  <span className="flex-1">{x.name}</span>
+                  {group && (
+                    <span
+                      className={
+                        "grid size-5 place-items-center rounded-full border " +
+                        (selected.has(x.id)
+                          ? "border-blue-600 bg-blue-600 text-white"
+                          : "border-neutral-300")
+                      }
+                    >
+                      {selected.has(x.id) ? "✓" : ""}
+                    </span>
+                  )}
+                </button>
+              ))}
+          </div>
         </div>
-        {error && <p className="text-red-700">{error}</p>}
+        {error && (
+          <p className="max-h-14 shrink-0 overflow-auto px-4 py-1 text-red-700">
+            {error}
+          </p>
+        )}
         {group && (
-          <button className={primary} onClick={() => save(members)}>
-            Lưu nhóm
+          <footer className="flex shrink-0 items-center justify-between border-t border-black/10 bg-white px-4 py-3">
+            <span className="text-sm">{ids.length + 1} người gồm bạn</span>
+            <button
+              className={primary + " disabled:opacity-40"}
+              disabled={busy || !title.trim() || (!ids.length && !room)}
+              onClick={() => void save(ids)}
+            >
+              {busy ? "Đang lưu…" : "Lưu nhóm"}
+            </button>
+          </footer>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function OwnReports({
+  room,
+  data,
+  back,
+  compact,
+}: {
+  room: Room;
+  data: State;
+  back: () => void;
+  compact: boolean;
+}) {
+  const [form, show] = useState(false),
+    [items, set] = useState<Message[]>([]),
+    [error, fail] = useState(""),
+    [more, next] = useState(false),
+    [busy, wait] = useState(false);
+  const load = useCallback(
+    async (before?: number) => {
+      wait(true);
+      fail("");
+      try {
+        const page = await apiJson<{ items: Message[]; more: boolean }>(
+          root +
+            "/" +
+            room.id +
+            "/posts?mode=my-shifts" +
+            (before ? "&before=" + before : ""),
+          { cache: "no-store" },
+        );
+        set((old) => (before ? [...page.items, ...old] : page.items));
+        next(page.more);
+      } catch (e) {
+        fail((e as Error).message);
+      } finally {
+        wait(false);
+      }
+    },
+    [room.id],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+  return (
+    <>
+      <header className="flex items-center gap-2 border-b border-neutral-100 px-3 py-3">
+        <button
+          className={compact ? "p-1" : "sm:hidden"}
+          aria-label="Quay lại"
+          onClick={back}
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <Face kind="finance" name={room.title} />
+        <strong>{room.title}</strong>
+      </header>
+      <div className="flex items-center gap-2 border-b border-neutral-100 p-3">
+        <button className={primary} onClick={() => show(true)}>
+          Báo cáo ca
+        </button>
+        <button
+          className="rounded-lg bg-blue-50 px-3 py-2 font-semibold text-blue-700"
+          disabled={busy}
+          onClick={() => void load()}
+        >
+          Báo cáo của tôi
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-neutral-50 p-3">
+        {error && (
+          <p role="alert" className="text-red-700">
+            {error}
+          </p>
+        )}
+        {!busy && !items.length && !error && (
+          <p className="py-8 text-center text-neutral-500">
+            Bạn chưa gửi báo cáo ca tại chi nhánh này.
+          </p>
+        )}
+        {items
+          .slice()
+          .reverse()
+          .map(
+            (m) =>
+              m.card?.shiftReport && (
+                <div
+                  key={m.id}
+                  className="mx-auto max-w-lg rounded-2xl border border-black/5 bg-white p-4"
+                >
+                  <strong>{m.card.title || m.body}</strong>
+                  <ShiftSummary d={m.card.shiftReport} author={m.name} />
+                </div>
+              ),
+          )}
+        {busy && <p>Đang tải…</p>}
+        {more && (
+          <button
+            disabled={busy}
+            className={btn}
+            onClick={() => void load(items[0]?.id)}
+          >
+            Xem thêm
           </button>
         )}
       </div>
-    </div>
+      {form &&
+        createPortal(
+          <ShiftForm
+            admin={false}
+            room={room.id}
+            branch={room.title}
+            me={data.me}
+            name={data.people.find((x) => x.id === data.me)?.name || ""}
+            close={() => show(false)}
+            sent={() => {
+              show(false);
+              void load();
+            }}
+          />,
+          document.body,
+        )}
+    </>
   );
 }
 function Thread({
@@ -2802,7 +3300,7 @@ function Thread({
                       edit();
                     }}
                   >
-                    Quản lý nhóm
+                    Đổi tên và quản lý nhóm
                   </button>
                 )}
                 {!!r.members.length && (

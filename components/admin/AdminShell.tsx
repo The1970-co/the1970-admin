@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import WorkspaceTabs from "@/components/admin/layout/WorkspaceTabs";
 import BranchTransferNotifications from "@/components/admin/BranchTransferNotifications";
+import {apiFetch as wsFetch} from "@/lib/api";
 import { useAuth } from "@/components/admin/auth/AuthProvider";
 import { getRequiredPermissionForPath } from "@/lib/route-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -393,7 +394,21 @@ export default function AdminShell({ children, title }: { children: React.ReactN
   }, []);
 
   const admin = useMemo(() => isAdminUser(user), [user]);
-  const visibleMenu = useMemo(() => filterMenu(MENU, can, admin), [can, admin]);
+  
+  const wsKey = JSON.stringify([user?.id,activeBranchId]);
+  const [wsGlobalAccess,setWsGlobalAccess] = useState<{key:string;allowed:boolean}|null>(null);
+  const wsNeedsCheck = !!user && checked && !loading && !admin && !can("menu.work_schedule");
+  useEffect(()=>{
+    if(!wsNeedsCheck)return;
+    let live=true;
+    wsFetch("/work-schedule/global-access",{method:"GET",redirectOnUnauthorized:false,timeoutMs:10000})
+      .then(r=>r.ok?r.json():null).then(v=>{if(live)setWsGlobalAccess({key:wsKey,allowed:v?.allowed===true})})
+      .catch(()=>{if(live)setWsGlobalAccess({key:wsKey,allowed:false})});
+    return ()=>{live=false};
+  },[wsKey,wsNeedsCheck]);
+  const wsAllowed=wsNeedsCheck && wsGlobalAccess?.key===wsKey && wsGlobalAccess.allowed;
+  const wsWaiting=(pathname==="/work-schedule" || pathname==="/work-schedule/") && wsNeedsCheck && wsGlobalAccess?.key!==wsKey;
+  const visibleMenu = useMemo(() => filterMenu(MENU, k=>(k==="menu.work_schedule" && wsAllowed)||can(k), admin), [can, admin,wsAllowed]);
   const requiredPermission = useMemo(() => getRequiredPermissionForPath(pathname), [pathname]);
   const websitePermission = getWebsiteMenuPermission(pathname);
   const adminOnlyRoute =
@@ -403,7 +418,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
   // Website pages use their own permission, independent of the internal products menu.
   const canAccessCurrentRoute = websitePermission
     ? canAccessWebsiteMenu(websitePermission, can, admin)
-    : (!requiredPermission || can(requiredPermission)) && (!adminOnlyRoute || admin);
+    : (!requiredPermission || can(requiredPermission) || (requiredPermission==="menu.work_schedule" && (wsAllowed||wsWaiting))) && (!adminOnlyRoute || admin);
 
   useEffect(() => {
     if (!checked || loading || !user || canAccessCurrentRoute) return;
@@ -421,7 +436,7 @@ export default function AdminShell({ children, title }: { children: React.ReactN
     || (activeBranchId ? getCurrentUserBranchLabel(user, activeBranchId) : "")
     || (admin ? "Toàn hệ thống" : "Chưa chọn chi nhánh");
 
-  if (!mounted || !checked || loading) {
+  if (!mounted || !checked || loading || wsWaiting) {
     return (
       <div className="flex h-screen items-center justify-center bg-neutral-50 text-sm text-neutral-500">
         Đang kiểm tra quyền từ hệ thống...
