@@ -1,10 +1,20 @@
 "use client";
 
-import { getCurrentUserFromStorage, getCurrentUserPermissions } from "@/lib/current-user";
+import {
+  getActiveBranchIdFromStorage,
+  getCurrentUserFromStorage,
+  getCurrentUserPermissions,
+} from "@/lib/current-user";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 
-const ALLOWED_PREFIXES = ["/mobile/stocktake", "/mobile/profile", "/mobile/account", "/mobile/login"];
+const ALLOWED_PREFIXES = [
+  "/mobile/stocktake",
+  "/mobile/stocktake-history",
+  "/mobile/profile",
+  "/mobile/account",
+  "/mobile/login",
+];
 
 function rolesOf(user: any) {
   return [
@@ -28,7 +38,10 @@ function hasAny(keys: string[], candidates: string[]) {
 
 function isStocktakeOnlyUser(user: any) {
   if (!user || isOwnerOrAdmin(user)) return false;
-  const keys = getCurrentUserPermissions(user, user?.activeBranchId || user?.branchId);
+  const keys = getCurrentUserPermissions(
+    user,
+    getActiveBranchIdFromStorage(user),
+  );
   if (keys.includes("*")) return false;
 
   const hasStocktake = hasAny(keys, [
@@ -50,10 +63,19 @@ function isStocktakeOnlyUser(user: any) {
     "products.view",
     "inventory.view",
     "marketing.view",
+    "menu.payroll",
+    "menu.work_schedule",
+    "menu.permissions",
+    "menu.finance",
   ]);
 
   const roleText = rolesOf(user).join(" ");
-  return (hasStocktake && !hasOtherMobileArea) || roleText.includes("stocktake") || roleText.includes("kiemkho") || roleText.includes("kiểm kho");
+  return (
+    (hasStocktake && !hasOtherMobileArea) ||
+    roleText.includes("stocktake") ||
+    roleText.includes("kiemkho") ||
+    roleText.includes("kiểm kho")
+  );
 }
 
 export default function MobileStocktakeOnlyGuard() {
@@ -65,7 +87,11 @@ export default function MobileStocktakeOnlyGuard() {
     const user = getCurrentUserFromStorage();
     if (!isStocktakeOnlyUser(user)) return;
 
-    const allowed = pathname === "/mobile" || ALLOWED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+    const allowed =
+      pathname === "/mobile" ||
+      ALLOWED_PREFIXES.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+      );
     if (pathname === "/mobile") {
       router.replace("/mobile/stocktake");
       return;

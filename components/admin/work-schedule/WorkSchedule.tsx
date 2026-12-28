@@ -8,7 +8,8 @@ type Assignment={day:number;branchId:string;staffId:string;shift:Shift;overtime:
 type Capacity={min:number;max:number};
 type Week={capacities:Record<string,Capacity>;assignments:Assignment[]};
 type Person={id:string;name:string;code:string;isActive:boolean;branchId:string|null};
-type Branch={defaultCapacity?:Capacity;id:string;name:string;isActive:boolean};
+type Times=Partial<Record<Shift,[number,number]>>;
+type Branch={times?:Times;defaults?:Times;effective?:string;defaultCapacity?:Capacity;id:string;name:string;isActive:boolean};
 type Data={globalSelf?:boolean;active:string;rights:Record<string,boolean>;weekStart:string;revision:number;publishedAt:string|null;hasDraft:boolean;week:Week;staff:Person[];branches:Branch[];canAdmin:boolean;managedBranches:string[];myPersonId:string|null;locked:boolean;lockDate:string;attendance:{personId:string;minutes:number}[]};
 type PersonEdit={id?:string;name:string;code:string;mainBranchId:string;accountId:string;fingerprintCode:string;isActive:boolean};
 type RequestRow={id:string;weekStart:string;personName:string;proposal:{added:Assignment[];removed:Assignment[]};reason:string;status:string;createdAt:string;canDecide:boolean;canCancel:boolean};
@@ -16,7 +17,7 @@ const labels:Record<Shift,string>={S:"Sáng",C:"Chiều",T:"Tối",F:"Full"};
 const shifts:Shift[]=["S","C","T"],days=["T2","T3","T4","T5","T6","T7","CN"];
 const norm=(x:string)=>x.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/gi,"d").toLowerCase();
 const isQO=(b:Branch)=>[b.name,b.id].some(x=>{const k=norm(x).replace(/[^a-z0-9]/g,"");return k==="qo"||k.includes("quocoai")});
-const range=(b:Branch,k:Shift):[number,number]=>k==="S"?[480,720]:k==="C"?[720,isQO(b)?1050:1080]:k==="T"?[isQO(b)?1050:1080,1320]:[480,1050];
+const range=(b:Branch,k:Shift):[number,number]=>b.times?.[k]??(k==="S"?[480,720]:k==="C"?[720,isQO(b)?1050:1080]:k==="T"?[isQO(b)?1050:1080,1320]:[480,1050]);
 const overlap=(a:[number,number],b:[number,number])=>a[0]<b[1]&&b[0]<a[1];
 const time=(m:number)=>Math.floor(m/60)+"h"+(m%60?String(m%60).padStart(2,"0"):"");
 const addDays=(date:string,n:number)=>{const d=new Date(date+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
@@ -29,10 +30,23 @@ const key=(a:Assignment)=>JSON.stringify([a.day,a.branchId,a.staffId,a.shift,a.o
 const cap=(w:Week,b:Branch)=>w.capacities[b.id]||b.defaultCapacity||{min:2,max:3};
 const capacityLabel=(v:Capacity)=>v.min===v.max?String(v.max):v.min+"–"+v.max;
 const limits=["1:1","2:2","2:3","3:3","3:4","3:5","4:4","4:5","5:5"];
+const clock=(n:number)=>n<0?"":String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
+const duration=(n:number)=>n<=0?"—":Math.floor(n/60)+"h"+(n%60?String(n%60).padStart(2,"0"):"");
+const keysFor=(b:Branch):Shift[]=>isQO(b)?["S","C","T","F"]:["S","C","T"];
 function BranchSettings({branches,close,done}:{branches:Branch[];close:()=>void;done:()=>void}){
+ const [tab,tabTo]=useState(false),[selected,select]=useState(branches[0]?.id);
+ const branch=branches.find(b=>b.id===selected);
+ const [initial]=useState<Record<string,Times>>(()=>Object.fromEntries(branches.map(b=>[b.id,Object.fromEntries(keysFor(b).map(k=>[k,range({...b,times:b.defaults},k)]))])));
+ const [times,setTimes]=useState(initial);
+ const timeChanged=JSON.stringify(initial)!==JSON.stringify(times);
+ const update=(b:Branch,k:Shift,i:number,v:string)=>{
+  const pair:[number,number]=[...times[b.id][k]!];
+  pair[i]=v?Number(v.slice(0,2))*60+Number(v.slice(3,5)):-1;
+  setError("");setTimes({...times,[b.id]:{...times[b.id],[k]:pair}});
+ };
  const [values,setValues]=useState<Record<string,Capacity>>(()=>Object.fromEntries(branches.map(b=>[b.id,b.defaultCapacity||{min:2,max:3}])));
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
- const submit=async()=>{if(busy)return;setBusy(true);try{await api("branch-defaults","PUT",{capacities:values});done()}catch(e){setError(err(e));setBusy(false)}};
+ const submit=async()=>{if(busy)return;setBusy(true);try{await api("branch-defaults","PUT",{capacities:values,...(timeChanged?{times,effective:branches[0]?.effective}:{})});done()}catch(e){setError(err(e));setBusy(false)}};
  const ref=useRef<HTMLDialogElement>(null);
  useEffect(()=>{
   const el=ref.current;if(!el)return;
@@ -40,7 +54,7 @@ function BranchSettings({branches,close,done}:{branches:Branch[];close:()=>void;
   document.body.style.overflow="hidden";el.showModal();
   return ()=>{el.close();document.body.style.overflow=prev};
  },[]);
- const changed=branches.filter(b=>capacityLabel(values[b.id])!==capacityLabel(b.defaultCapacity||{min:2,max:3})).length;
+ const changed=timeChanged||branches.filter(b=>capacityLabel(values[b.id])!==capacityLabel(b.defaultCapacity||{min:2,max:3})).length;
  const dismiss=()=>{if(!busy&&(!changed||window.confirm("Bỏ thay đổi chưa lưu?")))close()};
  return <dialog ref={ref} className="ws28" aria-labelledby="ws28-title" onCancel={e=>{e.preventDefault();dismiss()}}>
  <style>{`
@@ -63,6 +77,12 @@ function BranchSettings({branches,close,done}:{branches:Branch[];close:()=>void;
  .ws28 select{appearance:none;width:128px;padding:8px 30px 8px 13px;font-size:14px;font-weight:500}
  .ws28 .field{position:relative;flex:none}
  .ws28 .field svg{position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none}
+ .ws28 .mode{display:flex;padding:3px;background:#eff0f3;border-radius:10px;margin:0 0 15px}
+ .ws28 .mode button{flex:1;padding:7px 2px;border:0;background:transparent;box-shadow:none}
+ .ws28 .mode button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #0002}
+ .ws28 .clock{display:grid;grid-template-columns:1fr 1.6fr 1.6fr 1fr;gap:5px;align-items:center;padding:10px 0;border-bottom:1px solid #eee;font-size:13px}
+ .ws28 .clock input{width:100%;min-width:0;border:1px solid #d4d7db;padding:6px 2px;border-radius:7px;font:inherit;background:white;color:#222}
+ .ws28 .clock :last-child{text-align:right}
  .ws28 .note{font-size:13px;margin:16px 0 0;color:#626b77}
  .ws28 .bottom{padding:15px 24px;background:#f8f9fa;border-top:1px solid #e8eaed;justify-content:flex-end;gap:8px}
  .ws28 button.save{background:#17191d;color:white;border-color:transparent}
@@ -74,6 +94,15 @@ function BranchSettings({branches,close,done}:{branches:Branch[];close:()=>void;
  <div className="wrap">
  <div className="top"><h2 id="ws28-title">Cài đặt chi nhánh</h2><button className="x" disabled={busy} onClick={dismiss} aria-label="Đóng"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M4 12l8-8"/></svg></button></div>
  <div className="body">
+ <div className="mode"><button aria-pressed={!tab} onClick={()=>tabTo(false)}>Số người mỗi ca</button><button aria-pressed={tab} onClick={()=>tabTo(true)}>Giờ làm việc</button></div>
+ {tab&&branch?<><label className="line">Chi nhánh<select style={{width:"60%",appearance:"auto",paddingRight:6}} value={selected} onChange={e=>select(e.target.value)}>{branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
+ <div className="clock" style={{color:"#69717d",fontSize:12}}><span>Ca</span><span>Bắt đầu</span><span>Kết thúc</span><span>Tổng</span></div>
+ {keysFor(branch).map(k=>{
+  const pair=times[branch.id][k]!;
+  return <div key={k} className="clock"><b>{labels[k]}</b>{pair.map((v,i)=><input type="time" lang="vi" aria-label={labels[k]+(i?" kết thúc":" bắt đầu")} disabled={busy} key={i} value={clock(v)} onChange={e=>update(branch,k,i,e.target.value)}/>)}<b>{duration(pair[0]<0?0:pair[1]-pair[0])}</b></div>
+ })}
+ <p className="note">Giờ tính theo chi nhánh làm việc, kể cả ca hỗ trợ. {isQO(branch)?"Full tính một ca, chiếm cả sáng và chiều.":""}</p>
+ </>:<>
  <div className="line labels"><span>Chi nhánh</span><span>Số người mặc định / ca</span></div>
  {branches.map((b,i)=>{
   const code=b.name.trim().split(/\s+/).map(t=>t[0]).join("").slice(0,2).toUpperCase()||b.id.slice(0,2);
@@ -84,9 +113,10 @@ function BranchSettings({branches,close,done}:{branches:Branch[];close:()=>void;
   {limits.map(v=>{const [min,max]=v.split(":").map(Number);return <option key={v} value={v}>{capacityLabel({min,max})} người</option>})}</select>
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="#626b77" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg></span></label>
  })}
- <p className="note">Áp dụng cho các tuần dùng mức mặc định. Các ca đã xếp và mức đặt riêng từng tuần vẫn giữ nguyên.</p>
+ <p className="note">Áp dụng cho các tuần dùng mức mặc định. Các ca đã xếp và mức đặt riêng từng tuần vẫn giữ nguyên.</p></>}
+ {(tab||timeChanged)&&<p className="note">{branch?.effective?"Giờ mới áp dụng từ "+branch.effective.split("-").reverse().join("/")+". Các tuần còn mở sẽ tính lại giờ.":"Cần cập nhật Backend để chỉnh giờ."}</p>}
  {error&&<p role="alert" style={{color:"#b42318"}}>{error}</p>}</div>
- <div className="bottom"><button disabled={busy} onClick={dismiss}>Hủy</button><button className="save" disabled={busy||!changed} onClick={submit}>{busy?"Đang lưu…":"Lưu thay đổi"}</button></div>
+ <div className="bottom"><button disabled={busy} onClick={dismiss}>Hủy</button><button className="save" disabled={busy||!changed||(timeChanged&&!branch?.effective)} onClick={submit}>{busy?"Đang lưu…":"Lưu thay đổi"}</button></div>
  </div></dialog>
 
 }
@@ -202,9 +232,9 @@ function ScheduleContent({start,first,shared}:{start:string;first:boolean;shared
   if(requestMode){if(!reason.trim())throw new Error("Nhập lý do xin đổi ca.");await api(start+"/request","POST",{revision:data.revision,week,reason});setWeek(data.week);setRequestMode(false);setReason("");setNotice("Đã gửi yêu cầu. Lịch chưa thay đổi.");await loadRequests();}
   else{const mine=(a:Assignment)=>a.staffId===data.myPersonId;
    const personal=!publish&&!data.canAdmin&&!data.rights.edit&&!data.rights.capacity&&data.rights.self&&data.myPersonId;
-   const d=await api<Data>(start,"PUT",personal?{mineOnly:true,baseKeys:data.week.assignments.filter(mine).map(key).sort(),week:{capacities:{},assignments:week.assignments.filter(mine)}}:{revision:data.revision,week,publish});setData(d);setWeek(d.week);setEditingLocked(false);setPick("");setNotice(publish?"Đã công bố bản lịch.":"Đã lưu lịch.");}
+   const d=await api<Data>(start,"PUT",personal?{mineOnly:true,timing:JSON.stringify(data.branches.filter(b=>b.isActive).map(b=>[b.id,b.times||null]).sort()),baseKeys:data.week.assignments.filter(mine).map(key).sort(),week:{capacities:{},assignments:week.assignments.filter(mine)}}:{revision:data.revision,week,publish});setData(d);setWeek(d.week);setEditingLocked(false);setPick("");setNotice(publish?"Đã công bố bản lịch.":"Đã lưu lịch.");}
  }catch(e){setError(err(e))}finally{setBusy(false)}};
- const copy=async()=>{if(!week||!data?.rights.copy||!manage(data.active)||busy||!window.confirm("Sao chép lịch tuần trước? Các ca trong phạm vi chỉnh sửa sẽ được thay bằng bản sao chưa lưu."))return;setBusy(true);try{const d=await api<Data>(addDays(start,-7));const active=new Set(data.staff.filter(x=>x.isActive).map(x=>x.id)),bs=new Set(data.branches.filter(x=>x.isActive).map(x=>x.id));if(!d.hasDraft)throw new Error("Tuần trước chưa có lịch.");setWeek({assignments:[...week.assignments.filter(a=>!manage(a.branchId)),...d.week.assignments.filter(a=>manage(a.branchId)&&active.has(a.staffId)&&bs.has(a.branchId))],capacities:week.capacities});setNotice("Đã sao chép. Kiểm tra trước khi lưu.")}catch(e){setError(err(e))}finally{setBusy(false)}};
+ const copy=async()=>{if(!week||!data?.rights.copy||!manage(data.active)||busy||!window.confirm("Sao chép lịch tuần trước? Các ca trong phạm vi chỉnh sửa sẽ được thay bằng bản sao chưa lưu."))return;setBusy(true);try{const d=await api<Data>(addDays(start,-7));const active=new Set(data.staff.filter(x=>x.isActive).map(x=>x.id)),bs=new Set(data.branches.filter(x=>x.isActive).map(x=>x.id));if(!d.hasDraft)throw new Error("Tuần trước chưa có lịch.");setWeek({assignments:[...week.assignments.filter(a=>!manage(a.branchId)),...d.week.assignments.filter(a=>manage(a.branchId)&&active.has(a.staffId)&&bs.has(a.branchId)).map(a=>{const r=range(branchMap.get(a.branchId)!,a.shift);return {...a,minutes:r[1]-r[0]}})],capacities:week.capacities});setNotice("Đã sao chép. Kiểm tra trước khi lưu.")}catch(e){setError(err(e))}finally{setBusy(false)}};
  const toggleGlobal=async()=>{
  if(!data||busy)return;
  const enabled=!data.globalSelf;
@@ -263,7 +293,7 @@ function ScheduleContent({start,first,shared}:{start:string;first:boolean;shared
  <div className={s.metrics}><div><span>Nhân viên có ca</span><strong>{new Set(visible.map(a=>a.staffId)).size}</strong></div><div><span>Lượt phân ca</span><strong>{visible.length}</strong></div><div><span>Giờ dự kiến</span><strong>{hours(visible.reduce((n,a)=>n+a.minutes,0))} h</strong></div><div><span>Giờ tăng ca</span><strong>{hours(visible.filter(a=>a.overtime).reduce((n,a)=>n+a.minutes,0))} h</strong></div></div>
  <div className={s.layout}><section className={s.panel}><h2>Ca làm việc theo chi nhánh</h2><div className={s.scroll}><table className={s.schedule} style={{border:"1px solid #cbd1d8"}}><colgroup><col/>{days.map(day=><col key={day} style={{borderLeft:"1px solid #cbd1d8",borderRight:"1px solid #cbd1d8"}}/>)}</colgroup><thead><tr><th>Ca</th>{days.map((d,i)=><th key={d} style={expanded&&!addDays(start,i).startsWith(month)?{background:"#e5e7eb"}:undefined} className={addDays(start,i)===today()?s.today:""}>{d}<span>{dateLabel(addDays(start,i))}</span></th>)}</tr></thead><tbody>
  {data.branches.filter(b=>!filter||filter===b.id).map(b=><Fragment key={b.id}><tr className={s.branch}><th style={{whiteSpace:"nowrap",overflow:"visible"}}><div className={s.branchLine} style={{position:"relative",zIndex:1,width:"max-content",background:"#f0f1f3",paddingRight:6}}><b>{b.name}</b><span>{capacityLabel(cap(week,b))} người/ca</span></div></th>{days.slice(0,6).map(day=><th key={day}/>)}<th style={{textAlign:"right"}}>{!covered&&(data.canAdmin||(data.active===b.id&&data.rights.capacity))&&!requestMode&&<select disabled={busy} aria-label={"Số người/ca tuần này · "+b.name} style={{maxWidth:"100%",fontSize:11,padding:3}} value={week.capacities[b.id]?cap(week,b).min+":"+cap(week,b).max:""} onChange={e=>{const capacities={...week.capacities};if(!e.target.value)delete capacities[b.id];else{const [min,max]=e.target.value.split(":").map(Number);capacities[b.id]={min,max}}setWeek({...week,capacities})}}><option value="">Mặc định · {capacityLabel(b.defaultCapacity||{min:2,max:3})}</option><option value="1:1">Thường · 1</option><option value="2:2">Thường · 2</option><option value="2:3">Thường · 2–3</option><option value="3:3">Tết · 3</option><option value="3:4">Tết · 3–4</option><option value="3:5">Tết · 3–5</option><option value="4:4">Tết · 4</option><option value="4:5">Tết · 4–5</option><option value="5:5">Tết · 5</option></select>}</th></tr>{(isQO(b)?[...shifts,"F" as Shift]:shifts).map(k=>row(b,k,false))}{showOT&&(isQO(b)?[...shifts,"F" as Shift]:shifts).map(k=>row(b,k,true))}</Fragment>)}
- </tbody></table></div></section><aside className={s.panel}><h2>Tổng giờ tuần · mọi chi nhánh</h2><div className={s.scroll}><table className={s.summary}><thead><tr><th>Nhân viên</th><th>Ca</th><th>Giờ lịch</th>{showActual&&<><th>Vân tay</th><th>Lệch</th></>}</tr></thead><tbody>{totals.map(([id,t])=>{const a=actualMap.get(id);return <tr key={id}><td><span className={s.dot} style={tone(id)}/>{staffMap.get(id)?.name||id}<small>{t.S}S · {t.C}C · {t.T}T · {t.F}F</small></td><td>{t.count}</td><td><b>{hours(t.minutes)}</b></td>{showActual&&<><td>{a===undefined?"—":hours(a)}</td><td className={a!==undefined&&Math.abs(a-t.minutes)>30?s.over:""}>{a===undefined?"—":(a-t.minutes>0?"+":"")+hours(a-t.minutes)}</td></>}</tr>})}</tbody></table></div><p className={s.hint}>Full tính 1 ca, 9,5 giờ; chiếm khung sáng và chiều. Lệch = vân tay − lịch, quá 30 phút tô màu. ↗ Hỗ trợ.</p></aside></div>
+ </tbody></table></div></section><aside className={s.panel}><h2>Tổng giờ tuần · mọi chi nhánh</h2><div className={s.scroll}><table className={s.summary}><thead><tr><th>Nhân viên</th><th>Ca</th><th>Giờ lịch</th>{showActual&&<><th>Vân tay</th><th>Lệch</th></>}</tr></thead><tbody>{totals.map(([id,t])=>{const a=actualMap.get(id);return <tr key={id}><td><span className={s.dot} style={tone(id)}/>{staffMap.get(id)?.name||id}<small>{t.S}S · {t.C}C · {t.T}T · {t.F}F</small></td><td>{t.count}</td><td><b title={duration(t.minutes)}>{hours(t.minutes)}</b></td>{showActual&&<><td>{a===undefined?"—":hours(a)}</td><td className={a!==undefined&&Math.abs(a-t.minutes)>30?s.over:""}>{a===undefined?"—":(a-t.minutes>0?"+":"")+hours(a-t.minutes)}</td></>}</tr>})}</tbody></table></div><p className={s.hint}>Full tính 1 ca theo giờ Quốc Oai, chiếm khung sáng và chiều. Lệch = vân tay − lịch, quá 30 phút tô màu. ↗ Hỗ trợ.</p></aside></div>
  {covered&&<div style={{position:"absolute",inset:0,zIndex:5,borderRadius:10,background:"rgba(100,112,127,.18)",pointerEvents:"none",display:"grid",placeItems:"center"}}>
  <button type="button" disabled={busy||(!direct&&!canAsk)} aria-label={direct?"Sửa tuần đã khóa":canAsk?"Xin sửa lịch":"Tuần đã khóa"} title={direct?"Chỉ mở chế độ sửa cho bạn":canAsk?"Đề xuất thay đổi để quản lý duyệt":"Bạn chỉ có quyền xem"} onClick={openLock} style={{pointerEvents:"auto",display:"inline-flex",alignItems:"center",gap:7,background:"#293743",color:"white",border:0,borderRadius:22,padding:"9px 14px",boxShadow:"0 3px 12px #18223030",fontWeight:600}}>
  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></svg>{direct?"Đã khóa · Sửa tuần":canAsk?"Xin sửa lịch":"Đã khóa"}</button></div>}

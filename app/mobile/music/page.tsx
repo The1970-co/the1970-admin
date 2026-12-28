@@ -1,21 +1,20 @@
 "use client";
-
-import { useEffect,useState } from "react";
-import styles from "@/components/admin/music/MusicStudio.module.css";
-import { getCurrentUserFromStorage } from "@/lib/current-user";
-import MobileBottomNav from "@/components/mobile/MobileBottomNav";
+import { useAuth } from "@/components/admin/auth/AuthProvider";
 import { MusicDashboardContent } from "@/components/admin/music/MusicDashboard";
-
-export default function MobileMusicPage(){
-  const [checked,setChecked]=useState(false),[user,setUser]=useState<any>(null);
-  useEffect(()=>{
-    const sync=()=>{setUser(getCurrentUserFromStorage());setChecked(true);};
-    sync();
-    window.addEventListener("the1970:auth-changed",sync);window.addEventListener("storage",sync);window.addEventListener("focus",sync);
-    return()=>{window.removeEventListener("the1970:auth-changed",sync);window.removeEventListener("storage",sync);window.removeEventListener("focus",sync);};
-  },[]);
-  return <div className={styles.mobileMusicPage+" min-h-full bg-neutral-50 px-3 pb-3 text-neutral-950"}>
-    {!checked?<p className="py-6 text-center text-xs text-neutral-500">Đang tải…</p>:<MusicDashboardContent user={user} mobile/>}
-    <MobileBottomNav/>
-  </div>;
+import MobileBottomNav from "@/components/mobile/MobileBottomNav";
+import { isOwnerUser } from "@/lib/current-user";
+export default function MobileMusicPage() {
+  const { user, loading, checked } = useAuth();
+  return (
+    <div className="min-h-full bg-[#f5f5f7] px-3 py-3 text-neutral-950">
+      {!checked || loading ? (
+        <p>Đang tải…</p>
+      ) : isOwnerUser(user) ? (
+        <MusicDashboardContent user={user} mobile />
+      ) : (
+        <p>Chỉ quản trị viên được quản lý âm nhạc.</p>
+      )}
+      <MobileBottomNav />
+    </div>
+  );
 }

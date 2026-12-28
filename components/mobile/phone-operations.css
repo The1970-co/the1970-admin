@@ -1,0 +1,263 @@
+/* Same 28rem content column as mobile finance. Scope exclusively to new routes. */
+.mobile-app-content:has(> [data-phone="true"]) {
+  height: 100%;
+}
+.mobile-app-scroll:has([data-phone="true"]) {
+  touch-action: auto;
+}
+[data-mobile-ops][data-phone="true"] {
+  width: 100%;
+  max-width: 28rem;
+  height: 100%;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+}
+[data-phone="true"] > main {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 8px clamp(8px, 3vw, 16px) 18px;
+}
+[data-phone="true"] .ops61 {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-phone="true"]
+  .o61body
+  :is(section, article, form, fieldset, main, div, aside, nav):not(
+    .fixed,
+    .absolute,
+    [role="tooltip"]
+  ) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+[data-phone="true"]
+  .o61body
+  :is([class*="min-w-["], [style*="min-width"]):not(table, th, td) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+[data-phone="true"] .o61body :is(img, video, svg, canvas) {
+  max-width: 100%;
+}
+[data-phone="true"] .o61body :is(.w-screen, .min-w-full) {
+  width: 100%;
+  min-width: 0;
+}
+[data-phone="true"] .o61body :is(.h-screen, .min-h-screen, .h-dvh, .min-h-dvh) {
+  height: auto;
+  min-height: 0;
+}
+[data-phone="true"]
+  .o61body
+  .grid[class*="grid-cols-"]:not([class*="grid-cols-7"]) {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+[data-phone="true"]
+  .ops61
+  .o61body
+  .grid:is(
+    [class*="grid-cols-2"],
+    [class*="grid-cols-4"],
+    [class*="grid-cols-6"],
+    [class*="190px"],
+    [class*="240px"]
+  ):not([class*="360px"], :has(> div table)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+[data-phone="true"] .o61body .grid > [class*="col-span"] {
+  grid-column: 1/-1 !important;
+}
+[data-phone="true"]
+  .o61body
+  .flex:not(.flex-col, .flex-nowrap, .overflow-x-auto, .overflow-auto):has(
+    > :is(button, select, input, label, .flex-1)
+  ) {
+  flex-wrap: wrap;
+  row-gap: 5px;
+}
+[data-phone="true"]
+  .o61body
+  :is(
+    nav,
+    .overflow-x-auto,
+    [role="tablist"],
+    :has(> table:not([data-v61="cards"]))
+  ) {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+[data-phone="true"] .o61body :is(button, a, label):not(table *) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-phone="true"] .o61body :is(.fixed, [role="dialog"]) {
+  max-width: 100vw;
+}
+[data-phone="true"] .o61body :is(.fixed, [role="dialog"]) > div {
+  max-width: min(100%, 28rem) !important;
+  max-height: 90dvh;
+  overflow: auto;
+}
+[data-phone="true"]
+  .o61body
+  :is(.flex, .grid)
+  > :is(.w-72, .w-80, .w-96, [class*="w-["]):has(form, section, table) {
+  width: 100% !important;
+}
+[data-phone="true"] .o61body [data-v61="cards"] tbody {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+[data-phone="true"] .ops61[data-area="inbox"] .o61body .flex:has(> aside) {
+  flex-direction: column;
+}
+[data-phone="true"] .ops61[data-area="inbox"] .o61body aside {
+  width: 100%;
+  max-height: 35dvh;
+  overflow: auto;
+}
+[data-mobile-ops][data-phone="true"] > main[data-ops-page] {
+  padding: 8px 16px 20px;
+}
+[data-phone="true"] .ops61[data-area="schedule"] .o61body [class*="metrics"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+[data-phone="true"]
+  .ops61[data-area="pay"]
+  .o61body
+  .grid[class*="md:grid-cols-6"]
+  > div {
+  grid-column: auto !important;
+}
+[data-phone="true"] .ops61[data-area="people"] .o61body .grid[class*="360px"] {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+[data-phone="true"]
+  .o61body
+  :is(.flex-col, .flex-row):is(
+    [class*="md:flex-row"],
+    [class*="lg:flex-row"],
+    [class*="xl:flex-row"]
+  ):has(> div, > section, > aside) {
+  flex-direction: column;
+  align-items: stretch;
+}
+[data-phone="true"]
+  .o61body
+  .grid[style*="grid-template-columns"]:not([role="grid"]) {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+[data-phone="true"]
+  .o61body
+  :is(.flex, form, section, article, aside, .grid)
+  > :is(select, input, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+[data-phone="true"]
+  .o61body
+  .whitespace-nowrap:not(table *, .overflow-x-auto *, nav *) {
+  white-space: normal;
+}
+[data-phone="true"] .o61body :is(pre, [role="grid"], .flex-nowrap) {
+  overflow-x: auto;
+  max-width: 100%;
+}
+[data-phone="true"] .ops61 .o61body :is(div, section):has(> table) {
+  min-width: 0 !important;
+  max-width: 100%;
+}
+[data-phone="true"]
+  .ops61[data-table="true"]
+  .o61body
+  :is(div, section):has(> table) {
+  overflow: auto;
+}
+[data-phone="true"]
+  .ops61[data-table="true"]
+  .o61body
+  table[data-v61="matrix"] {
+  width: max-content;
+  min-width: 100%;
+}
+[data-phone="true"]
+  .ops61[data-table="true"]
+  .o61body
+  table[data-v61="matrix"]
+  :is(td, th) {
+  white-space: nowrap;
+}
+@media (max-width: 359px) {
+  [data-mobile-ops][data-phone="true"] > main[data-ops-page] {
+    padding-inline: 9px;
+  }
+  [data-phone="true"] .o61body .flex > select {
+    flex: 1 1 105px;
+  }
+}
+/* Keep the inbox list, active conversation and customer card reachable on touch. */
+[data-phone="true"]
+  .ops61[data-area="inbox"]
+  .o61body
+  main
+  > section.grid:has(> aside + section + aside) {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: 36dvh 68dvh 52dvh;
+  height: auto !important;
+  overflow: visible;
+  padding: 0;
+  gap: 8px;
+}
+[data-phone="true"]
+  .ops61[data-area="inbox"]
+  .o61body
+  main
+  > section.grid
+  > aside {
+  max-height: none;
+  overflow: auto;
+}
+[data-phone="true"]
+  .ops61[data-area="inbox"]
+  .o61body
+  main
+  > section.grid
+  > section {
+  overflow: auto;
+}
+[data-phone="true"] .ops61[data-area="inbox"] .o61body .flex > aside + main {
+  width: 100%;
+}
+[data-phone="true"]
+  .ops61[data-area="inbox"]
+  .o61body
+  .flex
+  > aside:has(+ main) {
+  display: flex;
+  flex-direction: column;
+  max-height: 26dvh;
+}
+[data-phone="true"]
+  .ops61[data-area="inbox"]
+  .o61body
+  .flex
+  > aside:has(+ main)
+  > nav {
+  flex: auto;
+}
+[data-phone="true"]
+  .ops61[data-area="inbox"]
+  .o61body
+  .flex
+  > aside:has(+ main)
+  > div:first-child:not(:has(button, a, input)) {
+  display: none;
+}

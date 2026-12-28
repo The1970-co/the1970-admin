@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import {inAppWorkspace} from "@/lib/mobile-workspace";
 import MusicPlayerHost from "@/components/admin/music/MusicPlayerHost";
 import { usePathname, useRouter } from "next/navigation";
 import { apiJson } from "@/lib/api";
@@ -54,6 +55,7 @@ const AUTH_RELOAD_TTL_MS = 2 * 60 * 1000;
 const AUTH_EVENT_DEBOUNCE_MS = 1500;
 
 function isMobilePath(pathname: string) {
+  if(inAppWorkspace(pathname)) return true;
   const path = String(pathname || "").split("?")[0].replace(/\/+$/, "");
 
   // Hỗ trợ cả route mobile trực tiếp (/mobile/...) và trường hợp app/webview
@@ -194,6 +196,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     const currentPath = pathnameRef.current;
+    const mobileLogout = isMobilePath(currentPath);
 
     try {
       await apiJson("/auth/logout", {
@@ -205,13 +208,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // ignore logout API errors
     } finally {
       clearCurrentUserFromStorage();
-      if (isMobilePath(currentPath)) {
+      if (mobileLogout) {
         await clearMobileSession();
       }
       setUser(null);
       setChecked(true);
       setLoading(false);
-      router.replace(loginPathFor(currentPath));
+      router.replace(mobileLogout ? "/mobile/login" : "/login");
     }
   }, [router]);
 

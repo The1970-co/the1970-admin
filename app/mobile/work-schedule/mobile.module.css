@@ -1,0 +1,120 @@
+.screen {
+  width: 100%;
+  color: #1c2027;
+  font-size: 12px;
+}
+.screen section[id^="week-"] {
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+}
+.screen nav,
+.screen [class*="toolbar"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 5px 0;
+  min-width: 0;
+}
+.screen :is(button, select, input) {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+}
+.screen button {
+  padding: 5px 7px;
+  border-radius: 9px;
+}
+.screen .days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: #f3f4f7;
+  padding: 5px 0;
+}
+.screen .days button {
+  font-weight: 600;
+  font-size: 12px;
+  border: none;
+  padding: 5px 0;
+  background: white;
+  color: #31343e;
+}
+.screen .days button[aria-pressed="true"] {
+  background: #191a20;
+  color: white;
+}
+.days small,
+.shift small {
+  display: block;
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #e6e8ee;
+  margin: 4px 0 8px;
+}
+.metrics > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  background: white;
+  align-items: center;
+  padding: 7px;
+  font-size: 11px;
+}
+.metrics strong {
+  font-size: 13px;
+}
+.store {
+  background: white;
+  margin: 0 0 9px;
+  border-radius: 14px;
+  box-shadow: 0 1px 4px #1017270b;
+}
+.store header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  flex-wrap: wrap;
+}
+.store header select {
+  margin-left: auto;
+}
+.shift {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: center;
+  padding: 5px 9px;
+  border-top: 1px solid #eee;
+}
+.shift > div > div {
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.shift b {
+  font-size: 12px;
+}
+.shift select {
+  width: 100%;
+}
+.screen aside table {
+  min-width: 100%;
+}
+.screen [class*="scroll"] {
+  overflow: auto;
+  max-width: 100%;
+}
