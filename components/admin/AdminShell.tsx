@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "@/lib/api-client";
 import { createContext, useContext } from "react";
 import { mobileTarget } from "@/lib/mobile-operations";
 const MobileFrame = createContext(false);
@@ -307,14 +308,20 @@ function ShellContent({
     (pathname === "/work-schedule" || pathname === "/work-schedule/") &&
     wsNeedsCheck &&
     wsGlobalAccess?.key !== wsKey;
+  const [usAccess,setUsAccess]=useState<{id:string;allowed:boolean}|null>(null);
+  useEffect(()=>{
+    if(!user?.id||loading||!checked)return;
+    let active=true;
+    apiFetch("/us/admin/access").then(r=>r.ok?r.json():null).then(v=>{if(active)setUsAccess({id:String(user.id),allowed:v?.allowed===true});}).catch(()=>{if(active)setUsAccess(null)});
+    return()=>{active=false};
+  },[user?.id,loading,checked,pathname]);
+  const usAllowed=!!user?.id&&usAccess?.id===String(user.id)&&usAccess.allowed;
   const visibleMenu = useMemo(
-    () =>
-      filterMenu(
-        MENU,
-        (k) => (k === "menu.work_schedule" && wsAllowed) || can(k),
-        admin,
-      ),
-    [can, admin, wsAllowed],
+    () => [
+      ...filterMenu(MENU,(k) => (k === "menu.work_schedule" && wsAllowed) || can(k),admin),
+      ...(usAllowed?[{href:"/us",label:"Thị trường US",permission:"menu.us_market"}]:[]),
+    ],
+    [can, admin, wsAllowed,usAllowed],
   );
   const requiredPermission = useMemo(
     () => getRequiredPermissionForPath(pathname),
