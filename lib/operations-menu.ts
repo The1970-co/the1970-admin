@@ -51,6 +51,11 @@ const MENU: MenuItem[] = [
     ],
   },
   {
+    href: "/us",
+    label: "Thị trường US",
+    permission: "menu.us_market",
+  },
+  {
     label: "Sản phẩm",
     permission: PERMISSIONS.MENU_PRODUCTS,
     children: [
@@ -407,13 +412,16 @@ function filterMenu(
   items: MenuItem[],
   can: (permission?: string | null) => boolean,
   admin: boolean,
+  usAllowed = false,
 ): MenuItem[] {
   return items
     .map((item) => {
+      if (item.permission === "menu.us_market")
+        return admin || usAllowed ? item : null;
       if (item.adminOnly && !admin) return null;
 
       if (item.children?.length) {
-        const children = filterMenu(item.children, can, admin);
+        const children = filterMenu(item.children, can, admin, usAllowed);
         if (!children.length) return null;
         return { ...item, children };
       }

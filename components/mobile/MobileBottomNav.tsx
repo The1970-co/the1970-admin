@@ -39,6 +39,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useUsMarketAccess } from "@/lib/use-us-market-access";
 import { MENU, filterMenu } from "@/lib/operations-menu";
 import "./compact-operations.css";
 
@@ -537,6 +538,11 @@ export default function MobileBottomNav() {
   const admin = isOwnerUser(user),
     keys = getCurrentUserPermissions(user, activeBranchId);
   const stock = isStocktakeOnlyUser(user);
+  const usAllowed = useUsMarketAccess(
+    user,
+    checked && !loading && open,
+    pathname + ":" + open,
+  );
   const identity = JSON.stringify([user?.id, activeBranchId]);
   const can = (k?: string | null) =>
     !!user && (!k || admin || keys.includes("*") || keys.includes(k));
@@ -601,7 +607,9 @@ export default function MobileBottomNav() {
       }
       if (!group.entries.some((e) => e.href === x.href)) group.entries.push(x);
     };
-    for (const group of stock ? [] : filterMenu(MENU, allowed, admin)) {
+    for (const group of stock
+      ? []
+      : filterMenu(MENU, allowed, admin, usAllowed)) {
       for (const x of group.children || [group]) {
         const href = x.href;
         if (
@@ -624,13 +632,15 @@ export default function MobileBottomNav() {
             quick.some((e) => e.href === mobile));
         const target = useMobile ? mobile : "/mobile/ops" + href;
         const icon =
-          href === "/work-schedule"
-            ? CalendarDays
-            : href === "/permissions"
-              ? ShieldCheck
-              : href === "/payroll"
-                ? NotebookTabs
-                : look[group.label]?.[0] || Store;
+          href === "/us"
+            ? Globe
+            : href === "/work-schedule"
+              ? CalendarDays
+              : href === "/permissions"
+                ? ShieldCheck
+                : href === "/payroll"
+                  ? NotebookTabs
+                  : look[group.label]?.[0] || Store;
         const label =
           href === "/finance/daily"
             ? "Tổng quan nguồn tiền"
@@ -639,19 +649,34 @@ export default function MobileBottomNav() {
               : x.label === "Danh sách"
                 ? "Danh sách " + group.label.toLowerCase()
                 : x.label;
-        add(group.children ? group.label : "Tiện ích", {
-          href: target,
-          source: href,
-          full:
-            useMobile && href !== "/work-schedule"
-              ? "/mobile/ops" + href
-              : undefined,
-          match: [target],
-          icon,
-          label,
-        });
+        add(
+          href === "/us"
+            ? "Đơn hàng"
+            : group.children
+              ? group.label
+              : "Tiện ích",
+          {
+            href: target,
+            source: href,
+            full:
+              useMobile && href !== "/work-schedule"
+                ? "/mobile/ops" + href
+                : undefined,
+            match: [target],
+            icon,
+            label,
+          },
+        );
       }
     }
+    if (stock && usAllowed)
+      add("Đơn hàng", {
+        href: "/mobile/ops/us",
+        source: "/us",
+        match: ["/mobile/ops/us"],
+        icon: Globe,
+        label: "Thị trường US",
+      });
     for (const x of quick) {
       const [name, label] = destinations[x.href] || ["Tiện ích", x.label];
       add(name, { ...x, label });

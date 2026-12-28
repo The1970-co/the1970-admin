@@ -1,5 +1,5 @@
 "use client";
-import { apiFetch } from "@/lib/api-client";
+import { useUsMarketAccess } from "@/lib/use-us-market-access";
 import { createContext, useContext } from "react";
 import { mobileTarget } from "@/lib/mobile-operations";
 const MobileFrame = createContext(false);
@@ -308,21 +308,19 @@ function ShellContent({
     (pathname === "/work-schedule" || pathname === "/work-schedule/") &&
     wsNeedsCheck &&
     wsGlobalAccess?.key !== wsKey;
-  const [usAccess,setUsAccess]=useState<{id:string;allowed:boolean}|null>(null);
-  useEffect(()=>{
-    if(!user?.id||loading||!checked)return;
-    let active=true;
-    apiFetch("/us/admin/access").then(r=>r.ok?r.json():null).then(v=>{if(active)setUsAccess({id:String(user.id),allowed:v?.allowed===true});}).catch(()=>{if(active)setUsAccess(null)});
-    return()=>{active=false};
-  },[user?.id,loading,checked,pathname]);
-  const usAllowed=!!user?.id&&usAccess?.id===String(user.id)&&usAccess.allowed;
+  const usAllowed = useUsMarketAccess(user, checked && !loading, pathname);
   const visibleMenu = useMemo(
-    () => [
-      ...filterMenu(MENU,(k) => (k === "menu.work_schedule" && wsAllowed) || can(k),admin),
-      ...(usAllowed?[{href:"/us",label:"Thị trường US",permission:"menu.us_market"}]:[]),
-    ],
-    [can, admin, wsAllowed,usAllowed],
+    () =>
+      filterMenu(
+        MENU,
+        (k) => (k === "menu.work_schedule" && wsAllowed) || can(k),
+        admin,
+        usAllowed,
+      ),
+    [can, admin, wsAllowed, usAllowed],
   );
+  // The US page checks its own access on Core before requesting any order data.
+  const usRoute = pathname === "/us" || pathname === "/mobile/ops/us";
   const requiredPermission = useMemo(
     () => getRequiredPermissionForPath(pathname),
     [pathname],
@@ -334,13 +332,15 @@ function ShellContent({
     pathname === "/fabric-orders" ||
     pathname.startsWith("/fabric-orders/");
   // Website pages use their own permission, independent of the internal products menu.
-  const canAccessCurrentRoute = websitePermission
-    ? canAccessWebsiteMenu(websitePermission, can, admin)
-    : (!requiredPermission ||
-        can(requiredPermission) ||
-        (requiredPermission === "menu.work_schedule" &&
-          (wsAllowed || wsWaiting))) &&
-      (!adminOnlyRoute || admin);
+  const canAccessCurrentRoute = usRoute
+    ? true
+    : websitePermission
+      ? canAccessWebsiteMenu(websitePermission, can, admin)
+      : (!requiredPermission ||
+          can(requiredPermission) ||
+          (requiredPermission === "menu.work_schedule" &&
+            (wsAllowed || wsWaiting))) &&
+        (!adminOnlyRoute || admin);
 
   useEffect(() => {
     if (!checked || loading || !user || canAccessCurrentRoute) return;
@@ -412,7 +412,7 @@ function ShellContent({
       .sort((a, b) => (b.href?.length || 0) - (a.href?.length || 0))[0];
     const accessible =
       canAccessCurrentRoute &&
-      (!menuRoute || (!!section && section.href === menuRoute.href));
+      (usRoute || !menuRoute || (!!section && section.href === menuRoute.href));
     return (
       <MobileFrame.Provider value={mobile}>
         <div

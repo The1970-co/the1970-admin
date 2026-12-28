@@ -35,6 +35,7 @@ const paths = [
   "/measurement-library",
   "/messages",
   "/orders",
+  "/us",
   "/orders/[id]",
   "/orders/[id]/partial-deliveries/[partialDeliveryId]",
   "/payroll",
