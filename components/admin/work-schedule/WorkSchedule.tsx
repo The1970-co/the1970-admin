@@ -1,5 +1,5 @@
 "use client";
-import { Fragment,useEffect,useMemo,useState } from "react";
+import { Fragment,useEffect,useMemo,useState,useRef } from "react";
 import {useAuth} from "@/components/admin/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
 import s from "./WorkSchedule.module.css";
@@ -33,10 +33,62 @@ function BranchSettings({branches,close,done}:{branches:Branch[];close:()=>void;
  const [values,setValues]=useState<Record<string,Capacity>>(()=>Object.fromEntries(branches.map(b=>[b.id,b.defaultCapacity||{min:2,max:3}])));
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const submit=async()=>{if(busy)return;setBusy(true);try{await api("branch-defaults","PUT",{capacities:values});done()}catch(e){setError(err(e));setBusy(false)}};
- return <section role="dialog" aria-label="Cài đặt chi nhánh" className={s.panel} style={{padding:16,marginTop:8}}>
- <h2>Số người mặc định mỗi ca</h2><p>Áp dụng cho các tuần dùng mặc định. Giữ nguyên ca đã xếp và mức đặt riêng từng tuần.</p>
- <div className={s.actions} style={{margin:"12px 0"}}>{branches.map(b=><label key={b.id}>{b.name} <select disabled={busy} value={values[b.id].min+":"+values[b.id].max} onChange={e=>{const [min,max]=e.target.value.split(":").map(Number);setValues({...values,[b.id]:{min,max}})}}>{limits.map(v=>{const [min,max]=v.split(":").map(Number);return <option key={v} value={v}>{capacityLabel({min,max})} người</option>})}</select></label>)}</div>
- {error&&<p role="alert">{error}</p>}<div className={s.actions}><button className={s.primary} disabled={busy} onClick={submit}>Lưu mặc định</button><button disabled={busy} onClick={close}>Đóng</button></div></section>
+ const ref=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{
+  const el=ref.current;if(!el)return;
+  const prev=document.body.style.overflow;
+  document.body.style.overflow="hidden";el.showModal();
+  return ()=>{el.close();document.body.style.overflow=prev};
+ },[]);
+ const changed=branches.filter(b=>capacityLabel(values[b.id])!==capacityLabel(b.defaultCapacity||{min:2,max:3})).length;
+ const dismiss=()=>{if(!busy&&(!changed||window.confirm("Bỏ thay đổi chưa lưu?")))close()};
+ return <dialog ref={ref} className="ws28" aria-labelledby="ws28-title" onCancel={e=>{e.preventDefault();dismiss()}}>
+ <style>{`
+ dialog.ws28{position:fixed;inset:0;margin:auto;width:min(504px,calc(100vw - 24px));max-width:none;max-height:90dvh;padding:0;border:1px solid #0001;border-radius:20px;background:white;color:#22262b;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;box-shadow:0 24px 72px #11182730;overflow:hidden;color-scheme:light}
+ .ws28::backdrop{background:#1722333d;backdrop-filter:blur(4px)}
+ .ws28 *{box-sizing:border-box}
+ .ws28 .wrap{display:flex;flex-direction:column;max-height:89dvh}
+ .ws28 .body{overflow:auto;padding:0 24px 18px}
+ .ws28 .top,.ws28 .line,.ws28 .bottom,.ws28 .place{display:flex;align-items:center;gap:11px}
+ .ws28 .top{padding:22px 24px 14px}
+ .ws28 h2{font-size:19px;letter-spacing:-.45px;margin:0;font-weight:650}
+ .ws28 button,.ws28 select{cursor:pointer;font:inherit;border:1px solid #dadde1;border-radius:9px;background:#fff;color:inherit;box-shadow:0 1px 2px #00000008}
+ .ws28 button{padding:8px 16px;font-weight:600;font-size:13px}
+ .ws28 .x{margin-left:auto;display:grid;place-items:center;border:0;box-shadow:none;background:#f3f4f6;border-radius:50%;padding:7px}
+ .ws28 button:hover,.ws28 select:hover{background:#f4f6f8}
+ .ws28 .line{justify-content:space-between;border-bottom:1px solid #eceef1;padding:12px 0}
+ .ws28 .labels{font-size:12px;color:#69717d;font-weight:500;padding:4px 0 8px}
+ .ws28 .place{font-weight:600;min-width:0;overflow-wrap:anywhere}
+ .ws28 .code{display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:10px;font-size:12px;letter-spacing:.3px}
+ .ws28 select{appearance:none;width:128px;padding:8px 30px 8px 13px;font-size:14px;font-weight:500}
+ .ws28 .field{position:relative;flex:none}
+ .ws28 .field svg{position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none}
+ .ws28 .note{font-size:13px;margin:16px 0 0;color:#626b77}
+ .ws28 .bottom{padding:15px 24px;background:#f8f9fa;border-top:1px solid #e8eaed;justify-content:flex-end;gap:8px}
+ .ws28 button.save{background:#17191d;color:white;border-color:transparent}
+ .ws28 button.save:hover{background:#34383f}
+ .ws28 button:disabled,.ws28 select:disabled{opacity:.48;cursor:default}
+ .ws28 :focus-visible{outline:2px solid #2880cb;outline-offset:2px}
+ @media(max-width:420px){.ws28 .body,.ws28 .top,.ws28 .bottom{padding-inline:15px}.ws28 select{width:110px;padding-left:9px}.ws28 .place{gap:7px}.ws28 h2{font-size:17px}}
+ `}</style>
+ <div className="wrap">
+ <div className="top"><h2 id="ws28-title">Cài đặt chi nhánh</h2><button className="x" disabled={busy} onClick={dismiss} aria-label="Đóng"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M4 12l8-8"/></svg></button></div>
+ <div className="body">
+ <div className="line labels"><span>Chi nhánh</span><span>Số người mặc định / ca</span></div>
+ {branches.map((b,i)=>{
+  const code=b.name.trim().split(/\s+/).map(t=>t[0]).join("").slice(0,2).toUpperCase()||b.id.slice(0,2);
+  const [background,color]=[["#e5f4ee","#21684f"],["#e9effd","#385b9f"],["#fdf0de","#91571b"],["#f0eafb","#7147a3"]][i%4];
+  const name=b.name===b.name.toUpperCase()&&b.name.length>3?b.name.toLowerCase().split(" ").map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" "):b.name;
+  return <label className="line" key={b.id}><span className="place"><span className="code" aria-hidden="true" style={{background,color}}>{name.length<=2?name:code}</span>{name}</span>
+  <span className="field"><select aria-label={name} disabled={busy} value={values[b.id].min+":"+values[b.id].max} onChange={e=>{const [min,max]=e.target.value.split(":").map(Number);setValues({...values,[b.id]:{min,max}});setError("")}}>
+  {limits.map(v=>{const [min,max]=v.split(":").map(Number);return <option key={v} value={v}>{capacityLabel({min,max})} người</option>})}</select>
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="#626b77" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg></span></label>
+ })}
+ <p className="note">Áp dụng cho các tuần dùng mức mặc định. Các ca đã xếp và mức đặt riêng từng tuần vẫn giữ nguyên.</p>
+ {error&&<p role="alert" style={{color:"#b42318"}}>{error}</p>}</div>
+ <div className="bottom"><button disabled={busy} onClick={dismiss}>Hủy</button><button className="save" disabled={busy||!changed} onClick={submit}>{busy?"Đang lưu…":"Lưu thay đổi"}</button></div>
+ </div></dialog>
+
 }
 const blank=():PersonEdit=>({name:"",code:"",mainBranchId:"",accountId:"",fingerprintCode:"",isActive:true});
 async function api<T>(path:string,method="GET",body?:unknown):Promise<T>{
@@ -82,7 +134,7 @@ function CalendarView(){
    setDate(d);reloadAll(v=>v+1);
   },
   refreshAll:()=>change(()=>reloadAll(v=>v+1))};
- return <>{settings&&<BranchSettings branches={settings} close={()=>setSettings(null)} done={()=>{setSettings(null);reloadAll(v=>v+1)}}/>}<div hidden={!!settings}>{starts.map((start,i)=><ScheduleContent key={version+":"+tab+":"+expanded+":"+start} start={start} first={i===0} shared={shared}/>)}</div></>
+ return <>{settings&&<BranchSettings branches={settings} close={()=>setSettings(null)} done={()=>{setSettings(null);reloadAll(v=>v+1)}}/>}<div>{starts.map((start,i)=><ScheduleContent key={version+":"+tab+":"+expanded+":"+start} start={start} first={i===0} shared={shared}/>)}</div></>
 }
 type Shared={settings:(bs:Branch[])=>void;openWeek:(d:string)=>void;tab:Tab;month:string;expanded:boolean;filter:string;setFilter:(s:string)=>void;staffFilter:string;setStaffFilter:(s:string)=>void;guard:{dirty:Set<string>;busy:Set<string>};switchTab:(t:Tab)=>void;openMonth:()=>void;navigate:(d:string)=>void;refreshAll:()=>void};
 function ScheduleContent({start,first,shared}:{start:string;first:boolean;shared:Shared}){
