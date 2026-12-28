@@ -2821,6 +2821,21 @@ export default function ProductsPageClient() {
     return () => controller.abort();
   }, [canViewProduct, storageBranchId, storageTagsReload]);
 
+  const storagePicker = canViewProduct && canSelectStorageBranch ? (
+            <select
+              aria-label="Chọn kho cho danh sách sản phẩm"
+              className="block mt-1 w-32 rounded-lg border border-neutral-200 bg-white px-2 py-1 text-xs font-normal normal-case tracking-normal text-neutral-700"
+              value={storageBranchId}
+              onChange={(event) => {
+                setStorageTagsError("");
+                setSelectedStorageBranch(event.target.value);
+              }}
+            >
+              <option value="" disabled>Chọn kho</option>
+              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+            </select>
+  ) : null;
+
   function renderStorageTags(product: ProductItem) {
     if (!storageBranchId || storageTagsError) return "—";
     if (storageTagsData?.branchId !== storageBranchId) return "Đang tải…";
@@ -5593,25 +5608,8 @@ export default function ProductsPageClient() {
         );
       })() : null}
 
-      {canViewProduct ? (
+      {canViewProduct && (storageScopeError || storageTagsError) ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label className="font-medium" htmlFor={canSelectStorageBranch ? "product-storage-branch" : undefined}>Chi nhánh lưu kho</label>
-          {canSelectStorageBranch ? (
-            <select
-              id="product-storage-branch"
-              className="rounded-md border bg-white px-2 py-1.5"
-              value={storageBranchId}
-              onChange={(event) => {
-                setStorageTagsError("");
-                setSelectedStorageBranch(event.target.value);
-              }}
-            >
-              <option value="" disabled>Chọn chi nhánh</option>
-              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-            </select>
-          ) : (
-            <span>{branches.find((branch) => branch.id === storageBranchId)?.name || storageBranchId || (storageScope ? "Chưa có chi nhánh" : "—")}</span>
-          )}
           {storageScopeError || storageTagsError ? (
             <>
               <span role="alert" className="text-red-600">{storageScopeError || storageTagsError}</span>
@@ -5635,6 +5633,7 @@ export default function ProductsPageClient() {
         ) : (
           <>
             <div className="divide-y divide-neutral-100 md:hidden">
+              {storagePicker && <div className="px-3 py-2">{storagePicker}</div>}
               {filteredProducts.map((product) => {
                 const variants = product.variants || [];
                 const productStock = variants.reduce(
@@ -5785,6 +5784,7 @@ export default function ProductsPageClient() {
                     {canViewProduct ? (
                       <th scope="col" className="border-b border-neutral-200 px-3 py-3 text-left">
                         Vị trí lưu kho
+                        {storagePicker}
                       </th>
                     ) : null}
                     <th className="border-b border-neutral-200 px-3 py-3">
