@@ -1,23 +1,19 @@
 "use client";
 
 import { apiJson } from "@/lib/api";
-import { API_BASE } from "@/lib/api-base";
+
 import MobileBottomNav from "@/components/mobile/MobileBottomNav";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
-  Clock3,
-  Filter,
   LayoutGrid,
   List,
   PackageCheck,
   RefreshCw,
   Search,
-  ShoppingBag,
   Truck,
-  WalletCards,
   X,
 } from "lucide-react";
 
@@ -70,7 +66,15 @@ type OrdersResponse = {
 };
 
 type QuickDate = "today" | "yesterday" | "7d" | "30d";
-type QuickStatus = "ALL" | "WAITING_APPROVE" | "WAITING_PAYMENT" | "WAITING_PACKING" | "WAITING_SHIP" | "DELIVERING" | "FAIL" | "LOCAL_DELIVERY";
+type QuickStatus =
+  | "ALL"
+  | "WAITING_APPROVE"
+  | "WAITING_PAYMENT"
+  | "WAITING_PACKING"
+  | "WAITING_SHIP"
+  | "DELIVERING"
+  | "FAIL"
+  | "LOCAL_DELIVERY";
 type OrderViewMode = "compact" | "card";
 
 const PAGE_SIZE = 20;
@@ -105,10 +109,17 @@ function isPhoneSearchQuery(value: string) {
   const query = value.trim();
   const digits = query.replace(/\D/g, "");
   // Mã đơn dài 13 số và các từ khóa chữ vẫn giữ bộ lọc ngày hiện tại.
-  return /^\+?[\d\s().-]+$/.test(query) && digits.length >= 7 && digits.length <= 12;
+  return (
+    /^\+?[\d\s().-]+$/.test(query) && digits.length >= 7 && digits.length <= 12
+  );
 }
 
-function buildOrderListParams(page: number, quickDate: QuickDate, quickStatus: QuickStatus, appliedQuery: string) {
+function buildOrderListParams(
+  page: number,
+  quickDate: QuickDate,
+  quickStatus: QuickStatus,
+  appliedQuery: string,
+) {
   const params = new URLSearchParams({
     page: String(page),
     pageSize: String(PAGE_SIZE),
@@ -135,7 +146,8 @@ function compact(value: unknown) {
   const amount = num(value);
   const abs = Math.abs(amount);
   const sign = amount < 0 ? "-" : "";
-  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000_000)
+    return `${sign}${(abs / 1_000_000_000).toFixed(1)}B`;
   if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`;
   if (abs >= 1_000) return `${sign}${Math.round(abs / 1_000)}K`;
   return `${sign}${new Intl.NumberFormat("vi-VN").format(Math.round(abs))}`;
@@ -154,7 +166,9 @@ function dt(value?: string | null) {
 }
 
 function normalize(value: unknown) {
-  return String(value || "").trim().toUpperCase();
+  return String(value || "")
+    .trim()
+    .toUpperCase();
 }
 
 function statusLabel(value?: string | null) {
@@ -193,8 +207,14 @@ function fulfillmentLabel(value?: string | null) {
 
 function shipmentLabel(order: OrderRow) {
   const shipment = order.shipment || {};
-  const carrier = String(shipment.carrier || shipment.shippingPartner || "").toUpperCase();
-  const code = shipment.trackingCode || shipment.ahamoveOrderId || shipment.orderCode || "";
+  const carrier = String(
+    shipment.carrier || shipment.shippingPartner || "",
+  ).toUpperCase();
+  const code =
+    shipment.trackingCode ||
+    shipment.ahamoveOrderId ||
+    shipment.orderCode ||
+    "";
   if (!carrier && !code) return "Chưa tạo vận đơn";
   return [carrier || "Vận chuyển", code].filter(Boolean).join(" · ");
 }
@@ -234,7 +254,11 @@ function getPagination(raw: OrdersResponse | OrderRow[], page: number) {
     page: Number(p.page || page),
     pageSize: Number(p.pageSize || PAGE_SIZE),
     total,
-    totalPages: Number(p.totalPages || raw.totalPages || Math.max(1, Math.ceil(total / PAGE_SIZE))),
+    totalPages: Number(
+      p.totalPages ||
+        raw.totalPages ||
+        Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    ),
   };
 }
 
@@ -244,7 +268,9 @@ function creatorName(order: OrderRow) {
     order._createdByName ||
     order.assignedStaffName ||
     order._assignedStaffName ||
-    String((order as any).createdBy?.name || (order as any).createdByName || "").trim() ||
+    String(
+      (order as any).createdBy?.name || (order as any).createdByName || "",
+    ).trim() ||
     "Chưa rõ NV"
   );
 }
@@ -284,7 +310,9 @@ function OrderCard({ order }: { order: OrderRow }) {
   const id = orderId(order);
   const status = order.status || order.orderStatus;
   const amount = order.finalAmount ?? order.totalAmount;
-  const itemCount = Array.isArray(order.items) ? order.items.length : Number((order as any).itemCount || 0);
+  const itemCount = Array.isArray(order.items)
+    ? order.items.length
+    : Number((order as any).itemCount || 0);
 
   return (
     <Link
@@ -301,20 +329,32 @@ function OrderCard({ order }: { order: OrderRow }) {
               {statusLabel(status)}
             </span>
           </div>
-          <div className="mt-3 truncate text-base font-bold text-neutral-950">{customerName(order)}</div>
-          <div className="mt-1 text-sm font-medium text-neutral-500">{customerPhone(order)}</div>
+          <div className="mt-3 truncate text-base font-bold text-neutral-950">
+            {customerName(order)}
+          </div>
+          <div className="mt-1 text-sm font-medium text-neutral-500">
+            {customerPhone(order)}
+          </div>
         </div>
         <ChevronRight className="mt-1 h-5 w-5 shrink-0 text-neutral-400" />
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-2">
         <div className="rounded-2xl bg-neutral-50 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">Tổng tiền</div>
-          <div className="mt-1 text-lg font-black text-neutral-950">{compact(amount)}</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+            Tổng tiền
+          </div>
+          <div className="mt-1 text-lg font-black text-neutral-950">
+            {compact(amount)}
+          </div>
         </div>
         <div className="rounded-2xl bg-neutral-50 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">Thanh toán</div>
-          <div className="mt-1 truncate text-sm font-bold text-neutral-900">{paymentLabel(order.paymentStatus)}</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+            Thanh toán
+          </div>
+          <div className="mt-1 truncate text-sm font-bold text-neutral-900">
+            {paymentLabel(order.paymentStatus)}
+          </div>
         </div>
       </div>
 
@@ -328,9 +368,15 @@ function OrderCard({ order }: { order: OrderRow }) {
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-semibold text-neutral-600">
-        <span className="rounded-full bg-neutral-100 px-3 py-1">{dt(order.createdAt || order.soldAt)}</span>
-        <span className="rounded-full bg-neutral-100 px-3 py-1">{fulfillmentLabel(order.fulfillmentStatus)}</span>
-        <span className="rounded-full bg-neutral-100 px-3 py-1">{itemCount || 0} món</span>
+        <span className="rounded-full bg-neutral-100 px-3 py-1">
+          {dt(order.createdAt || order.soldAt)}
+        </span>
+        <span className="rounded-full bg-neutral-100 px-3 py-1">
+          {fulfillmentLabel(order.fulfillmentStatus)}
+        </span>
+        <span className="rounded-full bg-neutral-100 px-3 py-1">
+          {itemCount || 0} món
+        </span>
       </div>
 
       <div className="mt-3 truncate rounded-2xl bg-stone-100 px-3 py-2 text-xs font-medium text-neutral-600">
@@ -381,7 +427,9 @@ function OrderCompactRow({ order }: { order: OrderRow }) {
             </div>
 
             <div className="shrink-0 text-right">
-              <p className="text-sm font-black text-neutral-950">{compact(amount)}</p>
+              <p className="text-sm font-black text-neutral-950">
+                {compact(amount)}
+              </p>
               <p className="mt-1 text-[10px] font-semibold text-neutral-500">
                 {paymentLabel(order.paymentStatus)}
               </p>
@@ -430,7 +478,11 @@ export default function MobileOrdersPage() {
         acc.amount += num(order.finalAmount ?? order.totalAmount);
         const payment = normalize(order.paymentStatus);
         if (payment === "UNPAID" || payment === "PENDING_COD") acc.unpaid += 1;
-        if (normalize(order.fulfillmentStatus).includes("PROCESS") || normalize(order.status).includes("PACK")) acc.processing += 1;
+        if (
+          normalize(order.fulfillmentStatus).includes("PROCESS") ||
+          normalize(order.status).includes("PACK")
+        )
+          acc.processing += 1;
         return acc;
       },
       { amount: 0, unpaid: 0, processing: 0 },
@@ -442,8 +494,15 @@ export default function MobileOrdersPage() {
     try {
       setLoading(true);
       setError("");
-      const params = buildOrderListParams(page, quickDate, quickStatus, appliedQuery);
-      const raw = await getJson<OrdersResponse | OrderRow[]>(`/orders?${params.toString()}`);
+      const params = buildOrderListParams(
+        page,
+        quickDate,
+        quickStatus,
+        appliedQuery,
+      );
+      const raw = await getJson<OrdersResponse | OrderRow[]>(
+        `/orders?${params.toString()}`,
+      );
       // Không để phản hồi của từ khóa cũ ghi đè kết quả tìm kiếm mới.
       if (currentRequest !== requestId.current) return;
       const nextRows = getRows(raw);
@@ -457,7 +516,11 @@ export default function MobileOrdersPage() {
       setRows([]);
       setTotal(0);
       setTotalPages(1);
-      setError(err instanceof Error ? err.message : "Không tải được danh sách đơn hàng.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không tải được danh sách đơn hàng.",
+      );
     } finally {
       if (currentRequest === requestId.current) setLoading(false);
     }
@@ -493,48 +556,67 @@ export default function MobileOrdersPage() {
   };
 
   return (
-    <main className="min-h-[100dvh] bg-neutral-100 px-4 pb-28 pt-4 text-neutral-950">
-      <section className="rounded-[2rem] bg-neutral-950 p-5 text-white shadow-xl shadow-neutral-300">
-        <div className="flex items-center justify-between gap-3">
-          <Link href="/mobile" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white">
-            <ArrowLeft className="h-5 w-5" />
+    <main className="mx-auto min-h-[100dvh] w-full max-w-lg bg-neutral-100 px-3 pb-24 pt-2 text-neutral-950">
+      <section className="rounded-[20px] bg-neutral-950 px-2 py-1.5 text-white">
+        <div className="flex items-center gap-1">
+          <Link
+            href="/mobile"
+            aria-label="Trang chủ"
+            className="grid h-10 w-10 place-items-center rounded-full bg-white/10"
+          >
+            <ArrowLeft size={18} />
           </Link>
+          <h1 className="ml-1 flex-1 text-lg font-bold tracking-tight">
+            Đơn hàng
+          </h1>
           <button
             type="button"
-            onClick={() => void fetchOrders()}
-            disabled={loading}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-neutral-950 disabled:opacity-50"
+            aria-label={
+              viewMode === "compact" ? "Xem dạng thẻ" : "Xem danh sách"
+            }
+            onClick={() =>
+              changeViewMode(viewMode === "compact" ? "card" : "compact")
+            }
+            className="grid h-10 w-10 place-items-center rounded-full bg-white/10"
           >
-            <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
+            {viewMode === "compact" ? (
+              <LayoutGrid size={17} />
+            ) : (
+              <List size={18} />
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label="Tải lại"
+            disabled={loading}
+            onClick={() => void fetchOrders()}
+            className="grid h-10 w-10 place-items-center rounded-full bg-white/10"
+          >
+            <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
           </button>
         </div>
-
-        <div className="mt-5">
-          <p className="text-xs font-semibold uppercase tracking-[0.28em] text-white/50">Mobile orders</p>
-          <h1 className="mt-2 text-3xl font-black tracking-tight">Đơn hàng</h1>
-          <p className="mt-2 text-sm leading-6 text-white/60">Xem nhanh đơn mới, trạng thái giao vận, thanh toán và chi tiết sản phẩm.</p>
-        </div>
-
-        <div className="mt-5 grid grid-cols-3 gap-2">
-          <div className="rounded-2xl bg-white/10 p-3">
-            <ShoppingBag className="h-4 w-4 text-white/60" />
-            <div className="mt-2 text-xl font-black">{total || rows.length}</div>
-            <div className="text-[11px] text-white/50">kết quả</div>
+        {!error && (
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-white/15 px-2 pb-1 pt-1.5 text-[11px] text-white/75">
+            <span>
+              <b className="text-white">
+                {loading ? "…" : total || rows.length}
+              </b>{" "}
+              đơn
+            </span>
+            <span>
+              <b className="text-white">
+                {loading ? "…" : compact(summary.amount)}
+              </b>{" "}
+              trang này
+            </span>
+            <span>
+              <b className="text-white">{loading ? "…" : summary.processing}</b>{" "}
+              đang xử lý
+            </span>
           </div>
-          <div className="rounded-2xl bg-white/10 p-3">
-            <WalletCards className="h-4 w-4 text-white/60" />
-            <div className="mt-2 text-xl font-black">{compact(summary.amount)}</div>
-            <div className="text-[11px] text-white/50">trang này</div>
-          </div>
-          <div className="rounded-2xl bg-white/10 p-3">
-            <Clock3 className="h-4 w-4 text-white/60" />
-            <div className="mt-2 text-xl font-black">{summary.processing}</div>
-            <div className="text-[11px] text-white/50">đang xử lý</div>
-          </div>
-        </div>
+        )}
       </section>
-
-      <section className="mt-4 rounded-[1.75rem] border border-neutral-200 bg-white p-3 shadow-sm">
+      <section className="mt-2 rounded-2xl border border-neutral-200 bg-white p-2">
         <div className="flex gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl bg-neutral-100 px-3 py-2">
             <Search className="h-4 w-4 shrink-0 text-neutral-400" />
@@ -545,8 +627,8 @@ export default function MobileOrdersPage() {
                 if (event.key === "Enter") submitSearch();
               }}
               enterKeyHint="search"
-              placeholder="Mã đơn, SĐT, khách, mã vận đơn..."
-              className="min-w-0 flex-1 bg-transparent text-sm font-medium outline-none placeholder:text-neutral-400"
+              placeholder="Mã đơn, SĐT, vận đơn…"
+              className="min-w-0 flex-1 bg-transparent text-base font-medium outline-none placeholder:text-neutral-400"
             />
             {queryInput ? (
               <button
@@ -577,7 +659,7 @@ export default function MobileOrdersPage() {
             <span>Đang tìm SĐT trên tất cả các ngày</span>
           </div>
         )}
-        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+        <div className="mt-2 flex gap-1 overflow-x-auto [scrollbar-width:none]">
           {DATE_FILTERS.map((item) => (
             <button
               key={item.key}
@@ -587,14 +669,14 @@ export default function MobileOrdersPage() {
                 setQuickDate(item.key);
                 setPage(1);
               }}
-              className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold ${!phoneSearch && quickDate === item.key ? "bg-neutral-950 text-white" : "bg-neutral-100 text-neutral-700"} disabled:opacity-40`}
+              className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-semibold ${!phoneSearch && quickDate === item.key ? "bg-neutral-950 text-white" : "bg-neutral-100 text-neutral-700"} disabled:opacity-40`}
             >
               {item.label}
             </button>
           ))}
         </div>
 
-        <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+        <div className="mt-2 flex gap-1 overflow-x-auto [scrollbar-width:none]">
           {STATUS_FILTERS.map((item) => (
             <button
               key={item.key}
@@ -603,54 +685,43 @@ export default function MobileOrdersPage() {
                 setQuickStatus(item.key);
                 setPage(1);
               }}
-              className={`shrink-0 rounded-full px-3 py-2 text-xs font-bold ${quickStatus === item.key ? "bg-amber-500 text-neutral-950" : "bg-neutral-100 text-neutral-700"}`}
+              className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-semibold ${quickStatus === item.key ? "bg-amber-500 text-neutral-950" : "bg-neutral-100 text-neutral-700"}`}
             >
               {item.label}
             </button>
           ))}
         </div>
-
-        <div className="mt-3 flex items-center justify-between border-t border-neutral-100 pt-3">
-          <span className="text-[11px] font-semibold text-neutral-500">
-            Kiểu hiển thị
-          </span>
-          <div className="inline-flex rounded-xl bg-neutral-100 p-1">
-            <button
-              type="button"
-              onClick={() => changeViewMode("compact")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold ${
-                viewMode === "compact"
-                  ? "bg-white text-neutral-950 shadow-sm"
-                  : "text-neutral-500"
-              }`}
-            >
-              <List className="h-3.5 w-3.5" />
-              Danh sách
-            </button>
-            <button
-              type="button"
-              onClick={() => changeViewMode("card")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold ${
-                viewMode === "card"
-                  ? "bg-white text-neutral-950 shadow-sm"
-                  : "text-neutral-500"
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              Thẻ
-            </button>
-          </div>
-        </div>
       </section>
 
-      <section className={`mt-4 ${viewMode === "compact" ? "space-y-2" : "space-y-3"}`}>
+      <section
+        className={`mt-2 ${viewMode === "compact" ? "space-y-2" : "space-y-3"}`}
+      >
         {loading ? (
           <div className="rounded-[1.75rem] bg-white p-6 text-center text-sm font-semibold text-neutral-500 shadow-sm">
             Đang tải đơn hàng...
           </div>
         ) : error ? (
           <div className="rounded-[1.75rem] border border-red-100 bg-red-50 p-4 text-sm font-semibold text-red-700">
-            {error}
+            <p role="alert">{error}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="rounded-xl bg-white px-4 py-3 text-neutral-900"
+                onClick={() => void fetchOrders()}
+              >
+                Thử lại
+              </button>
+              {/phiên đăng nhập|phiên mobile|đăng nhập lại|unauthorized|401/i.test(
+                error,
+              ) && (
+                <a
+                  className="rounded-xl bg-neutral-950 px-4 py-3 text-white"
+                  href="/mobile/login"
+                >
+                  Đăng nhập lại
+                </a>
+              )}
+            </div>
           </div>
         ) : rows.length ? (
           rows.map((order) =>
@@ -663,39 +734,55 @@ export default function MobileOrdersPage() {
         ) : (
           <div className="rounded-[1.75rem] bg-white p-6 text-center shadow-sm">
             <PackageCheck className="mx-auto h-8 w-8 text-neutral-300" />
-            <div className="mt-3 text-sm font-bold text-neutral-800">Không có đơn phù hợp</div>
+            <div className="mt-3 text-sm font-bold text-neutral-800">
+              Không có đơn phù hợp
+            </div>
             <div className="mt-1 text-xs text-neutral-500">
-              {phoneSearch ? "Không tìm thấy đơn theo SĐT này. Thử kiểm tra SĐT hoặc bộ lọc trạng thái." : "Thử đổi ngày, trạng thái hoặc từ khoá tìm kiếm."}
+              {phoneSearch
+                ? "Không tìm thấy đơn theo SĐT này. Thử kiểm tra SĐT hoặc bộ lọc trạng thái."
+                : "Thử đổi ngày, trạng thái hoặc từ khoá tìm kiếm."}
             </div>
           </div>
         )}
       </section>
 
-      <section className="sticky bottom-[88px] z-30 mt-4 rounded-[1.5rem] border border-neutral-200 bg-white/95 p-3 shadow-xl backdrop-blur">
-        <div className="flex items-center justify-between gap-3 text-xs font-semibold text-neutral-600">
-          <span>
-            Trang {page}/{totalPages} · {total} đơn
-          </span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setPage((value) => Math.max(1, value - 1))}
-              disabled={page <= 1 || loading}
-              className="rounded-xl border border-neutral-200 px-3 py-2 font-bold disabled:opacity-40"
-            >
-              Trước
-            </button>
-            <button
-              type="button"
-              onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
-              disabled={page >= totalPages || loading}
-              className="rounded-xl bg-neutral-950 px-3 py-2 font-bold text-white disabled:opacity-40"
-            >
-              Sau
-            </button>
+      {!error && !loading && totalPages > 1 && (
+        <section className=" mt-4 rounded-[1.5rem] border border-neutral-200 bg-white/95 p-3 shadow-xl backdrop-blur">
+          <div className="flex items-center justify-between gap-3 text-xs font-semibold text-neutral-600">
+            <span>
+              Trang {page}/{totalPages} · {total} đơn
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPage((value) => Math.max(1, value - 1));
+                  document
+                    .querySelector(".mobile-app-content main")
+                    ?.scrollIntoView({ block: "start" });
+                }}
+                disabled={page <= 1 || loading}
+                className="rounded-xl border border-neutral-200 px-3 py-2 font-bold disabled:opacity-40"
+              >
+                Trước
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPage((value) => Math.min(totalPages, value + 1));
+                  document
+                    .querySelector(".mobile-app-content main")
+                    ?.scrollIntoView({ block: "start" });
+                }}
+                disabled={page >= totalPages || loading}
+                className="rounded-xl bg-neutral-950 px-3 py-2 font-bold text-white disabled:opacity-40"
+              >
+                Sau
+              </button>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       <MobileBottomNav />
     </main>

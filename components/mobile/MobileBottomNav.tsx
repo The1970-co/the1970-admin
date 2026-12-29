@@ -39,7 +39,6 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { useUsMarketAccess } from "@/lib/use-us-market-access";
 import { MENU, filterMenu } from "@/lib/operations-menu";
 import "./compact-operations.css";
 
@@ -222,7 +221,7 @@ function isStocktakeOnlyUser(user: any) {
   );
 }
 
-function isActive(pathname: string, item: (typeof FULL_NAV_ITEMS)[number]) {
+function isActive(pathname: string, item: Entry) {
   if (item.href === "/mobile")
     return pathname === "/mobile" || pathname === "/mobile/home";
   return item.match.some(
@@ -243,6 +242,12 @@ type Group = {
   icon: typeof Home;
   accent: string;
   entries: Entry[];
+};
+const lunar: Entry = {
+  href: "/mobile/lich-am",
+  label: "Lịch âm",
+  match: ["/mobile/lich-am"],
+  icon: CalendarDays,
 };
 const music: Entry = {
   href: "/mobile/music",
@@ -538,11 +543,6 @@ export default function MobileBottomNav() {
   const admin = isOwnerUser(user),
     keys = getCurrentUserPermissions(user, activeBranchId);
   const stock = isStocktakeOnlyUser(user);
-  const usAllowed = useUsMarketAccess(
-    user,
-    checked && !loading && open,
-    pathname + ":" + open,
-  );
   const identity = JSON.stringify([user?.id, activeBranchId]);
   const can = (k?: string | null) =>
     !!user && (!k || admin || keys.includes("*") || keys.includes(k));
@@ -571,7 +571,7 @@ export default function MobileBottomNav() {
   const legacy: Entry[] = stock
     ? STOCKTAKE_ONLY_NAV_ITEMS
     : getMobileNavItems(user);
-  const top = stock
+  const primary: Entry[] = stock
     ? legacy
     : [
         ...legacy.filter(
@@ -582,6 +582,20 @@ export default function MobileBottomNav() {
           (x) => x.href !== "/mobile" && x.href !== "/mobile/orders",
         ),
       ].slice(0, 3);
+  const top = [...primary];
+  if (
+    !stock &&
+    can("products.view") &&
+    allowed(getRequiredPermissionForPath("/products"))
+  ) {
+    const at = top.findIndex((x) => x.href === music.href);
+    top.splice(at < 0 ? Math.min(2, top.length) : at, 0, {
+      href: mobileRoutes["/products"],
+      label: "Sản phẩm",
+      icon: Package,
+      match: ["/mobile/products", "/mobile/ops/products"],
+    });
+  }
   const display = !!host && !!user && checked && !loading;
   useEffect(() => {
     if (!display || !host) return;
@@ -607,9 +621,7 @@ export default function MobileBottomNav() {
       }
       if (!group.entries.some((e) => e.href === x.href)) group.entries.push(x);
     };
-    for (const group of stock
-      ? []
-      : filterMenu(MENU, allowed, admin, usAllowed)) {
+    for (const group of stock ? [] : filterMenu(MENU, allowed, admin)) {
       for (const x of group.children || [group]) {
         const href = x.href;
         if (
@@ -632,15 +644,13 @@ export default function MobileBottomNav() {
             quick.some((e) => e.href === mobile));
         const target = useMobile ? mobile : "/mobile/ops" + href;
         const icon =
-          href === "/us"
-            ? Globe
-            : href === "/work-schedule"
-              ? CalendarDays
-              : href === "/permissions"
-                ? ShieldCheck
-                : href === "/payroll"
-                  ? NotebookTabs
-                  : look[group.label]?.[0] || Store;
+          href === "/work-schedule"
+            ? CalendarDays
+            : href === "/permissions"
+              ? ShieldCheck
+              : href === "/payroll"
+                ? NotebookTabs
+                : look[group.label]?.[0] || Store;
         const label =
           href === "/finance/daily"
             ? "Tổng quan nguồn tiền"
@@ -649,34 +659,20 @@ export default function MobileBottomNav() {
               : x.label === "Danh sách"
                 ? "Danh sách " + group.label.toLowerCase()
                 : x.label;
-        add(
-          href === "/us"
-            ? "Đơn hàng"
-            : group.children
-              ? group.label
-              : "Tiện ích",
-          {
-            href: target,
-            source: href,
-            full:
-              useMobile && href !== "/work-schedule"
-                ? "/mobile/ops" + href
-                : undefined,
-            match: [target],
-            icon,
-            label,
-          },
-        );
+        add(group.children ? group.label : "Tiện ích", {
+          href: target,
+          source: href,
+          full:
+            useMobile && href !== "/work-schedule"
+              ? "/mobile/ops" + href
+              : undefined,
+          match: [target],
+          icon,
+          label,
+        });
       }
     }
-    if (stock && usAllowed)
-      add("Đơn hàng", {
-        href: "/mobile/ops/us",
-        source: "/us",
-        match: ["/mobile/ops/us"],
-        icon: Globe,
-        label: "Thị trường US",
-      });
+    if (!stock) add("Tiện ích", lunar);
     for (const x of quick) {
       const [name, label] = destinations[x.href] || ["Tiện ích", x.label];
       add(name, { ...x, label });
@@ -695,33 +691,58 @@ export default function MobileBottomNav() {
       <nav
         aria-label="Điều hướng ứng dụng"
         className="mobile-app-bottom-nav z-50 border-t border-black/5 bg-white/95 px-2 pt-1 backdrop-blur-xl"
-        style={{ paddingBottom: "max(6px,env(safe-area-inset-bottom))" }}
+        style={{
+          padding:
+            "4px max(3px,env(safe-area-inset-right)) max(4px,calc(env(safe-area-inset-bottom, 0px) - 9px)) max(3px,env(safe-area-inset-left))",
+          background: "#f4f5f8",
+        }}
       >
-        <div className="mx-auto grid max-w-lg grid-flow-col auto-cols-fr items-center rounded-[20px] bg-[#f4f5f8] p-0.5">
-          {top.map((x) => {
-            const active = isActive(
-              pathname,
-              x as (typeof FULL_NAV_ITEMS)[number],
-            );
+        <style>{`
+        .ops67bar{margin:auto;max-width:540px;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:center}
+        .ops67bar>a,.ops67bar>button,.ops67bar>[data-ops-chat-slot]>*{min-width:0;max-width:100%;height:46px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;white-space:nowrap;font-size:clamp(9px,2.38vw,11px);line-height:1.2;letter-spacing:-.18px}
+        .ops67bar .short67{display:none}
+        @media(max-width:369px){.ops67bar .short67{display:inline}.ops67bar .long67{display:none}}
+        `}</style>
+        <div className="ops67bar">
+          {[...top, null, ...(stock ? [] : [lunar])].map((x) => {
+            if (!x)
+              return (
+                <div
+                  key="chat"
+                  data-ops-chat-slot=""
+                  style={{ display: "contents" }}
+                />
+              );
+            const active = !open && isActive(pathname, x);
             return (
               <Link
                 key={x.href}
-                prefetch={false}
+                prefetch={x.href === "/mobile/orders" ? undefined : false}
+                aria-label={x.label}
                 href={x.href}
                 aria-current={active ? "page" : undefined}
                 className={
                   "flex min-h-[45px] min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] text-[10px] font-semibold " +
                   (active
-                    ? "bg-white text-blue-700 shadow-sm"
+                    ? "bg-black text-white shadow-sm"
                     : "text-neutral-600")
                 }
               >
                 <x.icon size={20} />
-                {x.href === "/mobile" ? "Trang chủ" : x.label}
+                {x.label === "Trang chủ" || x.label === "Sản phẩm" ? (
+                  <>
+                    <span className="long67">{x.label}</span>
+                    <span className="short67">
+                      {x.label === "Trang chủ" ? "Trang chủ" : "SP"}
+                    </span>
+                  </>
+                ) : (
+                  x.label
+                )}
               </Link>
             );
           })}
-          <div data-ops-chat-slot="" style={{ display: "contents" }} />
+
           <button
             type="button"
             aria-label="Mở menu vận hành"
@@ -730,10 +751,10 @@ export default function MobileBottomNav() {
             className={
               "flex min-h-[45px] flex-col items-center justify-center gap-1 rounded-[14px] text-[10px] font-semibold " +
               (open ||
-              !top.some((x) =>
-                isActive(pathname, x as (typeof FULL_NAV_ITEMS)[number]),
+              !(stock ? top : [...top, lunar]).some((x) =>
+                isActive(pathname, x),
               )
-                ? "bg-white text-blue-700 shadow-sm"
+                ? "bg-black text-white shadow-sm"
                 : "text-neutral-600")
             }
           >

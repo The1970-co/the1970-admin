@@ -4,6 +4,7 @@ import { API_BASE } from "@/lib/api-base";
 import { apiJson } from "@/lib/api";
 import { getMobileToken } from "@/lib/mobile-auth-token";
 import MobileBottomNav from "@/components/mobile/MobileBottomNav";
+import { ArrowLeft, List, LayoutGrid, Eye, RefreshCw, SlidersHorizontal, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -121,7 +122,7 @@ function getProductColorRepresentatives(product: MobileProduct) {
     });
   }
 
-  return output.slice(0, 8);
+  return output;
 }
 
 function statusLabel(status: string) {
@@ -350,16 +351,18 @@ function MobileImagePreviewModal({
 
 function MobileProductColorPreview({ product, onOpenImage }: { product: MobileProduct; onOpenImage: (product: MobileProduct, startSrc?: string | null, startLabel?: string) => void }) {
   const colors = getProductColorRepresentatives(product);
-  return <div className="mt-2 flex flex-wrap items-center gap-1.5">{colors.map(color => {
-    const qty = (product.variants || []).filter(v => normalizeColorKey(v.color) === color.key).reduce((sum,v)=>sum + Number(v.availableQty || 0),0);
-    return <div key={color.key} className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-1.5 py-1 text-[11px] font-semibold text-neutral-800">
-      {color.image ? <img src={color.image} alt={color.label} className="h-6 w-6 rounded-full object-cover" onClick={(e)=>{e.preventDefault();e.stopPropagation();onOpenImage(product,color.image,color.label);}} /> : null}
-      <span>{color.label}: <b className={qty > 0 ? "text-emerald-700" : "text-amber-700"}>{qty}</b></span>
+  return <div className="mt-1 flex flex-wrap items-center gap-1">{colors.map(color => {
+    const qty = (product.variants || []).filter(v => (normalizeColorKey(v.color) || "KHÁC") === color.key).reduce((sum,v)=>sum + Number(v.availableQty || 0),0);
+    return <div key={color.key} className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-1 py-0.5 text-[11px] font-semibold text-neutral-800">
+      {color.image ? <img src={color.image} alt={color.label} className="h-4 w-4 rounded-full object-cover" onClick={(e)=>{e.preventDefault();e.stopPropagation();onOpenImage(product,color.image,color.label);}} /> : null}
+      <span>{color.label}: <b className={qty > 0 ? "text-emerald-700" : "text-amber-700"}>{color.key==="DEFAULT" ? product.totalAvailable : qty}</b></span>
     </div>;
   })}</div>;
 }
 
 export default function MobileProductsPage() {
+  const [table, setTable] = useState(false);
+  useEffect(()=>{try {setTable(localStorage.getItem("the1970.products.layout")==="table")} catch {}},[]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [products, setProducts] = useState<MobileProduct[]>([]);
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
@@ -626,42 +629,39 @@ export default function MobileProductsPage() {
 
   return (
     <div className="min-h-screen bg-neutral-100">
-      <div className="mx-auto min-h-screen w-full max-w-md bg-neutral-100 px-4 py-4 pb-24">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <div className="text-sm text-neutral-500">The 1970 Operations</div>
-            <h1 className="text-xl font-bold text-neutral-950">Sản phẩm</h1>
+      <div className="mx-auto min-h-screen w-full max-w-lg bg-neutral-100 px-3 pt-2 pb-24">
+        <section className="rounded-[20px] bg-neutral-950 px-2 py-1.5 text-white">
+          <div className="flex items-center gap-1">
+            <Link href="/mobile" aria-label="Trang chủ" className="grid h-10 w-10 place-items-center rounded-full bg-white/10">
+              <ArrowLeft size={18} />
+            </Link>
+            <h1 className="ml-1 flex-1 text-lg font-bold tracking-tight">Sản phẩm</h1>
+            <button type="button" aria-label={table?"Xem dạng thẻ":"Xem danh sách"} className="grid h-10 w-10 place-items-center rounded-full bg-white/10"
+              onClick={()=>{setTable(!table);try{localStorage.setItem("the1970.products.layout", table?"card":"table")}catch{}}}>
+              {table?<LayoutGrid size={17}/>:<List size={18}/>}
+            </button>
+            <button type="button" aria-label="Tuỳ chọn hiển thị" aria-expanded={displayOptionsOpen}
+              title={sortDirectionLabel(sortKey, sortDirection)}
+              onClick={() => {
+                setDraftDisplayPreset(displayPreset);
+                setDisplayOptionsOpen(current => !current);
+                setDisplayMessage("");
+              }}
+              className={`grid h-10 w-10 place-items-center rounded-full ${displayOptionsOpen ? "bg-white text-neutral-950" : "bg-white/10"}`}>
+              <SlidersHorizontal size={17} />
+            </button>
+            <button type="button" aria-label="Tải lại" disabled={loading} onClick={() => void loadProducts()} className="grid h-10 w-10 place-items-center rounded-full bg-white/10">
+              <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
+            </button>
           </div>
-          <Link
-            href="/mobile/home"
-            className="rounded-2xl border border-neutral-200 bg-white px-3 py-2 text-sm font-medium text-neutral-800 shadow-sm"
-          >
-            Home
-          </Link>
-        </div>
+          <div className="mt-1.5 flex flex-wrap justify-between gap-1 border-t border-white/15 px-2 pb-1 pt-1.5 text-[11px] text-white/75">
+            <span><b className="text-white">{loading || error ? "—" : summary.totalProducts}</b> sản phẩm</span>
+            <span><b className="text-white">{loading || error ? "—" : summary.totalVariants}</b> biến thể</span>
+            <span><b className="text-white">{loading || error ? "—" : summary.totalAvailable}</b> tồn</span>
+          </div>
+        </section>
 
-        <div className="mb-4 grid grid-cols-3 gap-3">
-          <div className="rounded-2xl bg-white p-3 shadow-sm">
-            <div className="text-xs text-neutral-500">Sản phẩm</div>
-            <div className="mt-1 text-xl font-bold text-neutral-950">
-              {summary.totalProducts}
-            </div>
-          </div>
-          <div className="rounded-2xl bg-white p-3 shadow-sm">
-            <div className="text-xs text-neutral-500">Biến thể</div>
-            <div className="mt-1 text-xl font-bold text-neutral-950">
-              {summary.totalVariants}
-            </div>
-          </div>
-          <div className="rounded-2xl bg-white p-3 shadow-sm">
-            <div className="text-xs text-neutral-500">Tồn</div>
-            <div className="mt-1 text-xl font-bold text-neutral-950">
-              {summary.totalAvailable}
-            </div>
-          </div>
-        </div>
-
-        <div className="mb-4 space-y-3 rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm">
+        <section className="my-2 space-y-2 rounded-2xl border border-neutral-200 bg-white p-2">
           <div className="flex gap-2">
             <input
               value={searchText}
@@ -672,8 +672,8 @@ export default function MobileProductsPage() {
                   setQuery(searchText.trim());
                 }
               }}
-              placeholder="Tên sản phẩm hoặc SKU..."
-              className="h-11 min-w-0 flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 text-base outline-none"
+              aria-label="Tên sản phẩm hoặc SKU" placeholder="Tên sản phẩm, SKU…"
+              className="h-10 min-w-0 flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 text-base outline-none"
             />
             <button
               type="button"
@@ -682,67 +682,31 @@ export default function MobileProductsPage() {
                   document.activeElement.blur();
                 setQuery(searchText.trim());
               }}
-              className="h-11 rounded-2xl bg-neutral-950 px-4 text-sm font-semibold text-white"
+              className="h-10 rounded-2xl bg-neutral-950 px-4 text-sm font-semibold text-white"
             >
               Tìm
             </button>
           </div>
 
-          <select
-            value={category}
-            onChange={(event) => setCategory(event.target.value)}
-            className="h-11 w-full rounded-2xl border border-neutral-200 bg-neutral-50 px-4 text-sm font-medium outline-none"
-          >
-            <option value="all">Tất cả danh mục</option>
-            {categoryOptions.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
+          <div className="grid grid-cols-3 gap-1">
+            {[
+              { label: "Danh mục", value: category, set: setCategory, options: categoryOptions.map(name => ({id:name,name})) },
+              { label: "Chi nhánh", value: branchId, set: setBranchId, options: branches },
+              { label: "Trạng thái", value: status, set: setStatus, options: [
+                {id:"ACTIVE", name:"Đang bán"}, {id:"INACTIVE", name:"Tạm ẩn"}, {id:"DRAFT", name:"Nháp"}
+              ] }
+            ].map(({label,value,set,options}) => (
+              <label key={label} className={`relative flex h-10 min-w-0 items-center justify-between gap-0.5 rounded-xl px-1.5 text-xs font-semibold ${value==="all" ? "bg-neutral-100 text-neutral-700" : "bg-neutral-950 text-white"} focus-within:ring-2 focus-within:ring-blue-500`}>
+                <span aria-hidden="true" className="truncate">{value==="all" ? label : options.find(option=>option.id===value)?.name || label}</span>
+                <ChevronDown aria-hidden="true" size={13} className="shrink-0" />
+                <select aria-label={label} value={value} onChange={event=>set(event.target.value)}
+                  className="absolute inset-0 h-full w-full cursor-pointer text-base text-neutral-950 opacity-0">
+                  <option value="all">Tất cả {label.toLowerCase()}</option>
+                  {options.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
             ))}
-          </select>
-
-          <div className="grid grid-cols-2 gap-3">
-            <select
-              value={branchId}
-              onChange={(event) => setBranchId(event.target.value)}
-              className="h-11 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 text-sm font-medium outline-none"
-            >
-              <option value="all">Tất cả chi nhánh</option>
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={status}
-              onChange={(event) => setStatus(event.target.value)}
-              className="h-11 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 text-sm font-medium outline-none"
-            >
-              <option value="all">Tất cả trạng thái</option>
-              <option value="ACTIVE">Đang bán</option>
-              <option value="INACTIVE">Tạm ẩn</option>
-              <option value="DRAFT">Nháp</option>
-            </select>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setDraftDisplayPreset(displayPreset);
-              setDisplayOptionsOpen((current) => !current);
-              setDisplayMessage("");
-            }}
-            className="flex min-h-11 w-full items-center justify-between rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-2 text-left"
-          >
-            <span className="text-sm font-semibold text-neutral-900">
-              Tuỳ chọn hiển thị
-            </span>
-            <span className="text-xs font-medium text-neutral-500">
-              {sortDirectionLabel(sortKey, sortDirection)} {displayOptionsOpen ? "▲" : "▼"}
-            </span>
-          </button>
 
           {displayOptionsOpen ? (
             <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-3">
@@ -877,7 +841,7 @@ export default function MobileProductsPage() {
               {displayMessage}
             </div>
           ) : null}
-        </div>
+        </section>
 
         {loading ? (
           <div className="space-y-3">
@@ -893,14 +857,45 @@ export default function MobileProductsPage() {
           <div className="rounded-3xl border border-neutral-200 bg-white p-6 text-center text-sm text-neutral-500 shadow-sm">
             Không có sản phẩm phù hợp.
           </div>
+        ) : table ? (
+          <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+            <table aria-label="Danh sách sản phẩm" className="w-full table-fixed text-left text-[11px] tabular-nums">
+              <colgroup><col style={{width:"42%"}}/><col/><col style={{width:38}}/><col style={{width:38}}/></colgroup>
+              <thead className="bg-neutral-50 text-neutral-600">
+                <tr><th className="px-2 py-2">Sản phẩm</th><th>Màu · Tồn</th><th className="text-right">Tổng</th><th className="text-center">Xem</th></tr>
+              </thead>
+              <tbody>
+                {visibleProducts.map(product=>(
+                  <tr key={product.id} className="border-t border-neutral-200">
+                    <td className="p-1.5 [overflow-wrap:anywhere]">
+                      <Link href={`/mobile/products/${encodeURIComponent(product.id)}`} className="block text-xs font-semibold leading-4">{product.name}</Link>
+                      <div className="text-neutral-600">{money(product.minPrice)} · {product.variantCount || product.variants?.length || 0} BT</div>
+                      <div className="text-[10px] text-neutral-500">{product.category || product.productType || "Chưa phân loại"} · {statusLabel(product.status)}</div>
+                    </td>
+                    <td className="py-1 [overflow-wrap:anywhere]">
+                      {getProductColorRepresentatives(product).map(color=>{
+                        const count=(product.variants||[]).filter(v=>(normalizeColorKey(v.color)||"KHÁC")===color.key).reduce((n,v)=>n+Number(v.availableQty||0),0);
+                        return <button key={color.key} type="button" disabled={!color.image} onClick={()=>openImagePreview(product,color.image,color.label)} className="flex w-full items-center gap-1 text-left leading-[18px]">
+                          {color.image && <img src={color.image} alt="" className="h-4 w-4 rounded object-cover"/>}
+                          <span className="min-w-0 flex-1">{color.label}</span><b className={count>0?"text-emerald-700":"text-amber-700"}>{color.key==="DEFAULT" ? product.totalAvailable : count}</b>
+                        </button>
+                      })}
+                    </td>
+                    <td className="text-right text-xs font-bold [overflow-wrap:anywhere]">{product.totalAvailable}</td>
+                    <td><button type="button" aria-label={`Xem nhanh ${product.name}`} className="grid h-11 w-full place-items-center" onClick={()=>void openQuickProduct(product)}><Eye size={16}/></button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-1.5">
             {visibleProducts.map((product) => {
 
               return (
                 <div
                   key={product.id}
-                  className="rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm"
+                  className="rounded-2xl border border-neutral-200 bg-white p-2 shadow-sm"
                 >
                   <Link
                     href={`/mobile/products/${encodeURIComponent(product.id)}`}
@@ -910,9 +905,9 @@ export default function MobileProductsPage() {
                     }}
                     className="block w-full text-left"
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-2">
                       <div
-                        className={`h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-100 ${absoluteImageUrl(product.imageUrl) ? "cursor-zoom-in" : ""}`}
+                        className={`h-12 w-12 shrink-0 overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-100 ${absoluteImageUrl(product.imageUrl) ? "cursor-zoom-in" : ""}`}
                         onClick={(event) => {
                           if (!absoluteImageUrl(product.imageUrl)) return;
                           event.preventDefault();
@@ -933,16 +928,16 @@ export default function MobileProductsPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="line-clamp-2 text-base font-bold leading-5 text-neutral-950">
+                            <div className="line-clamp-2 text-sm font-bold leading-4 text-neutral-950">
                               {product.name}
                             </div>
-                            <div className="mt-1 text-sm text-neutral-500">
+                            <div className="text-xs text-neutral-500">
                               {product.category ||
                                 product.productType ||
                                 "Chưa phân loại"}
                             </div>
                           </div>
-                          <div className="shrink-0 rounded-full bg-neutral-100 px-3 py-1 text-xs font-semibold text-neutral-700">
+                          <div className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-neutral-700">
                             {statusLabel(product.status)}
                           </div>
                         </div>
@@ -954,22 +949,22 @@ export default function MobileProductsPage() {
                       </div>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-3 gap-3 text-sm">
-                      <div className="rounded-2xl bg-neutral-50 p-3">
+                    <div className="mt-1.5 grid grid-cols-[1fr_1fr_1.3fr] gap-1 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-center gap-x-1 rounded-lg bg-neutral-50 px-1 py-1">
                         <div className="text-neutral-500">Tồn</div>
-                        <div className="mt-1 text-lg font-bold text-neutral-950">
+                        <div className="text-xs font-bold text-neutral-950">
                           {product.totalAvailable}
                         </div>
                       </div>
-                      <div className="rounded-2xl bg-neutral-50 p-3">
+                      <div className="flex flex-wrap items-center justify-center gap-x-1 rounded-lg bg-neutral-50 px-1 py-1">
                         <div className="text-neutral-500">Biến thể</div>
-                        <div className="mt-1 text-lg font-bold text-neutral-950">
+                        <div className="text-xs font-bold text-neutral-950">
                           {product.variantCount || product.variants?.length || 0}
                         </div>
                       </div>
-                      <div className="rounded-2xl bg-neutral-50 p-3">
+                      <div className="flex flex-wrap items-center justify-center gap-x-1 rounded-lg bg-neutral-50 px-1 py-1">
                         <div className="text-neutral-500">Giá</div>
-                        <div className="mt-1 text-sm font-bold text-neutral-950">
+                        <div className="text-xs font-bold text-neutral-950">
                           {money(product.minPrice)}
                         </div>
                       </div>
@@ -979,7 +974,7 @@ export default function MobileProductsPage() {
                   <button
                     type="button"
                     onClick={() => void openQuickProduct(product)}
-                    className="mt-3 w-full rounded-2xl border border-neutral-200 py-2 text-sm font-semibold"
+                    className="mt-1 w-full rounded-xl border border-neutral-200 py-1.5 text-xs font-semibold"
                   >
                     Xem nhanh sản phẩm
                   </button>

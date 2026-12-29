@@ -1,0 +1,386 @@
+.vnMoon {
+  --blue: #0766cd;
+  --ink: #182638;
+  --sub: #617184;
+  --card: #fff;
+  --soft: #e6ebf2;
+  max-width: 480px;
+  margin: auto;
+  padding: 12px 14px 32px;
+  font:
+    15px/1.35 -apple-system,
+    BlinkMacSystemFont,
+    Arial,
+    sans-serif;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.vnMoon * {
+  box-sizing: border-box;
+}
+.vnMoon button {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: var(--blue);
+  padding: 0;
+  min-height: 38px;
+  touch-action: manipulation;
+}
+.vnMoon header,
+.vnMoon .mv,
+.vnMoon .cc,
+.vnMoon .hero,
+.vnMoon .sel,
+.vnMoon .tet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vnMoon header strong {
+  font-size: 25px;
+  letter-spacing: -1px;
+  margin-right: auto;
+}
+.vnMoon header button {
+  font-weight: 500;
+  font-size: 14px;
+  padding: 0 4px;
+}
+.vnMoon nav {
+  display: flex;
+  background: var(--soft);
+  padding: 3px;
+  border-radius: 12px;
+  margin: 12px 0;
+}
+.vnMoon nav button {
+  flex: 1;
+  min-height: 32px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 9px;
+}
+.vnMoon nav [aria-pressed="true"] {
+  background: var(--card);
+  box-shadow: 0 1px 5px #13264825;
+}
+.vnMoon section,
+.vnMoon article,
+.vnMoon .tet,
+.vnMoon dialog {
+  border: 1px solid #71819722;
+  border-radius: 21px;
+  padding: 15px;
+  margin: 12px 0;
+  background: var(--card);
+  box-shadow: 0 4px 14px #14284506;
+}
+.vnMoon section:first-of-type {
+  padding: 6px;
+  touch-action: pan-y;
+}
+.vnMoon .mv button {
+  width: 44px;
+  font-size: 27px;
+}
+.vnMoon .mv button:nth-child(2) {
+  width: auto;
+  color: inherit;
+  font-size: 17px;
+  font-weight: 600;
+}
+.vnMoon .mg {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+.vnMoon small {
+  display: block;
+  font:
+    500 12px/1.4 -apple-system,
+    Arial,
+    sans-serif;
+  color: var(--sub);
+}
+.vnMoon .mg > small {
+  padding: 6px 0;
+}
+.vnMoon .mg button {
+  height: clamp(43px, 12vw, 54px);
+  border-radius: 13px;
+  color: inherit;
+  font-size: 17px;
+  font-weight: 500;
+  position: relative;
+}
+.vnMoon .mg :nth-child(7n) {
+  color: #d34a46;
+}
+.vnMoon .mg .special {
+  color: var(--blue);
+  font-weight: 700;
+}
+.vnMoon .mg i {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  right: 9%;
+  top: 15%;
+  background: #e99d37;
+  border-radius: 50%;
+}
+.vnMoon .out,
+.vnMoon button:disabled {
+  opacity: 0.4;
+}
+.vnMoon .mg .today {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.vnMoon .mg [aria-pressed="true"],
+.vnMoon .done {
+  background: #086bdc;
+  color: white;
+}
+.vnMoon .mg [aria-pressed="true"] small {
+  color: white;
+}
+.vnMoon article {
+  background: linear-gradient(120deg, #112940, #215178);
+  color: white;
+}
+.vnMoon article small,
+.vnMoon article span {
+  color: #c9dfef;
+}
+.vnMoon .hero strong {
+  display: block;
+  font-size: 38px;
+  line-height: 1.15;
+  letter-spacing: -1px;
+}
+.vnMoon .hero span {
+  font-size: 20px;
+}
+.vnMoon .hero b {
+  font-size: 19px;
+}
+.vnMoon .hero > div:last-child {
+  text-align: right;
+}
+.vnMoon .large .hero {
+  padding: 24px 0;
+}
+.vnMoon .large strong {
+  font-size: clamp(54px, 17vw, 80px);
+}
+.vnMoon p {
+  margin: 10px 0;
+  color: #ffda94;
+}
+.vnMoon .cc {
+  margin-top: 14px;
+  border-top: 1px solid #ffffff29;
+  padding-top: 12px;
+  font-size: clamp(11px, 3.3vw, 14px);
+  font-weight: 600;
+  text-align: center;
+  gap: 0;
+}
+.vnMoon .cc div {
+  flex: 1;
+}
+.vnMoon .hours {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-weight: 500;
+}
+.vnMoon .tet {
+  width: 100%;
+  font-size: 13px;
+  color: inherit;
+}
+.vnMoon .tet b,
+.vnMoon dialog p {
+  color: var(--blue);
+}
+.vnMoon footer {
+  text-align: center;
+  color: var(--sub);
+  font-size: 12px;
+}
+.vnMoon dialog {
+  margin: auto;
+  width: min(92%, 380px);
+  color: inherit;
+  padding: 18px;
+}
+.vnMoon dialog::backdrop {
+  background: #0c1f3655;
+  backdrop-filter: blur(6px);
+}
+.vnMoon select {
+  min-width: 0;
+  font-size: 16px;
+  color: inherit;
+  padding: 10px 4px;
+  border-radius: 9px;
+  background: var(--soft);
+  border: none;
+  flex: auto;
+}
+.vnMoon dialog p {
+  text-align: center;
+  margin: 20px 0;
+}
+.vnMoon .done {
+  width: 100%;
+  border-radius: 12px;
+  min-height: 44px;
+}
+.vnMoon .more,
+.vnMoon .sheet header,
+.vnMoon .group > div,
+.vnMoon .directions,
+.vnMoon .directions > div,
+.vnMoon .sheet h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vnMoon .more {
+  width: 100%;
+  background: white;
+  border-radius: 16px;
+  padding: 11px 13px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.vnMoon .more b {
+  margin-left: auto;
+  color: var(--blue);
+  font-weight: 500;
+}
+.vnMoon .jade,
+.vnMoon .slate {
+  font-size: 13px;
+  letter-spacing: 0;
+  font-weight: 600;
+  color: #09634e;
+  background: #dcf6ec;
+  border-radius: 18px;
+  padding: 5px 10px;
+}
+.vnMoon .slate {
+  color: #49586b;
+  background: #e9eef5;
+}
+.vnMoon dialog.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  border: 0;
+  border-radius: 25px 25px 0 0;
+  width: min(100%, 480px);
+  padding: 0;
+  background: #f2f3f8;
+  color: #192638;
+  max-height: 93vh;
+  max-height: 93dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.vnMoon .sheet[open] {
+  animation: vnEnter 0.2s ease-out;
+}
+@keyframes vnEnter {
+  from {
+    transform: translateY(35px);
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vnMoon .sheet[open] {
+    animation: none;
+  }
+}
+.vnMoon .sheet header {
+  position: sticky;
+  top: 0;
+  background: #f2f3f8f5;
+  backdrop-filter: blur(15px);
+  padding: 7px 18px 2px;
+  z-index: 2;
+}
+.vnMoon .sheet header strong {
+  font-size: 17px;
+  letter-spacing: -0.3px;
+}
+.vnMoon .sheet header button {
+  font-size: 16px;
+  font-weight: 600;
+  min-height: 44px;
+}
+.vnMoon .inner {
+  padding: 0 16px calc(20px + env(safe-area-inset-bottom));
+  font-size: 14px;
+}
+.vnMoon .sheet h2 {
+  margin: 4px 0 13px;
+  font-size: 25px;
+  font-weight: 650;
+  letter-spacing: -0.7px;
+}
+.vnMoon .sheet h3 {
+  font-size: 15px;
+  margin: 17px 2px 8px;
+  font-weight: 600;
+}
+.vnMoon .group,
+.vnMoon .directions > div {
+  background: white;
+  border-radius: 16px;
+  padding: 0 13px;
+}
+.vnMoon .group > div {
+  min-height: 37px;
+  padding: 8px 0;
+  color: #536073;
+}
+.vnMoon .group > div + div {
+  border-top: 1px solid #eaedf1;
+}
+.vnMoon .sheet b {
+  font-weight: 550;
+  text-align: right;
+  color: #182638;
+}
+.vnMoon .directions > div {
+  flex: 1;
+  justify-content: flex-start;
+  padding: 12px 8px;
+}
+.vnMoon .tips b {
+  max-width: 70%;
+}
+.vnMoon .tips,
+.vnMoon .sheet details small {
+  margin-bottom: 10px;
+}
+.vnMoon .sheet summary {
+  color: var(--blue);
+  cursor: pointer;
+  padding: 12px 0;
+}
+.vnMoon .warn {
+  padding: 8px;
+  color: #834607;
+}
